@@ -1,0 +1,63 @@
+' Mode: Align Edge Y+ (2 points, step along X = 100mm)
+' ============================================================
+' NcStudio 5.5.60 - 2D Probe Macro (NO Z PROBING)
+' Probe: CNC-Logic (NC: hit=0, release=1, Port 0)
+' ============================================================
+#1=2.0   ' Stylus ball diameter (mm)
+#2=#1/2  ' Ball radius (mm)
+#3=150   ' Fast probe speed (mm/min)
+#4=25    ' Slow probe speed (mm/min)
+#5=500   ' Rapid/travel feedrate (mm/min)
+#6=2.0   ' Retract distance after touch (mm)
+
+G906
+IF(#SSOUTPORT24) M5; G04 P3000;
+G90
+#9=100.0 ' Step along X between point 1 and point 2 (mm)
+G04 P10
+M802 P196609
+G04 P10
+G904 Y=#3 J0 Q0
+G04 P50
+G904 Y=-#4 J0 Q1
+G04 P10
+M802 P196608
+G04 P10
+G91 G01 Y=-#6 F=#5
+G04 P10
+M802 P196609
+G04 P10
+G904 Y=#4 J0 Q0
+G04 P50
+G904 Y=-15 J0 Q1
+G04 P10
+M802 P196608
+G04 P10
+G906
+G92 Y=#6
+G91 G01 Y=-#6 F=#5
+G91 G01 X=#9 F=#5
+G90
+G04 P10
+M802 P196609
+G04 P10
+G904 Y=#3 J0 Q0
+G04 P50
+G904 Y=-#4 J0 Q1
+G04 P10
+M802 P196608
+G04 P10
+G91 G01 Y=-#6 F=#5
+G04 P10
+M802 P196609
+G04 P10
+G904 Y=#4 J0 Q0
+G04 P50
+G904 Y=-15 J0 Q1
+G04 P10
+M802 P196608
+G04 P10
+G906
+G91 G01 Y=-#6 F=#5
+G90
+M30

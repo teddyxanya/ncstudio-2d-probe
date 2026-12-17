@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>NcStudio 5.5.60 — Генератор 2D-поиска щупом (без Z)</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 14px;
+    background: #1a1d24;
+    color: #e6e9ef;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .header {
+    background: #232833;
+    border: 1px solid #323949;
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin-bottom: 14px;
+  }
+  .header h1 { margin: 0 0 4px 0; font-size: 20px; color: #ffffff; }
+  .header .sub { color: #9aa4b8; font-size: 13px; }
+  .badge {
+    display: inline-block;
+    background: #2b5a3f;
+    color: #9ff0be;
+    border: 1px solid #3c7c57;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    margin-left: 8px;
+    vertical-align: middle;
+  }
+  .badge-warn {
+    background: #5a3a22;
+    color: #ffd199;
+    border-color: #8c5a32;
+  }
+  .layout { width: 100%; border-collapse: collapse; }
+  .layout td { vertical-align: top; }
+  .col-left { width: 39%; padding-right: 12px; }
+  .col-mid  { width: 31%; padding-right: 12px; }
+  .col-right { width: 30%; }
+
+  .card {
+    background: #232833;
+    border: 1px solid #323949;
+    border-radius: 6px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0;
+    font-size: 14px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #7ab8ff;
+    border-bottom: 1px solid #323949;
+    padding-bottom: 6px;
+  }
+  .group-title {
+    font-size: 12px;
+    color: #9aa4b8;
+    margin: 10px 0 6px 0;
+    font-weight: bold;
+    text-transform: uppercase;
+  }
+  .mode-grid { width: 100%; border-collapse: separate; border-spacing: 4px; }
+  .mode-btn {
+    width: 100%;
+    padding: 7px 6px;
+    background: #2c3342;
+    color: #dfe4ee;
+    border: 1px solid #3e475c;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    text-align: center;
+  }
+  .mode-btn:hover { background: #364054; border-color: #5b78a8; }
+  .mode-btn.active {
+    background: #1f5ca8;
+    border-color: #58a6ff;
+    color: #ffffff;
+    font-weight: bold;
+  }
+
+  .field-row { margin-bottom: 9px; }
+  .field-row label {
+    display: block;
+    font-size: 12px;
+    color: #b7c0d1;
+    margin-bottom: 3px;
+  }
+  .field-row input, .field-row select {
+    width: 100%;
+    padding: 6px 8px;
+    background: #161920;
+    color: #ffffff;
+    border: 1px solid #3e475c;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .field-row input:focus, .field-row select:focus {
+    outline: none;
+    border-color: #58a6ff;
+  }
+  .field-row .hint { font-size: 11px; color: #8490a6; margin-top: 2px; }
+  .inline-2 { width: 100%; border-collapse: collapse; }
+  .inline-2 td { width: 50%; }
+  .inline-2 td:first-child { padding-right: 6px; }
+  .inline-2 td:last-child { padding-left: 6px; }
+
+  .diagram-box {
+    background: #151820;
+    border: 1px solid #323949;
+    border-radius: 5px;
+    padding: 10px;
+    text-align: center;
+    margin-bottom: 10px;
+  }
+  .setup-note {
+    background: #1e2a3a;
+    border-left: 3px solid #58a6ff;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #d6e4ff;
+    border-radius: 0 4px 4px 0;
+    line-height: 1.45;
+  }
+  .warn-box {
+    background: #332518;
+    border-left: 3px solid #f0a040;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #ffe2bd;
+    border-radius: 0 4px 4px 0;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  .btn-primary {
+    width: 100%;
+    padding: 10px;
+    background: #238636;
+    color: #ffffff;
+    border: 1px solid #2ea043;
+    border-radius: 5px;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    margin-bottom: 6px;
+  }
+  .btn-primary:hover { background: #2ea043; }
+  .btn-secondary {
+    width: 100%;
+    padding: 8px;
+    background: #2c3342;
+    color: #e6e9ef;
+    border: 1px solid #48536b;
+    border-radius: 5px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-bottom: 6px;
+  }
+  .btn-secondary:hover { background: #394256; }
+  .code-out {
+    width: 100%;
+    height: 360px;
+    background: #11141a;
+    color: #a6e3a1;
+    border: 1px solid #323949;
+    border-radius: 4px;
+    padding: 8px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+    resize: vertical;
+  }
+  .status-bar {
+    font-size: 12px;
+    color: #7ee787;
+    min-height: 18px;
+    margin-top: 4px;
+  }
+  .hidden { display: none; }
+  .chk-row { margin: 8px 0; font-size: 13px; color: #d6e4ff; }
+  .chk-row input { width: auto; margin-right: 6px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>
+      NcStudio 5.5.60 — Генератор 2D-поиска щупом
+      <span class="badge">Без касания Z</span>
+      <span class="badge badge-warn">CNC-Logic NC / NO</span>
+    </h1>
+    <div class="sub">
+      Работает офлайн на Windows 7/10/11 без установки и без прав администратора. Генерирует чистый ASCII G-код для NcStudio 5.5.60.
+    </div>
+  </div>
+
+  <table class="layout">
+    <tr>
+      <!-- LEFT: MODE SELECTION -->
+      <td class="col-left">
+        <div class="card">
+          <h2>1. Выберите тип поиска</h2>
+
+          <div class="group-title">Поиск края (с компенсацией радиуса шарика)</div>
+          <table class="mode-grid">
+            <tr>
+              <td><button class="mode-btn" id="btn_edge_xp" onclick="selectMode('edge_xp')">Край X+ (справа)</button></td>
+              <td><button class="mode-btn" id="btn_edge_xm" onclick="selectMode('edge_xm')">Край X- (слева)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_edge_yp" onclick="selectMode('edge_yp')">Край Y+ (сзади)</button></td>
+              <td><button class="mode-btn" id="btn_edge_ym" onclick="selectMode('edge_ym')">Край Y- (спереди)</button></td>
+            </tr>
+          </table>
+
+          <div class="group-title">Наружный угол детали (без движения Z)</div>
+          <table class="mode-grid">
+            <tr>
+              <td><button class="mode-btn" id="btn_oc_xm_yp" onclick="selectMode('oc_xm_yp')">Левый верхний (X- Y+)</button></td>
+              <td><button class="mode-btn" id="btn_oc_xp_yp" onclick="selectMode('oc_xp_yp')">Правый верхний (X+ Y+)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_oc_xm_ym" onclick="selectMode('oc_xm_ym')">Левый нижний (X- Y-)</button></td>
+              <td><button class="mode-btn" id="btn_oc_xp_ym" onclick="selectMode('oc_xp_ym')">Правый нижний (X+ Y-)</button></td>
+            </tr>
+          </table>
+
+          <div class="group-title">Внутренний угол (карман / тиски)</div>
+          <table class="mode-grid">
+            <tr>
+              <td><button class="mode-btn" id="btn_ic_xm_yp" onclick="selectMode('ic_xm_yp')">Внутр. X- Y+</button></td>
+              <td><button class="mode-btn" id="btn_ic_xp_yp" onclick="selectMode('ic_xp_yp')">Внутр. X+ Y+</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_ic_xm_ym" onclick="selectMode('ic_xm_ym')">Внутр. X- Y-</button></td>
+              <td><button class="mode-btn" id="btn_ic_xp_ym" onclick="selectMode('ic_xp_ym')">Внутр. X+ Y-</button></td>
+            </tr>
+          </table>
+
+          <div class="group-title">Центр ВНУТРИ (отверстие / карман / паз)</div>
+          <table class="mode-grid">
+            <tr>
+              <td colspan="2"><button class="mode-btn" id="btn_in_xy" onclick="selectMode('in_xy')">Центр отверстия / кармана (XY, 2 прохода)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_in_x" onclick="selectMode('in_x')">Центр паза по X</button></td>
+              <td><button class="mode-btn" id="btn_in_y" onclick="selectMode('in_y')">Центр паза по Y</button></td>
+            </tr>
+          </table>
+
+          <div class="group-title">Центр СНАРУЖИ (заготовка / бобышка / выступ)</div>
+          <table class="mode-grid">
+            <tr>
+              <td colspan="2"><button class="mode-btn" id="btn_out_xy" onclick="selectMode('out_xy')">Центр заготовки / цилиндра (XY, без касания Z)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_out_x" onclick="selectMode('out_x')">Центр выступа по X</button></td>
+              <td><button class="mode-btn" id="btn_out_y" onclick="selectMode('out_y')">Центр выступа по Y</button></td>
+            </tr>
+          </table>
+
+          <div class="group-title">Замер, 3 точки, проверка перекоса</div>
+          <table class="mode-grid">
+            <tr>
+              <td><button class="mode-btn" id="btn_meas_x" onclick="selectMode('meas_x')">Замер диаметра / паза X</button></td>
+              <td><button class="mode-btn" id="btn_meas_y" onclick="selectMode('meas_y')">Замер диаметра / паза Y</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_circ_3pt_yp" onclick="selectMode('circ_3pt_yp')">3 точки: центр (X, +Y)</button></td>
+              <td><button class="mode-btn" id="btn_circ_3pt_ym" onclick="selectMode('circ_3pt_ym')">3 точки: центр (X, -Y)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_align_yp" onclick="selectMode('align_yp')">Перекос кромки Y+ (шаг X)</button></td>
+              <td><button class="mode-btn" id="btn_align_xp" onclick="selectMode('align_xp')">Перекос кромки X+ (шаг Y)</button></td>
+            </tr>
+          </table>
+        </div>
+      </td>
+
+      <!-- MIDDLE: SETTINGS & DIAGRAM -->
+      <td class="col-mid">
+        <div class="card">
+          <h2>2. Схема установки щупа</h2>
+          <div class="diagram-box" id="diagramBox"></div>
+          <div class="setup-note" id="setupNote"></div>
+          <div class="warn-box">
+            <strong>Внимание:</strong> В NcStudio 5.5.60 команда <code>G904</code> не ограничивает дистанцию хода — подводите щуп рядом со стенкой и проверяйте срабатывание датчика рукой перед стартом!
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>3. Параметры щупа и детали</h2>
+
+          <table class="inline-2">
+            <tr>
+              <td>
+                <div class="field-row">
+                  <label>Диаметр шарика D (мм) <a href="#" onclick="toggleCalib();return false;" style="color:#7ab8ff;margin-left:4px;">[Калибровка]</a></label>
+                  <input type="text" id="p_ball" value="2.0" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+              <td>
+                <div class="field-row">
+                  <label>Тип контакта щупа</label>
+                  <select id="p_pol" onchange="updateAll()">
+                    <option value="NC" selected>NC (CNC-Logic, размык.)</option>
+                    <option value="NO">NO (замыкание)</option>
+                  </select>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-row">
+                  <label>Быстрый поиск (мм/мин)</label>
+                  <input type="text" id="p_fast" value="150" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+              <td>
+                <div class="field-row">
+                  <label>Точный поиск (мм/мин)</label>
+                  <input type="text" id="p_slow" value="25" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-row">
+                  <label>Переезд F (мм/мин)</label>
+                  <input type="text" id="p_move" value="500" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+              <td>
+                <div class="field-row">
+                  <label>Отскок от стенки (мм)</label>
+                  <input type="text" id="p_ret" value="2.0" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+            </tr>
+          </table>
+
+          <div id="box_calib" class="hidden" style="background:#192230;border:1px solid #3c5478;border-radius:4px;padding:8px;margin-bottom:8px;">
+            <div style="font-size:12px;color:#9fc5ff;margin-bottom:6px;font-weight:bold;">Калибровка эффективного диаметра шарика</div>
+            <table class="inline-2">
+              <tr>
+                <td><div class="field-row"><label>Эталон отверстия (мм)</label><input type="text" id="c_real" value="20.000"></div></td>
+                <td><div class="field-row"><label>Показание станка (мм)</label><input type="text" id="c_meas" value="20.000"></div></td>
+              </tr>
+            </table>
+            <button class="btn-secondary" style="margin-bottom:2px;" onclick="applyCalib()">Рассчитать и применить D</button>
+            <div id="c_res" style="font-size:11px;color:#7ee787;"></div>
+          </div>
+
+          <!-- Dynamic mode params -->
+          <div id="box_corner_shift" class="field-row hidden">
+            <label>Смещение вдоль кромки для обхода угла (мм)</label>
+            <input type="text" id="p_shift" value="15.0" onkeyup="updateAll()" onchange="updateAll()">
+            <div class="hint">На сколько мм сдвинуться вдоль грани, чтобы гарантированно попасть на стенку.</div>
+          </div>
+
+          <div id="box_align_step" class="field-row hidden">
+            <label>Шаг между точками вдоль кромки (мм, можно -100)</label>
+            <input type="text" id="p_align_step" value="100.0" onkeyup="updateAll()" onchange="updateAll()">
+            <div class="hint">На сколько мм переехать вдоль кромки ко 2-й точке замера перекоса.</div>
+          </div>
+
+          <div id="box_outer_dims" class="hidden">
+            <table class="inline-2">
+              <tr id="row_wx_wy">
+                <td id="cell_wx">
+                  <div class="field-row">
+                    <label>Ширина детали X (мм)</label>
+                    <input type="text" id="p_wx" value="40.0" onkeyup="updateAll()" onchange="updateAll()">
+                  </div>
+                </td>
+                <td id="cell_wy">
+                  <div class="field-row">
+                    <label>Ширина детали Y (мм)</label>
+                    <input type="text" id="p_wy" value="40.0" onkeyup="updateAll()" onchange="updateAll()">
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="field-row">
+                    <label>Запас за габарит (мм)</label>
+                    <input type="text" id="p_clr" value="10.0" onkeyup="updateAll()" onchange="updateAll()">
+                  </div>
+                </td>
+                <td>
+                  <div class="field-row">
+                    <label>Опускание Z вниз (мм)</label>
+                    <input type="text" id="p_zdown" value="8.0" onkeyup="updateAll()" onchange="updateAll()">
+                  </div>
+                </td>
+              </tr>
+            </table>
+            <div class="field-row">
+              <label>Подача по Z (мм/мин)</label>
+              <input type="text" id="p_zf" value="200" onkeyup="updateAll()" onchange="updateAll()">
+              <div class="hint">Щуп опустится на «Опускание Z» от ТЕКУЩЕЙ высоты и поднимется обратно.</div>
+            </div>
+          </div>
+
+          <div id="box_double_pass" class="chk-row hidden">
+            <label><input type="checkbox" id="p_double" checked="checked" onchange="updateAll()">Двойной проход X→Y→X→Y (для круглых отверстий / цилиндров)</label>
+          </div>
+
+          <div id="box_no_zero" class="chk-row hidden">
+            <label><input type="checkbox" id="p_nozero" onchange="updateAll()">Не обнулять координаты (для выравнивания / проверки перекоса)</label>
+          </div>
+        </div>
+      </td>
+
+      <!-- RIGHT: G-CODE & ACTIONS -->
+      <td class="col-right">
+        <div class="card">
+          <h2>4. Готовая УП для NcStudio</h2>
+          <div class="field-row">
+            <label>Имя файла</label>
+            <input type="text" id="p_filename" value="probe.nc">
+          </div>
+          <button class="btn-primary" id="btnSaveDirect" onclick="saveDirectHta()" style="display:none;">Сохранить прямо в probe.nc</button>
+          <button class="btn-primary" id="btnDownload" onclick="downloadNc()">Скачать .nc файл</button>
+          <button class="btn-secondary" onclick="copyCode()">Скопировать G-код в буфер</button>
+          <div class="status-bar" id="statusBar"></div>
+          <textarea class="code-out" id="codeOut" readonly="readonly"></textarea>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>
+
+<script type="text/javascript">
+var currentMode = 'in_xy';
+var isHta = false;
+
+try {
+  if (window.ActiveXObject || "ActiveXObject" in window) {
+    if (document.location.protocol === 'file:' && document.location.href.toLowerCase().indexOf('.hta') !== -1) {
+      isHta = true;
+    }
+  }
+} catch (e) {}
+
+var MODES = {
+  edge_xp: {
+    name: 'Edge X+ (part on RIGHT)',
+    file: 'probe_edge_X+.nc',
+    note: 'Подведите щуп на нужную рабочую высоту Z СЛЕВА от детали (в 3-10 мм от кромки). Щуп поедет в +X, коснется стенки и обнулит X=0 ровно по кромке с учетом радиуса шарика.'
+  },
+  edge_xm: {
+    name: 'Edge X- (part on LEFT)',
+    file: 'probe_edge_X-.nc',
+    note: 'Подведите щуп на рабочую высоту Z СПРАВА от детали (в 3-10 мм от кромки). Щуп поедет в -X, коснется стенки и обнулит X=0 по кромке.'
+  },
+  edge_yp: {
+    name: 'Edge Y+ (part in BACK)',
+    file: 'probe_edge_Y+.nc',
+    note: 'Подведите щуп на рабочую высоту Z СПЕРЕДИ от детали (в 3-10 мм от кромки). Щуп поедет в +Y, коснется стенки и обнулит Y=0 по кромке.'
+  },
+  edge_ym: {
+    name: 'Edge Y- (part in FRONT)',
+    file: 'probe_edge_Y-.nc',
+    note: 'Подведите щуп на рабочую высоту Z СЗАДИ от детали (в 3-10 мм от кромки). Щуп поедет в -Y, коснется стенки и обнулит Y=0 по кромке.'
+  },
+  oc_xm_ym: {
+    name: 'Outer Corner Front-Left (X- Y-)',
+    file: 'probe_outer_corner_X-Y-.nc',
+    note: 'Опустите щуп на рабочую высоту Z СНАРУЖИ возле левого нижнего угла (на 5-10 мм левее и ниже угла). Движений по Z не будет! Щуп обойдет угол, найдет обе грани и обнулит X0 Y0 в вершине.'
+  },
+  oc_xm_yp: {
+    name: 'Outer Corner Back-Left (X- Y+)',
+    file: 'probe_outer_corner_X-Y+.nc',
+    note: 'Опустите щуп на рабочую высоту Z СНАРУЖИ возле левого верхнего угла (на 5-10 мм левее и выше угла). Движений по Z не будет. X0 Y0 установится в вершине угла.'
+  },
+  oc_xp_ym: {
+    name: 'Outer Corner Front-Right (X+ Y-)',
+    file: 'probe_outer_corner_X+Y-.nc',
+    note: 'Опустите щуп на рабочую высоту Z СНАРУЖИ возле правого нижнего угла (на 5-10 мм правее и ниже угла). Движений по Z не будет. X0 Y0 установится в вершине угла.'
+  },
+  oc_xp_yp: {
+    name: 'Outer Corner Back-Right (X+ Y+)',
+    file: 'probe_outer_corner_X+Y+.nc',
+    note: 'Опустите щуп на рабочую высоту Z СНАРУЖИ возле правого верхнего угла (на 5-10 мм правее и выше угла). Движений по Z не будет. X0 Y0 установится в вершине угла.'
+  },
+  ic_xm_ym: {
+    name: 'Inner Corner Front-Left (X- Y-)',
+    file: 'probe_inner_corner_X-Y-.nc',
+    note: 'Поставьте щуп ВНУТРИ кармана/тисков рядом с левым нижним углом (в 5-10 мм от стенок) на рабочей высоте Z. Щуп коснется -X и -Y и обнулит X0 Y0 в вершине угла.'
+  },
+  ic_xm_yp: {
+    name: 'Inner Corner Back-Left (X- Y+)',
+    file: 'probe_inner_corner_X-Y+.nc',
+    note: 'Поставьте щуп ВНУТРИ кармана/тисков рядом с левым верхним углом на рабочей высоте Z. Щуп коснется -X и +Y и обнулит X0 Y0.'
+  },
+  ic_xp_ym: {
+    name: 'Inner Corner Front-Right (X+ Y-)',
+    file: 'probe_inner_corner_X+Y-.nc',
+    note: 'Поставьте щуп ВНУТРИ кармана/тисков рядом с правым нижним углом на рабочей высоте Z. Щуп коснется +X и -Y и обнулит X0 Y0.'
+  },
+  ic_xp_yp: {
+    name: 'Inner Corner Back-Right (X+ Y+)',
+    file: 'probe_inner_corner_X+Y+.nc',
+    note: 'Поставьте щуп ВНУТРИ кармана/тисков рядом с правым верхним углом на рабочей высоте Z. Щуп коснется +X и +Y и обнулит X0 Y0.'
+  },
+  in_xy: {
+    name: 'Inner Center XY (Hole / Pocket)',
+    file: 'probe_hole_center_XY.nc',
+    note: 'Опустите щуп ВНУТРЬ отверстия или кармана примерно по центру на рабочую высоту Z. Движений по Z не будет. Щуп найдет центр по X и Y (2 прохода для круглого отверстия) и обнулит X0 Y0.'
+  },
+  in_x: {
+    name: 'Inner Center X (Slot)',
+    file: 'probe_slot_center_X.nc',
+    note: 'Опустите щуп ВНУТРЬ паза/кармана примерно посередине по X на рабочей высоте Z. Щуп коснется -X и +X, встанет ровно в центр и обнулит X0.'
+  },
+  in_y: {
+    name: 'Inner Center Y (Slot)',
+    file: 'probe_slot_center_Y.nc',
+    note: 'Опустите щуп ВНУТРЬ паза/кармана примерно посередине по Y на рабочей высоте Z. Щуп коснется -Y и +Y, встанет ровно в центр и обнулит Y0.'
+  },
+  out_xy: {
+    name: 'Outer Center XY (Workpiece / Boss)',
+    file: 'probe_workpiece_center_XY.nc',
+    note: 'Поставьте щуп НАД примерным центром заготовки на безопасной высоте (3-5 мм выше верха детали). Касания по Z НЕ БУДЕТ! Щуп отъедет за габарит, опустится на заданную глубину Z, обмерит 4 стороны, вернется в центр и обнулит X0 Y0.'
+  },
+  out_x: {
+    name: 'Outer Center X (Web / Boss X)',
+    file: 'probe_workpiece_center_X.nc',
+    note: 'Поставьте щуп НАД примерным центром заготовки/выступа на безопасной высоте (3-5 мм выше верха). Удобно, когда деталь в тисках. Обмерит левую и правую стенки и обнулит X0.'
+  },
+  out_y: {
+    name: 'Outer Center Y (Web / Boss Y)',
+    file: 'probe_workpiece_center_Y.nc',
+    note: 'Поставьте щуп НАД примерным центром заготовки/выступа на безопасной высоте (3-5 мм выше верха). Обмерит переднюю и заднюю стенки и обнулит Y0.'
+  },
+  meas_x: {
+    name: 'Measure Inner Width / Bore X',
+    file: 'probe_measure_width_X.nc',
+    note: 'Щуп ВНУТРИ отверстия или паза на рабочей Z. Коснется -X и +X, отскочит и покажет на экране по оси X РЕАЛЬНЫЙ размер (с учетом диаметра шарика D). Удобно и для калибровки шарика!'
+  },
+  meas_y: {
+    name: 'Measure Inner Width / Bore Y',
+    file: 'probe_measure_width_Y.nc',
+    note: 'Щуп ВНУТРИ отверстия или паза на рабочей Z. Коснется -Y и +Y, отскочит и покажет на экране по оси Y РЕАЛЬНЫЙ размер (с учетом диаметра шарика D).'
+  },
+  circ_3pt_yp: {
+    name: 'Circle Center 3-Point (-X, +X, +Y)',
+    file: 'probe_circle_3pt_Y+.nc',
+    note: 'Щуп ВНУТРИ большого отверстия или дуги на рабочей Z. Коснется -X, +X и +Y (вверх), точно вычислит центр окружности по 3 точкам, переедет в него и обнулит X0 Y0.'
+  },
+  circ_3pt_ym: {
+    name: 'Circle Center 3-Point (-X, +X, -Y)',
+    file: 'probe_circle_3pt_Y-.nc',
+    note: 'Щуп ВНУТРИ большого отверстия или дуги на рабочей Z. Коснется -X, +X и -Y (вниз), точно вычислит центр окружности по 3 точкам, переедет в него и обнулит X0 Y0.'
+  },
+  align_yp: {
+    name: 'Align Edge Y+ (step along X)',
+    file: 'probe_align_Y+.nc',
+    note: 'Щуп в 3-10 мм перед кромкой/тисками. Коснется в точке 1 (Y=0), сдвинется по X на заданный шаг (можно с минусом!), коснется в точке 2 и покажет на экране по Y ЧИСТЫЙ перекос.'
+  },
+  align_xp: {
+    name: 'Align Edge X+ (step along Y)',
+    file: 'probe_align_X+.nc',
+    note: 'Щуп в 3-10 мм слева от кромки. Коснется в точке 1 (X=0), сдвинется по Y на заданный шаг (можно с минусом!), коснется в точке 2 и покажет на экране по X ЧИСТЫЙ перекос.'
+  }
+};
+
+function numVal(id, defVal) {
+  var el = document.getElementById(id);
+  if (!el) return defVal;
+  var v = parseFloat(String(el.value).replace(',', '.'));
+  return isNaN(v) ? defVal : v;
+}
+
+function fmt(n) {
+  var s = Number(n).toFixed(3);
+  s = s.replace(/\.?0+$/, '');
+  return s === '' || s === '-0' ? '0' : s;
+}
+
+function probeBlock(axis, dir, polMode) {
+  var port = (axis === 'X') ? 'I' : 'J';
+  var pol  = (axis === 'X') ? 'P' : 'Q';
+  var hitVal = (polMode === 'NC') ? '0' : '1';
+  var relVal = (polMode === 'NC') ? '1' : '0';
+  var sign = (dir > 0) ? '' : '-';
+  var opp  = (dir > 0) ? '-' : '';
+  return [
+    'G04 P10',
+    'M802 P196609',
+    'G04 P10',
+    'G904 ' + axis + '=' + sign + '#3 ' + port + '0 ' + pol + hitVal,
+    'G04 P50',
+    'G904 ' + axis + '=' + opp + '#4 ' + port + '0 ' + pol + relVal,
+    'G04 P10',
+    'M802 P196608',
+    'G04 P10',
+    'G91 G01 ' + axis + '=' + opp + '#6 F=#5',
+    'G04 P10',
+    'M802 P196609',
+    'G04 P10',
+    'G904 ' + axis + '=' + sign + '#4 ' + port + '0 ' + pol + hitVal,
+    'G04 P50',
+    'G904 ' + axis + '=' + opp + '15 ' + port + '0 ' + pol + relVal,
+    'G04 P10',
+    'M802 P196608',
+    'G04 P10',
+    'G906'
+  ].join('\r\n');
+}
+
+function generateGcode() {
+  var ball = numVal('p_ball', 2.0);
+  var fast = numVal('p_fast', 150);
+  var slow = numVal('p_slow', 25);
+  var move = numVal('p_move', 500);
+  var ret  = numVal('p_ret', 2.0);
+  var shift = numVal('p_shift', 15.0);
+  var wx   = numVal('p_wx', 40.0);
+  var wy   = numVal('p_wy', 40.0);
+  var clr  = numVal('p_clr', 10.0);
+  var zdown = numVal('p_zdown', 8.0);
+  var zf   = numVal('p_zf', 200);
+  var alignStep = numVal('p_align_step', 100.0);
+  var pol  = document.getElementById('p_pol').value;
+  var dbl  = document.getElementById('p_double').checked;
+  var noZero = document.getElementById('p_nozero').checked;
+
+  var lines = [];
+  lines.push("' ============================================================");
+  lines.push("' NcStudio 5.5.60 - 2D Probe Macro (NO Z PROBING)");
+  lines.push("' Mode: " + MODES[currentMode].name);
+  lines.push("' Probe polarity: " + pol + " (Port 0)");
+  lines.push("' ============================================================");
+  lines.push("#1=" + fmt(ball) + "   ' Stylus ball diameter (mm)");
+  lines.push("#2=#1/2  ' Ball radius (mm)");
+  lines.push("#3=" + fmt(fast) + "   ' Fast probe speed (mm/min)");
+  lines.push("#4=" + fmt(slow) + "    ' Slow probe speed (mm/min)");
+  lines.push("#5=" + fmt(move) + "   ' Travel feedrate (mm/min)");
+  lines.push("#6=" + fmt(ret) + "   ' Retract distance (mm)");
+  lines.push("");
+  lines.push("' Safety: stop spindle if running");
+  lines.push("G906");
+  lines.push("IF(#SSOUTPORT24) M5; G04 P3000;");
+  lines.push("G90");
+  lines.push("");
+
+  if (currentMode.indexOf('edge_') === 0) {
+    var axis = (currentMode === 'edge_xp' || currentMode === 'edge_xm') ? 'X' : 'Y';
+    var dir  = (currentMode === 'edge_xp' || currentMode === 'edge_yp') ? 1 : -1;
+    var setZ = (dir > 0) ? '-#2' : '#2';
+    var rtr  = (dir > 0) ? '-#6' : '#6';
+    lines.push(probeBlock(axis, dir, pol));
+    if (!noZero) {
+      lines.push("G92 " + axis + "=" + setZ);
+    } else {
+      lines.push("' Zeroing disabled (alignment / check mode)");
+    }
+    lines.push("G91 G01 " + axis + "=" + rtr + " F=#5");
+    lines.push("G90");
+  }
+  else if (currentMode.indexOf('oc_') === 0) {
+    var dx = (currentMode === 'oc_xm_ym' || currentMode === 'oc_xm_yp') ? 1 : -1;
+    var dy = (currentMode === 'oc_xm_ym' || currentMode === 'oc_xp_ym') ? 1 : -1;
+    var sx  = (dx > 0) ? '' : '-';
+    var osx = (dx > 0) ? '-' : '';
+    var sy  = (dy > 0) ? '' : '-';
+    var osy = (dy > 0) ? '-' : '';
+    lines.push("#8=" + fmt(shift) + "  ' Shift along edge (mm)");
+    lines.push("");
+    lines.push("' Step 1: Move along Y to face X wall");
+    lines.push("G91 G01 Y=" + sy + "#8 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock('X', dx, pol));
+    lines.push("G92 X=" + osx + "#2");
+    lines.push("G91 G01 X=" + osx + "#6 F=#5");
+    lines.push("");
+    lines.push("' Step 2: Return past corner and move along X to face Y wall");
+    lines.push("G91 G01 Y=" + osy + "#8 F=#5");
+    lines.push("G90 G01 X=" + sx + "#8 F=#5");
+    lines.push(probeBlock('Y', dy, pol));
+    lines.push("G92 Y=" + osy + "#2");
+    lines.push("G91 G01 Y=" + osy + "#6 F=#5");
+    lines.push("G90");
+  }
+  else if (currentMode.indexOf('ic_') === 0) {
+    var idx = (currentMode === 'ic_xm_ym' || currentMode === 'ic_xm_yp') ? -1 : 1;
+    var idy = (currentMode === 'ic_xm_ym' || currentMode === 'ic_xp_ym') ? -1 : 1;
+    var iosx = (idx > 0) ? '-' : '';
+    var iosy = (idy > 0) ? '-' : '';
+    lines.push("' Probe X wall");
+    lines.push(probeBlock('X', idx, pol));
+    lines.push("G92 X=" + iosx + "#2");
+    lines.push("G91 G01 X=" + iosx + "#6 F=#5");
+    lines.push("G90");
+    lines.push("");
+    lines.push("' Probe Y wall");
+    lines.push(probeBlock('Y', idy, pol));
+    lines.push("G92 Y=" + iosy + "#2");
+    lines.push("G91 G01 Y=" + iosy + "#6 F=#5");
+    lines.push("G90");
+  }
+  else if (currentMode === 'in_x') {
+    lines.push("G92 X0");
+    lines.push(probeBlock('X', -1, pol));
+    lines.push("#20=#SSCURWORKCOOR0");
+    lines.push("G91 G01 X=#6 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock('X', 1, pol));
+    lines.push("#21=#SSCURWORKCOOR0");
+    lines.push("G91 G01 X=-#6 F=#5");
+    lines.push("G90");
+    lines.push("#22=(#20+#21)/2");
+    lines.push("G90 G01 X=#22 F=#5");
+    lines.push("G92 X0");
+  }
+  else if (currentMode === 'in_y') {
+    lines.push("G92 Y0");
+    lines.push(probeBlock('Y', -1, pol));
+    lines.push("#23=#SSCURWORKCOOR1");
+    lines.push("G91 G01 Y=#6 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock('Y', 1, pol));
+    lines.push("#24=#SSCURWORKCOOR1");
+    lines.push("G91 G01 Y=-#6 F=#5");
+    lines.push("G90");
+    lines.push("#25=(#23+#24)/2");
+    lines.push("G90 G01 Y=#25 F=#5");
+    lines.push("G92 Y0");
+  }
+  else if (currentMode === 'in_xy') {
+    var passes = dbl ? 2 : 1;
+    lines.push("G92 X0 Y0");
+    for (var p = 1; p <= passes; p++) {
+      lines.push("' === PASS " + p + ": X ===");
+      lines.push(probeBlock('X', -1, pol));
+      lines.push("#20=#SSCURWORKCOOR0");
+      lines.push("G91 G01 X=#6 F=#5");
+      lines.push("G90");
+      lines.push(probeBlock('X', 1, pol));
+      lines.push("#21=#SSCURWORKCOOR0");
+      lines.push("G91 G01 X=-#6 F=#5");
+      lines.push("G90");
+      lines.push("#22=(#20+#21)/2");
+      lines.push("G90 G01 X=#22 F=#5");
+      lines.push("G92 X0");
+      lines.push("");
+      lines.push("' === PASS " + p + ": Y ===");
+      lines.push(probeBlock('Y', -1, pol));
+      lines.push("#23=#SSCURWORKCOOR1");
+      lines.push("G91 G01 Y=#6 F=#5");
+      lines.push("G90");
+      lines.push(probeBlock('Y', 1, pol));
+      lines.push("#24=#SSCURWORKCOOR1");
+      lines.push("G91 G01 Y=-#6 F=#5");
+      lines.push("G90");
+      lines.push("#25=(#23+#24)/2");
+      lines.push("G90 G01 Y=#25 F=#5");
+      lines.push("G92 Y0");
+      lines.push("");
+    }
+  }
+  else if (currentMode === 'out_x' || currentMode === 'out_y' || currentMode === 'out_xy') {
+    lines.push("#7=" + fmt(zdown) + "   ' Z drop depth from current safe height (mm)");
+    lines.push("#8=" + fmt(zf) + "   ' Z move feedrate (mm/min)");
+    lines.push("#12=" + fmt(clr) + " ' Side clearance outside part (mm)");
+    if (currentMode === 'out_x' || currentMode === 'out_xy') {
+      lines.push("#10=" + fmt(wx) + " ' Approx workpiece width X (mm)");
+      lines.push("#30=(#10/2)+#12");
+    }
+    if (currentMode === 'out_y' || currentMode === 'out_xy') {
+      lines.push("#11=" + fmt(wy) + " ' Approx workpiece width Y (mm)");
+      lines.push("#31=(#11/2)+#12");
+    }
+    lines.push("");
+    if (currentMode === 'out_xy') lines.push("G92 X0 Y0");
+    else if (currentMode === 'out_x') lines.push("G92 X0");
+    else lines.push("G92 Y0");
+
+    var outerPasses = (currentMode === 'out_xy' && dbl) ? 2 : 1;
+    for (var op = 1; op <= outerPasses; op++) {
+      if (currentMode === 'out_x' || currentMode === 'out_xy') {
+        lines.push("' === OUTER X (Pass " + op + ") ===");
+        lines.push("G90 G01 X=-#30 F=#5");
+        lines.push("G91 G01 Z=-#7 F=#8");
+        lines.push("G90");
+        lines.push(probeBlock('X', 1, pol));
+        lines.push("#20=#SSCURWORKCOOR0");
+        lines.push("G91 G01 X=-#6 F=#5");
+        lines.push("G91 G01 Z=#7 F=#8");
+        lines.push("G90");
+        lines.push("G90 G01 X=#30 F=#5");
+        lines.push("G91 G01 Z=-#7 F=#8");
+        lines.push("G90");
+        lines.push(probeBlock('X', -1, pol));
+        lines.push("#21=#SSCURWORKCOOR0");
+        lines.push("G91 G01 X=#6 F=#5");
+        lines.push("G91 G01 Z=#7 F=#8");
+        lines.push("G90");
+        lines.push("#22=(#20+#21)/2");
+        lines.push("G90 G01 X=#22 F=#5");
+        lines.push("G92 X0");
+        lines.push("");
+      }
+      if (currentMode === 'out_y' || currentMode === 'out_xy') {
+        lines.push("' === OUTER Y (Pass " + op + ") ===");
+        lines.push("G90 G01 Y=-#31 F=#5");
+        lines.push("G91 G01 Z=-#7 F=#8");
+        lines.push("G90");
+        lines.push(probeBlock('Y', 1, pol));
+        lines.push("#23=#SSCURWORKCOOR1");
+        lines.push("G91 G01 Y=-#6 F=#5");
+        lines.push("G91 G01 Z=#7 F=#8");
+        lines.push("G90");
+        lines.push("G90 G01 Y=#31 F=#5");
+        lines.push("G91 G01 Z=-#7 F=#8");
+        lines.push("G90");
+        lines.push(probeBlock('Y', -1, pol));
+        lines.push("#24=#SSCURWORKCOOR1");
+        lines.push("G91 G01 Y=#6 F=#5");
+        lines.push("G91 G01 Z=#7 F=#8");
+        lines.push("G90");
+        lines.push("#25=(#23+#24)/2");
+        lines.push("G90 G01 Y=#25 F=#5");
+        lines.push("G92 Y0");
+        lines.push("");
+      }
+    }
+  }
+
+  else if (currentMode === 'meas_x' || currentMode === 'meas_y') {
+    var ax = (currentMode === 'meas_x') ? 'X' : 'Y';
+    lines.push("' Result: after finish, " + ax + " coordinate on screen = REAL width/diameter (mm)");
+    lines.push(probeBlock(ax, -1, pol));
+    lines.push("G92 " + ax + "=#1+#6");
+    lines.push("G91 G01 " + ax + "=#6 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock(ax, 1, pol));
+    lines.push("G91 G01 " + ax + "=-#6 F=#5");
+    lines.push("G90");
+  }
+  else if (currentMode === 'circ_3pt_yp' || currentMode === 'circ_3pt_ym') {
+    var yDir = (currentMode === 'circ_3pt_yp') ? 1 : -1;
+    lines.push("' 3-Point Circle Center: P1(-X), P2(+X), P3(" + (yDir > 0 ? "+Y" : "-Y") + ")");
+    lines.push("G92 X0 Y0");
+    lines.push("' Point 1: -X");
+    lines.push(probeBlock('X', -1, pol));
+    lines.push("#20=#SSCURWORKCOOR0");
+    lines.push("G90 G01 X0 F=#5");
+    lines.push("' Point 2: +X");
+    lines.push(probeBlock('X', 1, pol));
+    lines.push("#21=#SSCURWORKCOOR0");
+    lines.push("G90 G01 X0 F=#5");
+    lines.push("' Point 3: " + (yDir > 0 ? "+Y" : "-Y"));
+    lines.push(probeBlock('Y', yDir, pol));
+    lines.push("#22=#SSCURWORKCOOR1");
+    lines.push("G91 G01 Y=" + (yDir > 0 ? "-#6" : "#6") + " F=#5");
+    lines.push("G90");
+    lines.push("' Exact circumcenter: Xc=(x1+x2)/2, Yc=(y3*y3 + x1*x2)/(2*y3)");
+    lines.push("#26=(#20+#21)/2");
+    lines.push("#27=((#22*#22)+(#20*#21))/(2*#22)");
+    lines.push("G90 G01 X=#26 Y=#27 F=#5");
+    lines.push("G92 X0 Y0");
+  }
+  else if (currentMode === 'align_yp' || currentMode === 'align_xp') {
+    var pAx = (currentMode === 'align_yp') ? 'Y' : 'X';
+    var sAx = (currentMode === 'align_yp') ? 'X' : 'Y';
+    lines.push("#9=" + fmt(alignStep) + "  ' Step along edge between point 1 and point 2 (mm)");
+    lines.push("' Result: after finish, " + pAx + " coordinate on screen = PURE SKEW over step #9");
+    lines.push(probeBlock(pAx, 1, pol));
+    lines.push("G92 " + pAx + "=#6");
+    lines.push("G91 G01 " + pAx + "=-#6 F=#5");
+    lines.push("G91 G01 " + sAx + "=#9 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock(pAx, 1, pol));
+    lines.push("G91 G01 " + pAx + "=-#6 F=#5");
+    lines.push("G90");
+  }
+
+  lines.push("M30");
+  return lines.join('\r\n') + '\r\n';
+}
+
+function supportsSvg() {
+  try {
+    return !!(document.createElementNS && document.createElementNS('http://www.w3.org/2000/svg', 'svg').createSVGRect);
+  } catch (e) {
+    return false;
+  }
+}
+
+function drawDiagramFallback(mode) {
+  // Works even in IE7 / IE8 on old Windows 7 without SVG support
+  var h = '<div style="position:relative;width:210px;height:140px;margin:0 auto;background:#151820;border:1px solid #2c3445;overflow:hidden;">';
+  function box(x, y, w, hh, bg) {
+    return '<div style="position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + hh + 'px;background:' + (bg || '#2f486d') + ';border:2px solid #7ab8ff;"></div>';
+  }
+  function dot(x, y) {
+    return '<div style="position:absolute;left:' + (x-6) + 'px;top:' + (y-6) + 'px;width:12px;height:12px;background:#ff5555;border:1px solid #ffffff;"></div>';
+  }
+  function zmk(x, y) {
+    return '<div style="position:absolute;left:' + (x-1) + 'px;top:' + (y-7) + 'px;width:2px;height:14px;background:#58a6ff;"></div>' +
+           '<div style="position:absolute;left:' + (x-7) + 'px;top:' + (y-1) + 'px;width:14px;height:2px;background:#58a6ff;"></div>';
+  }
+  if (mode === 'edge_xp')      h += box(105, 25, 80, 90) + dot(55, 70) + zmk(105, 70);
+  else if (mode === 'edge_xm') h += box(25, 25, 80, 90) + dot(155, 70) + zmk(105, 70);
+  else if (mode === 'edge_yp') h += box(55, 18, 100, 52) + dot(105, 112) + zmk(105, 70);
+  else if (mode === 'edge_ym') h += box(55, 70, 100, 52) + dot(105, 28) + zmk(105, 70);
+  else if (mode.indexOf('oc_') === 0) {
+    h += box(60, 30, 90, 80);
+    if (mode === 'oc_xm_ym') h += dot(38, 122) + zmk(60, 110);
+    if (mode === 'oc_xm_yp') h += dot(38, 18)  + zmk(60, 30);
+    if (mode === 'oc_xp_ym') h += dot(172, 122)+ zmk(150, 110);
+    if (mode === 'oc_xp_yp') h += dot(172, 18) + zmk(150, 30);
+  } else if (mode.indexOf('ic_') === 0) {
+    h += box(35, 15, 140, 110) + box(55, 32, 100, 76, '#151820');
+    if (mode === 'ic_xm_ym') h += dot(76, 88) + zmk(55, 108);
+    if (mode === 'ic_xm_yp') h += dot(76, 52) + zmk(55, 32);
+    if (mode === 'ic_xp_ym') h += dot(134, 88)+ zmk(155, 108);
+    if (mode === 'ic_xp_yp') h += dot(134, 52)+ zmk(155, 32);
+  } else if (mode === 'in_xy') {
+    h += box(40, 15, 130, 110) + box(70, 35, 70, 70, '#151820') + dot(105, 70) + zmk(105, 70);
+  } else if (mode === 'in_x') {
+    h += box(35, 20, 140, 100) + box(65, 20, 80, 100, '#151820') + dot(105, 70) + zmk(105, 70);
+  } else if (mode === 'in_y') {
+    h += box(35, 20, 140, 100) + box(35, 40, 140, 60, '#151820') + dot(105, 70) + zmk(105, 70);
+  } else if (mode === 'out_xy') {
+    h += box(65, 35, 80, 70) + dot(105, 70) + zmk(105, 70);
+  } else if (mode === 'out_x') {
+    h += box(65, 25, 80, 90) + dot(105, 70) + zmk(105, 70);
+  } else if (mode === 'out_y') {
+    h += box(45, 38, 120, 64) + dot(105, 70) + zmk(105, 70);
+  }
+  h += '<div style="position:absolute;left:4px;bottom:2px;font-size:10px;color:#8490a6;">Красный=щуп, Крест=X0Y0</div></div>';
+  document.getElementById('diagramBox').innerHTML = h;
+}
+
+function drawDiagram(mode) {
+  if (!supportsSvg()) {
+    drawDiagramFallback(mode);
+    return;
+  }
+  var svg = '<svg width="210" height="140" viewBox="0 0 210 140" xmlns="http://www.w3.org/2000/svg">';
+  // Axes hint
+  svg += '<text x="8" y="132" fill="#6b778f" font-size="10">Y+</text>';
+  svg += '<text x="26" y="132" fill="#6b778f" font-size="10">X+</text>';
+
+  function probeDot(cx, cy) {
+    return '<circle cx="' + cx + '" cy="' + cy + '" r="6" fill="#ff5555" stroke="#ffffff" stroke-width="1.5"/>';
+  }
+  function arrow(x1, y1, x2, y2) {
+    return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#ffd166" stroke-width="2" stroke-dasharray="3,2"/>';
+  }
+  function zeroMark(x, y) {
+    return '<circle cx="' + x + '" cy="' + y + '" r="4" fill="none" stroke="#58a6ff" stroke-width="2"/><line x1="' + (x-7) + '" y1="' + y + '" x2="' + (x+7) + '" y2="' + y + '" stroke="#58a6ff" stroke-width="1.5"/><line x1="' + x + '" y1="' + (y-7) + '" x2="' + x + '" y2="' + (y+7) + '" stroke="#58a6ff" stroke-width="1.5"/>';
+  }
+
+  if (mode === 'edge_xp') {
+    svg += '<rect x="105" y="25" width="80" height="90" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(55, 70, 99, 70) + probeDot(55, 70) + zeroMark(105, 70);
+  } else if (mode === 'edge_xm') {
+    svg += '<rect x="25" y="25" width="80" height="90" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(155, 70, 111, 70) + probeDot(155, 70) + zeroMark(105, 70);
+  } else if (mode === 'edge_yp') {
+    svg += '<rect x="55" y="18" width="100" height="52" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(105, 112, 105, 76) + probeDot(105, 112) + zeroMark(105, 70);
+  } else if (mode === 'edge_ym') {
+    svg += '<rect x="55" y="70" width="100" height="52" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(105, 28, 105, 64) + probeDot(105, 28) + zeroMark(105, 70);
+  } else if (mode.indexOf('oc_') === 0) {
+    svg += '<rect x="60" y="30" width="90" height="80" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    if (mode === 'oc_xm_ym') svg += probeDot(38, 122) + zeroMark(60, 110);
+    if (mode === 'oc_xm_yp') svg += probeDot(38, 18)  + zeroMark(60, 30);
+    if (mode === 'oc_xp_ym') svg += probeDot(172, 122)+ zeroMark(150, 110);
+    if (mode === 'oc_xp_yp') svg += probeDot(172, 18) + zeroMark(150, 30);
+  } else if (mode.indexOf('ic_') === 0) {
+    svg += '<rect x="35" y="15" width="140" height="110" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += '<rect x="55" y="32" width="100" height="76" fill="#151820" stroke="#7ab8ff" stroke-width="2"/>';
+    if (mode === 'ic_xm_ym') svg += probeDot(76, 88) + zeroMark(55, 108);
+    if (mode === 'ic_xm_yp') svg += probeDot(76, 52) + zeroMark(55, 32);
+    if (mode === 'ic_xp_ym') svg += probeDot(134, 88)+ zeroMark(155, 108);
+    if (mode === 'ic_xp_yp') svg += probeDot(134, 52)+ zeroMark(155, 32);
+  } else if (mode === 'in_xy') {
+    svg += '<rect x="40" y="15" width="130" height="110" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += '<circle cx="105" cy="70" r="38" fill="#151820" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(70, 70, 140, 70) + arrow(105, 35, 105, 105) + probeDot(105, 70) + zeroMark(105, 70);
+  } else if (mode === 'in_x' || mode === 'meas_x') {
+    svg += '<rect x="35" y="20" width="140" height="100" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += '<rect x="65" y="20" width="80" height="100" fill="#151820" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(68, 70, 142, 70) + probeDot(105, 70);
+    if (mode === 'in_x') svg += zeroMark(105, 70);
+  } else if (mode === 'in_y' || mode === 'meas_y') {
+    svg += '<rect x="35" y="20" width="140" height="100" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += '<rect x="35" y="40" width="140" height="60" fill="#151820" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(105, 43, 105, 97) + probeDot(105, 70);
+    if (mode === 'in_y') svg += zeroMark(105, 70);
+  } else if (mode === 'circ_3pt_yp' || mode === 'circ_3pt_ym') {
+    svg += '<rect x="40" y="15" width="130" height="110" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += '<circle cx="105" cy="70" r="40" fill="#151820" stroke="#7ab8ff" stroke-width="2"/>';
+    var py = (mode === 'circ_3pt_yp') ? 84 : 56;
+    var ye = (mode === 'circ_3pt_yp') ? 32 : 108;
+    svg += arrow(68, py, 142, py) + arrow(105, py, 105, ye) + probeDot(105, py) + zeroMark(105, 70);
+  } else if (mode === 'align_yp') {
+    svg += '<rect x="35" y="18" width="140" height="44" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(62, 104, 62, 66) + arrow(62, 104, 148, 104) + arrow(148, 104, 148, 66) + probeDot(62, 104);
+  } else if (mode === 'align_xp') {
+    svg += '<rect x="108" y="16" width="66" height="108" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(60, 102, 104, 102) + arrow(60, 102, 60, 36) + arrow(60, 36, 104, 36) + probeDot(60, 102);
+  } else if (mode === 'out_xy') {
+    svg += '<rect x="65" y="35" width="80" height="70" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(35, 70, 62, 70) + arrow(175, 70, 148, 70) + arrow(105, 12, 105, 32) + arrow(105, 128, 105, 108);
+    svg += probeDot(105, 70) + zeroMark(105, 70);
+  } else if (mode === 'out_x') {
+    svg += '<rect x="65" y="25" width="80" height="90" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(35, 70, 62, 70) + arrow(175, 70, 148, 70) + probeDot(105, 70) + zeroMark(105, 70);
+  } else if (mode === 'out_y') {
+    svg += '<rect x="45" y="38" width="120" height="64" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(105, 12, 105, 35) + arrow(105, 128, 105, 105) + probeDot(105, 70) + zeroMark(105, 70);
+  }
+
+  svg += '</svg>';
+  document.getElementById('diagramBox').innerHTML = svg;
+}
+
+function selectMode(mode) {
+  currentMode = mode;
+  for (var k in MODES) {
+    if (MODES.hasOwnProperty(k)) {
+      var b = document.getElementById('btn_' + k);
+      if (b) b.className = (k === mode) ? 'mode-btn active' : 'mode-btn';
+    }
+  }
+  document.getElementById('box_corner_shift').className = (mode.indexOf('oc_') === 0) ? 'field-row' : 'field-row hidden';
+  document.getElementById('box_align_step').className = (mode.indexOf('align_') === 0) ? 'field-row' : 'field-row hidden';
+  var isOuter = (mode === 'out_x' || mode === 'out_y' || mode === 'out_xy');
+  document.getElementById('box_outer_dims').className = isOuter ? '' : 'hidden';
+  if (isOuter) {
+    document.getElementById('cell_wx').style.display = (mode === 'out_y') ? 'none' : '';
+    document.getElementById('cell_wy').style.display = (mode === 'out_x') ? 'none' : '';
+  }
+  document.getElementById('box_double_pass').className = (mode === 'in_xy' || mode === 'out_xy') ? 'chk-row' : 'chk-row hidden';
+  document.getElementById('box_no_zero').className = (mode.indexOf('edge_') === 0) ? 'chk-row' : 'chk-row hidden';
+
+  if (!isHta) {
+    document.getElementById('p_filename').value = MODES[mode].file;
+  }
+  document.getElementById('setupNote').innerHTML = MODES[mode].note;
+  drawDiagram(mode);
+  updateAll();
+}
+
+function toggleCalib() {
+  var el = document.getElementById('box_calib');
+  el.className = (el.className.indexOf('hidden') !== -1) ? '' : 'hidden';
+}
+
+function applyCalib() {
+  var dOld = numVal('p_ball', 2.0);
+  var dReal = numVal('c_real', 20.0);
+  var dMeas = numVal('c_meas', 20.0);
+  var dEff = dOld + dReal - dMeas;
+  if (dEff <= 0.1 || dEff > 20.0) {
+    document.getElementById('c_res').innerHTML = 'Проверьте числа (получилось D=' + fmt(dEff) + ')';
+    return;
+  }
+  document.getElementById('p_ball').value = dEff.toFixed(3);
+  document.getElementById('c_res').innerHTML = 'Применено: D = ' + dEff.toFixed(3) + ' мм (поправка ' + (dReal - dMeas).toFixed(3) + ')';
+  updateAll();
+}
+
+function saveSettings() {
+  try {
+    if (window.localStorage) {
+      var ids = ['p_ball','p_pol','p_fast','p_slow','p_move','p_ret','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
+      for (var i = 0; i < ids.length; i++) {
+        localStorage.setItem('ncs_probe_' + ids[i], document.getElementById(ids[i]).value);
+      }
+    }
+  } catch (e) {}
+}
+
+function loadSettings() {
+  try {
+    if (window.localStorage) {
+      var ids = ['p_ball','p_pol','p_fast','p_slow','p_move','p_ret','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
+      for (var i = 0; i < ids.length; i++) {
+        var v = localStorage.getItem('ncs_probe_' + ids[i]);
+        if (v !== null && v !== '') document.getElementById(ids[i]).value = v;
+      }
+    }
+  } catch (e) {}
+}
+
+function updateAll() {
+  saveSettings();
+  document.getElementById('codeOut').value = generateGcode();
+}
+
+function setStatus(msg) {
+  document.getElementById('statusBar').innerHTML = msg;
+}
+
+function copyCode() {
+  var ta = document.getElementById('codeOut');
+  ta.focus();
+  ta.select();
+  try {
+    document.execCommand('copy');
+    setStatus('Скопировано в буфер обмена!');
+  } catch (e) {
+    setStatus('Выделите код и нажмите Ctrl+C.');
+  }
+}
+
+function downloadNc() {
+  var text = document.getElementById('codeOut').value;
+  var fname = document.getElementById('p_filename').value || 'probe.nc';
+  try {
+    var blob = new Blob([text], { type: 'text/plain;charset=us-ascii' });
+    if (window.navigator && window.navigator.msSaveOrOpenBlob) {
+      window.navigator.msSaveOrOpenBlob(blob, fname);
+    } else {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setStatus('Файл ' + fname + ' сохранен.');
+  } catch (e) {
+    setStatus('Браузер не поддерживает скачивание Blob — используйте «Скопировать G-код».');
+  }
+}
+
+function saveDirectHta() {
+  try {
+    var fso = new ActiveXObject('Scripting.FileSystemObject');
+    var href = unescape(document.location.pathname);
+    if (href.charAt(0) === '/') href = href.substring(1);
+    href = href.replace(/\//g, '\\');
+    var folder = fso.GetParentFolderName(href);
+    var fname = document.getElementById('p_filename').value || 'probe.nc';
+    var fullPath = folder + '\\' + fname;
+    var f = fso.CreateTextFile(fullPath, true, false); // ASCII/ANSI, no BOM
+    f.Write(document.getElementById('codeOut').value);
+    f.Close();
+    setStatus('Записано: ' + fullPath);
+  } catch (e) {
+    setStatus('Ошибка прямой записи: ' + e.message);
+  }
+}
+
+window.onload = function() {
+  if (isHta) {
+    document.getElementById('btnSaveDirect').style.display = 'block';
+    document.getElementById('btnDownload').style.display = 'none';
+    document.getElementById('p_filename').value = 'probe.nc';
+  }
+  loadSettings();
+  selectMode('in_xy');
+};
+</script>
+</body>
+</html>

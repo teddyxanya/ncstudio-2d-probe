@@ -41,6 +41,15 @@ namespace NcStudioProbeGen
         private static extern bool IsWindowVisible(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetDlgCtrlID(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+        private static extern int GetWindowTextA(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", CharSet = CharSet.Ansi)]
@@ -107,9 +116,15 @@ namespace NcStudioProbeGen
 
         private Panel topBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
         private FlowLayoutPanel settingsFlow;
-        private Button btnMiniToggle, btnBridgeConnect;
+        private Button btnMiniToggle, btnBridgeConnect, btnScanOpen;
         private CheckBox chkTopMost;
-        private Label lblBridgeStatus;
+        private Label lblBridgeStatus, lblDro;
+        private System.Windows.Forms.Timer droTimer;
+        private int droTickCount = 0;
+        private IntPtr cachedNcRoot = IntPtr.Zero;
+        private IntPtr hWx = IntPtr.Zero, hWy = IntPtr.Zero, hWz = IntPtr.Zero;
+        private IntPtr hMx = IntPtr.Zero, hMy = IntPtr.Zero, hMz = IntPtr.Zero;
+        private ScanForm scanForm = null;
         private bool isMiniMode = false;
         private Size fullSize = new Size(1096, 795);
 
@@ -135,6 +150,11 @@ namespace NcStudioProbeGen
             LoadSettings();
             SelectMode("in_xy");
             RefreshBridgeStatusQuiet();
+            droTimer = new System.Windows.Forms.Timer();
+            droTimer.Interval = 250;
+            droTimer.Tick += DroTimer_Tick;
+            droTimer.Start();
+            UpdateDroDisplay();
         }
 
         private void InitModes()
@@ -188,7 +208,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — Генератор 3D-поиска щупом (XY + Z) v1.5.1";
+            this.Text = "NcStudio 5.5.60 — Генератор 3D-поиска щупом (XY + Z) v1.6";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -234,13 +254,34 @@ namespace NcStudioProbeGen
             btnBridgeConnect.Click += BtnBridgeConnect_Click;
             topBar.Controls.Add(btnBridgeConnect);
 
+            btnScanOpen = new Button();
+            btnScanOpen.Text = "Обмер / Скан";
+            btnScanOpen.Location = new Point(362, 4);
+            btnScanOpen.Size = new Size(104, 24);
+            btnScanOpen.BackColor = Color.FromArgb(46, 98, 72);
+            btnScanOpen.ForeColor = Color.White;
+            btnScanOpen.FlatStyle = FlatStyle.Flat;
+            btnScanOpen.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
+            btnScanOpen.Click += BtnScanOpen_Click;
+            topBar.Controls.Add(btnScanOpen);
+
             lblBridgeStatus = new Label();
             lblBridgeStatus.Text = "Мост: не подключен";
-            lblBridgeStatus.Location = new Point(364, 7);
-            lblBridgeStatus.Size = new Size(340, 18);
+            lblBridgeStatus.Location = new Point(474, 7);
+            lblBridgeStatus.Size = new Size(256, 18);
             lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
-            lblBridgeStatus.Font = new Font("Segoe UI", 8.2F);
+            lblBridgeStatus.Font = new Font("Segoe UI", 8.0F);
             topBar.Controls.Add(lblBridgeStatus);
+
+            lblDro = new Label();
+            lblDro.Text = "DRO: NcStudio не найдена";
+            lblDro.Location = new Point(734, 7);
+            lblDro.Size = new Size(322, 18);
+            lblDro.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblDro.TextAlign = ContentAlignment.MiddleRight;
+            lblDro.ForeColor = Color.FromArgb(160, 175, 198);
+            lblDro.Font = new Font("Consolas", 8.6F, FontStyle.Bold);
+            topBar.Controls.Add(lblDro);
 
             // LEFT PANEL: Mode buttons
             leftPanel = new Panel();
@@ -617,7 +658,7 @@ namespace NcStudioProbeGen
         {
             Form dlg = new Form();
             dlg.Text = "Калибровка эффективного диаметра шарика";
-            dlg.Size = new Size(390, 250);
+            dlg.Size = new Size(410, 285);
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
@@ -629,33 +670,49 @@ namespace NcStudioProbeGen
             Label info = new Label();
             info.Text = "1) Замерьте эталонное отверстие/подшипник режимом\r\n«Замер диаметра / паза X» с текущим D.\r\n2) Введите реальный размер и показание станка:";
             info.Location = new Point(14, 12);
-            info.Size = new Size(355, 52);
+            info.Size = new Size(375, 52);
             info.ForeColor = Color.FromArgb(195, 215, 245);
 
-            Label l1 = MakeLabel("Эталонный диаметр отверстия (мм):", 14, 72, 220);
-            TextBox tReal = MakeTextBox("20.000", 240, 70, 120);
+            Label l1 = MakeLabel("Эталонный диаметр отверстия (мм):", 14, 72, 225);
+            TextBox tReal = MakeTextBox("20.000", 248, 70, 134);
 
-            Label l2 = MakeLabel("Что показал станок в NcStudio (мм):", 14, 104, 220);
-            TextBox tMeas = MakeTextBox("20.000", 240, 102, 120);
+            Label l2 = MakeLabel("Что показал станок в NcStudio (мм):", 14, 104, 225);
+            TextBox tMeas = MakeTextBox("20.000", 248, 102, 134);
+
+            Button bTakeX = new Button();
+            bTakeX.Text = "Взять |X| из NcStudio";
+            bTakeX.Location = new Point(248, 130);
+            bTakeX.Size = new Size(134, 24);
+            bTakeX.BackColor = Color.FromArgb(46, 74, 114);
+            bTakeX.ForeColor = Color.White;
+            bTakeX.FlatStyle = FlatStyle.Flat;
+            bTakeX.Font = new Font("Segoe UI", 8F);
+            bTakeX.Click += delegate {
+                double wx, wy, wz;
+                if (TryReadWorkCoords(out wx, out wy, out wz))
+                    tMeas.Text = Math.Abs(wx).ToString("0.000", CultureInfo.InvariantCulture);
+                else
+                    MessageBox.Show("NcStudio не найдена или координаты недоступны.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
 
             Label lRes = new Label();
-            lRes.Location = new Point(14, 138);
-            lRes.Size = new Size(350, 24);
+            lRes.Location = new Point(14, 162);
+            lRes.Size = new Size(370, 24);
             lRes.ForeColor = Color.FromArgb(126, 231, 135);
             lRes.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
 
             Button bApply = new Button();
             bApply.Text = "Рассчитать и применить";
-            bApply.Location = new Point(14, 170);
-            bApply.Size = new Size(210, 32);
+            bApply.Location = new Point(14, 196);
+            bApply.Size = new Size(220, 32);
             bApply.BackColor = Color.FromArgb(35, 134, 54);
             bApply.ForeColor = Color.White;
             bApply.FlatStyle = FlatStyle.Flat;
 
             Button bClose = new Button();
             bClose.Text = "Закрыть";
-            bClose.Location = new Point(236, 170);
-            bClose.Size = new Size(124, 32);
+            bClose.Location = new Point(248, 196);
+            bClose.Size = new Size(134, 32);
             bClose.BackColor = Color.FromArgb(55, 63, 80);
             bClose.ForeColor = Color.White;
             bClose.FlatStyle = FlatStyle.Flat;
@@ -676,7 +733,7 @@ namespace NcStudioProbeGen
                 lRes.Text = "Новый эффективный D = " + tbBall.Text + " мм (поправка " + (dReal - dMeas).ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) + ")";
             };
 
-            dlg.Controls.AddRange(new Control[] { info, l1, tReal, l2, tMeas, lRes, bApply, bClose });
+            dlg.Controls.AddRange(new Control[] { info, l1, tReal, l2, tMeas, bTakeX, lRes, bApply, bClose });
             dlg.ShowDialog(this);
         }
 
@@ -1723,12 +1780,755 @@ namespace NcStudioProbeGen
             g.DrawLine(p, x, y - 8, x, y + 8);
         }
 
+        // === LIVE DRO SYNC FROM NCSTUDIO ===
+        private void DroTimer_Tick(object sender, EventArgs e)
+        {
+            UpdateDroDisplay();
+            droTickCount++;
+            if (droTickCount % 4 == 0)
+            {
+                RefreshBridgeStatusQuiet();
+            }
+        }
+
+        private void UpdateDroDisplay()
+        {
+            double wx, wy, wz, mx, my, mz;
+            if (TryReadNcStudioCoords(out wx, out wy, out wz, out mx, out my, out mz))
+            {
+                lblDro.Text = string.Format(CultureInfo.InvariantCulture,
+                    "DRO: X={0:0.000}  Y={1:0.000}  Z={2:0.000}", wx, wy, wz);
+                lblDro.ForeColor = Color.FromArgb(126, 231, 135);
+            }
+            else
+            {
+                lblDro.Text = "DRO: NcStudio не запущена";
+                lblDro.ForeColor = Color.FromArgb(160, 175, 198);
+            }
+        }
+
+        private double ReadCtrlDouble(IntPtr hCtrl, double defVal)
+        {
+            if (hCtrl == IntPtr.Zero) return defVal;
+            StringBuilder sb = new StringBuilder(64);
+            GetWindowTextA(hCtrl, sb, sb.Capacity);
+            double v;
+            if (double.TryParse(sb.ToString().Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                return v;
+            return defVal;
+        }
+
+        public bool TryReadWorkCoords(out double wx, out double wy, out double wz)
+        {
+            double mx, my, mz;
+            return TryReadNcStudioCoords(out wx, out wy, out wz, out mx, out my, out mz);
+        }
+
+        public bool TryReadNcStudioCoords(out double wx, out double wy, out double wz, out double mx, out double my, out double mz)
+        {
+            wx = wy = wz = mx = my = mz = 0.0;
+            try
+            {
+                if (cachedNcRoot == IntPtr.Zero || !IsWindow(cachedNcRoot) || !IsWindow(hWx))
+                {
+                    Process[] procs = Process.GetProcessesByName("NcStudio");
+                    if (procs == null || procs.Length == 0 || procs[0].MainWindowHandle == IntPtr.Zero)
+                    {
+                        cachedNcRoot = IntPtr.Zero;
+                        hWx = hWy = hWz = hMx = hMy = hMz = IntPtr.Zero;
+                        return false;
+                    }
+                    cachedNcRoot = procs[0].MainWindowHandle;
+                    hWx = hWy = hWz = hMx = hMy = hMz = IntPtr.Zero;
+                    EnumChildWindows(cachedNcRoot, delegate(IntPtr hChild, IntPtr lParam) {
+                        int cid = GetDlgCtrlID(hChild);
+                        if (cid == 11232) hWx = hChild;
+                        else if (cid == 11233) hWy = hChild;
+                        else if (cid == 11234) hWz = hChild;
+                        else if (cid == 11213) hMx = hChild;
+                        else if (cid == 11214) hMy = hChild;
+                        else if (cid == 11215) hMz = hChild;
+                        return true;
+                    }, IntPtr.Zero);
+                }
+
+                if (hWx == IntPtr.Zero || hWy == IntPtr.Zero || hWz == IntPtr.Zero) return false;
+                wx = ReadCtrlDouble(hWx, 0.0);
+                wy = ReadCtrlDouble(hWy, 0.0);
+                wz = ReadCtrlDouble(hWz, 0.0);
+                mx = ReadCtrlDouble(hMx, 0.0);
+                my = ReadCtrlDouble(hMy, 0.0);
+                mz = ReadCtrlDouble(hMz, 0.0);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public string SendPipe(string cmd) { return SendPipeCmd(cmd); }
+        public double GetSafeZ() { return ParseD(tbZSafe, 5.0); }
+        public double GetZMoveFeed() { return ParseD(tbZf, 200.0); }
+
+        public string BuildSingleTouchZCode(double targetX, double targetY, bool moveXYFirst)
+        {
+            bool hitIsOne = (cbPol.SelectedIndex == 0);
+            int portNum = ParsePort();
+            double maxDist = ParseD(tbMaxDist, 30.0);
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("#5=" + Fmt(ParseD(tbMove, 500)));
+            sb.AppendLine("#6=" + Fmt(ParseD(tbRet, 2.0)));
+            sb.AppendLine("#13=" + Fmt(ParseD(tbZFast, 80)));
+            sb.AppendLine("#14=" + Fmt(ParseD(tbZSlow, 15)));
+            sb.AppendLine("#17=" + Fmt(ParseD(tbZf, 200)));
+            if (maxDist > 0.0) sb.AppendLine("#41=" + Fmt(maxDist));
+            sb.AppendLine("G906");
+            sb.AppendLine("IF(#SSOUTPORT24) M5; G04 P3000;");
+            sb.AppendLine("G90");
+            if (moveXYFirst)
+            {
+                sb.AppendLine("G00 X=" + Fmt(targetX) + " Y=" + Fmt(targetY));
+            }
+            // Touch Z- and stop right at touch point (no G92, no retract up yet) so DRO gives exact Z
+            string hit = hitIsOne ? "1" : "0";
+            string rel = hitIsOne ? "0" : "1";
+            if (maxDist > 0.0) sb.AppendLine("#40=#SSCURWORKCOOR2");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("M802 P196609");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("G904 Z=-#13 K" + portNum + " H" + hit);
+            sb.AppendLine("G04 P50");
+            sb.AppendLine("G904 Z=#14 K" + portNum + " H" + rel);
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("M802 P196608");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("G91 G01 Z=#6 F=#17");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("M802 P196609");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("G904 Z=-#14 K" + portNum + " H" + hit);
+            sb.AppendLine("G04 P50");
+            sb.AppendLine("G904 Z=10 K" + portNum + " H" + rel);
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("M802 P196608");
+            sb.AppendLine("G04 P10");
+            sb.AppendLine("G906");
+            if (maxDist > 0.0) sb.AppendLine("IF(ABS(#SSCURWORKCOOR2-#40)>#41) M801 \"|E|PROBE OUT OF RANGE!\"; M00;");
+            sb.AppendLine("G90");
+            sb.AppendLine("M30");
+            return sb.ToString();
+        }
+
+        public string BuildMoveZCode(double zTarget)
+        {
+            return "G90\r\nG01 Z=" + Fmt(zTarget) + " F=" + Fmt(ParseD(tbZf, 200)) + "\r\nM30\r\n";
+        }
+
+        private void BtnScanOpen_Click(object sender, EventArgs e)
+        {
+            if (scanForm == null || scanForm.IsDisposed)
+            {
+                scanForm = new ScanForm(this);
+            }
+            if (!scanForm.Visible) scanForm.Show(this);
+            else scanForm.BringToFront();
+        }
+
         [STAThread]
         public static void Main()
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
+        }
+    }
+
+    public class ScanPoint
+    {
+        public string Label;
+        public double X;
+        public double Y;
+        public double Z;
+        public ScanPoint(string label, double x, double y, double z)
+        {
+            Label = label; X = x; Y = y; Z = z;
+        }
+    }
+
+    public class ScanForm : Form
+    {
+        private MainForm main;
+        private List<ScanPoint> points = new List<ScanPoint>();
+        private Label lblLive, lblDelta, lblGridCount, lblProgress;
+        private TextBox tbLabel, tbSizeX, tbSizeY, tbStepX, tbStepY, tbSafeZ;
+        private ListView lvPoints;
+        private Button btnTouchZ, btnGridStart, btnGridStop;
+        private System.Windows.Forms.Timer uiTimer;
+        private volatile bool scanStopRequested = false;
+        private volatile bool isScanning = false;
+
+        public ScanForm(MainForm owner)
+        {
+            main = owner;
+            InitScanUI();
+            uiTimer = new System.Windows.Forms.Timer();
+            uiTimer.Interval = 250;
+            uiTimer.Tick += delegate { RefreshLive(); };
+            uiTimer.Start();
+            RefreshLive();
+            UpdateGridCount();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            scanStopRequested = true;
+            if (uiTimer != null) uiTimer.Stop();
+            base.OnFormClosing(e);
+        }
+
+        private void InitScanUI()
+        {
+            this.Text = "Обмер и 3D-сканирование детали (КИМ / Сетка Z)";
+            this.Size = new Size(780, 585);
+            this.MinimumSize = new Size(720, 520);
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = Color.FromArgb(30, 34, 42);
+            this.ForeColor = Color.FromArgb(230, 234, 240);
+            this.Font = new Font("Segoe UI", 8.8F);
+
+            // Live DRO bar
+            lblLive = new Label();
+            lblLive.Location = new Point(12, 10);
+            lblLive.Size = new Size(740, 24);
+            lblLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblLive.BackColor = Color.FromArgb(20, 24, 32);
+            lblLive.ForeColor = Color.FromArgb(126, 231, 135);
+            lblLive.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
+            lblLive.TextAlign = ContentAlignment.MiddleLeft;
+            lblLive.Padding = new Padding(8, 0, 0, 0);
+            this.Controls.Add(lblLive);
+
+            // Group 1: Manual CMM
+            GroupBox gbMan = new GroupBox();
+            gbMan.Text = "Ручной обмер (КИМ)";
+            gbMan.ForeColor = Color.FromArgb(122, 184, 255);
+            gbMan.Location = new Point(12, 42);
+            gbMan.Size = new Size(364, 152);
+            gbMan.BackColor = Color.FromArgb(38, 43, 54);
+            this.Controls.Add(gbMan);
+
+            Label lLbl = new Label(); lLbl.Text = "Метка точки:"; lLbl.Location = new Point(12, 24); lLbl.Size = new Size(92, 18); lLbl.ForeColor = Color.LightGray;
+            tbLabel = new TextBox(); tbLabel.Text = "P1"; tbLabel.Location = new Point(108, 22); tbLabel.Size = new Size(100, 22);
+            tbLabel.BackColor = Color.FromArgb(22, 25, 32); tbLabel.ForeColor = Color.White; tbLabel.BorderStyle = BorderStyle.FixedSingle;
+
+            Button btnAddCur = new Button();
+            btnAddCur.Text = "Записать текущую XYZ";
+            btnAddCur.Location = new Point(12, 52);
+            btnAddCur.Size = new Size(338, 30);
+            btnAddCur.BackColor = Color.FromArgb(35, 134, 54);
+            btnAddCur.ForeColor = Color.White;
+            btnAddCur.FlatStyle = FlatStyle.Flat;
+            btnAddCur.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            btnAddCur.Click += BtnAddCurrent_Click;
+
+            btnTouchZ = new Button();
+            btnTouchZ.Text = "Коснуться Z- и записать (DLL)";
+            btnTouchZ.Location = new Point(12, 88);
+            btnTouchZ.Size = new Size(338, 28);
+            btnTouchZ.BackColor = Color.FromArgb(31, 92, 168);
+            btnTouchZ.ForeColor = Color.White;
+            btnTouchZ.FlatStyle = FlatStyle.Flat;
+            btnTouchZ.Font = new Font("Segoe UI", 8.8F, FontStyle.Bold);
+            btnTouchZ.Click += BtnTouchZ_Click;
+
+            lblDelta = new Label();
+            lblDelta.Text = "Дельта: выберите 2 точки (или >1 точки)";
+            lblDelta.Location = new Point(12, 122);
+            lblDelta.Size = new Size(340, 22);
+            lblDelta.ForeColor = Color.FromArgb(255, 215, 130);
+            lblDelta.Font = new Font("Consolas", 8.2F);
+
+            gbMan.Controls.AddRange(new Control[] { lLbl, tbLabel, btnAddCur, btnTouchZ, lblDelta });
+
+            // Group 2: Auto Z Grid Scan
+            GroupBox gbGrid = new GroupBox();
+            gbGrid.Text = "Авто-сканирование сетки Z (DLL)";
+            gbGrid.ForeColor = Color.FromArgb(122, 184, 255);
+            gbGrid.Location = new Point(386, 42);
+            gbGrid.Size = new Size(366, 152);
+            gbGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbGrid.BackColor = Color.FromArgb(38, 43, 54);
+            this.Controls.Add(gbGrid);
+
+            AddGridField(gbGrid, "Размер X (мм):", "50", out tbSizeX, 12, 22);
+            AddGridField(gbGrid, "Размер Y (мм):", "50", out tbSizeY, 130, 22);
+            AddGridField(gbGrid, "Безопасн. Z (+мм):", main.GetSafeZ().ToString("0.#", CultureInfo.InvariantCulture), out tbSafeZ, 248, 22);
+
+            AddGridField(gbGrid, "Шаг X (мм):", "10", out tbStepX, 12, 64);
+            AddGridField(gbGrid, "Шаг Y (мм):", "10", out tbStepY, 130, 64);
+
+            lblGridCount = new Label();
+            lblGridCount.Location = new Point(248, 82);
+            lblGridCount.Size = new Size(108, 22);
+            lblGridCount.ForeColor = Color.FromArgb(190, 220, 255);
+            lblGridCount.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            gbGrid.Controls.Add(lblGridCount);
+
+            btnGridStart = new Button();
+            btnGridStart.Text = "Старт сетки (DLL)";
+            btnGridStart.Location = new Point(12, 112);
+            btnGridStart.Size = new Size(148, 28);
+            btnGridStart.BackColor = Color.FromArgb(148, 86, 24);
+            btnGridStart.ForeColor = Color.White;
+            btnGridStart.FlatStyle = FlatStyle.Flat;
+            btnGridStart.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            btnGridStart.Click += BtnGridStart_Click;
+
+            btnGridStop = new Button();
+            btnGridStop.Text = "СТОП";
+            btnGridStop.Location = new Point(166, 112);
+            btnGridStop.Size = new Size(74, 28);
+            btnGridStop.BackColor = Color.FromArgb(168, 42, 42);
+            btnGridStop.ForeColor = Color.White;
+            btnGridStop.FlatStyle = FlatStyle.Flat;
+            btnGridStop.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            btnGridStop.Click += delegate { scanStopRequested = true; main.SendPipe("STOP"); };
+
+            lblProgress = new Label();
+            lblProgress.Text = "Готово";
+            lblProgress.Location = new Point(248, 117);
+            lblProgress.Size = new Size(110, 20);
+            lblProgress.ForeColor = Color.FromArgb(126, 231, 135);
+            lblProgress.Font = new Font("Segoe UI", 8.2F);
+
+            gbGrid.Controls.AddRange(new Control[] { btnGridStart, btnGridStop, lblProgress });
+
+            // Points Table (ListView)
+            lvPoints = new ListView();
+            lvPoints.Location = new Point(12, 202);
+            lvPoints.Size = new Size(740, 288);
+            lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            lvPoints.View = View.Details;
+            lvPoints.FullRowSelect = true;
+            lvPoints.GridLines = true;
+            lvPoints.MultiSelect = true;
+            lvPoints.BackColor = Color.FromArgb(17, 20, 26);
+            lvPoints.ForeColor = Color.FromArgb(220, 230, 240);
+            lvPoints.Font = new Font("Consolas", 9F);
+            lvPoints.Columns.Add("#", 42);
+            lvPoints.Columns.Add("Метка", 90);
+            lvPoints.Columns.Add("X (мм)", 110);
+            lvPoints.Columns.Add("Y (мм)", 110);
+            lvPoints.Columns.Add("Z (мм)", 110);
+            lvPoints.Columns.Add("Δ от пред. (мм)", 250);
+            lvPoints.SelectedIndexChanged += delegate { UpdateDeltaInfo(); };
+            this.Controls.Add(lvPoints);
+
+            // Bottom buttons: Delete, Clear, Export CSV / XYZ / DXF
+            int by = 498;
+            Button bDel = MakeActionBtn("Удалить", 12, by, 86, Color.FromArgb(75, 50, 56));
+            bDel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            bDel.Click += BtnDelete_Click;
+
+            Button bClr = MakeActionBtn("Очистить", 104, by, 86, Color.FromArgb(75, 50, 56));
+            bClr.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            bClr.Click += delegate { points.Clear(); RefreshTable(); };
+
+            Button bCsv = MakeActionBtn("Экспорт CSV", 412, by, 108, Color.FromArgb(35, 134, 54));
+            bCsv.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bCsv.Click += BtnExportCsv_Click;
+
+            Button bXyz = MakeActionBtn("Экспорт XYZ", 526, by, 108, Color.FromArgb(31, 92, 168));
+            bXyz.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bXyz.Click += BtnExportXyz_Click;
+
+            Button bDxf = MakeActionBtn("Экспорт DXF", 640, by, 112, Color.FromArgb(118, 72, 152));
+            bDxf.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bDxf.Click += BtnExportDxf_Click;
+
+            this.Controls.AddRange(new Control[] { bDel, bClr, bCsv, bXyz, bDxf });
+        }
+
+        private Button MakeActionBtn(string text, int x, int y, int w, Color bg)
+        {
+            Button b = new Button();
+            b.Text = text; b.Location = new Point(x, y); b.Size = new Size(w, 34);
+            b.BackColor = bg; b.ForeColor = Color.White; b.FlatStyle = FlatStyle.Flat;
+            b.Font = new Font("Segoe UI", 8.8F, FontStyle.Bold);
+            return b;
+        }
+
+        private void AddGridField(Control parent, string lbl, string def, out TextBox tb, int x, int y)
+        {
+            Label l = new Label(); l.Text = lbl; l.Location = new Point(x, y); l.Size = new Size(112, 16);
+            l.ForeColor = Color.LightGray; l.Font = new Font("Segoe UI", 7.8F);
+            tb = new TextBox(); tb.Text = def; tb.Location = new Point(x, y + 17); tb.Size = new Size(106, 21);
+            tb.BackColor = Color.FromArgb(22, 25, 32); tb.ForeColor = Color.White; tb.BorderStyle = BorderStyle.FixedSingle;
+            tb.TextChanged += delegate { UpdateGridCount(); };
+            parent.Controls.Add(l); parent.Controls.Add(tb);
+        }
+
+        private double ParseVal(TextBox tb, double def)
+        {
+            double v;
+            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                return v;
+            return def;
+        }
+
+        private void UpdateGridCount()
+        {
+            if (lblGridCount == null) return;
+            double sx = Math.Abs(ParseVal(tbSizeX, 50));
+            double sy = Math.Abs(ParseVal(tbSizeY, 50));
+            double stx = Math.Max(0.1, Math.Abs(ParseVal(tbStepX, 10)));
+            double sty = Math.Max(0.1, Math.Abs(ParseVal(tbStepY, 10)));
+            int nx = (int)Math.Floor(sx / stx + 1e-6) + 1;
+            int ny = (int)Math.Floor(sy / sty + 1e-6) + 1;
+            lblGridCount.Text = nx + "x" + ny + " = " + (nx * ny) + " т.";
+        }
+
+        private void RefreshLive()
+        {
+            double wx, wy, wz;
+            if (main.TryReadWorkCoords(out wx, out wy, out wz))
+            {
+                lblLive.Text = string.Format(CultureInfo.InvariantCulture,
+                    "NcStudio:  X = {0:0.000}   Y = {1:0.000}   Z = {2:0.000}", wx, wy, wz);
+                lblLive.ForeColor = Color.FromArgb(126, 231, 135);
+            }
+            else
+            {
+                lblLive.Text = "NcStudio: не найдена или окно скрыто";
+                lblLive.ForeColor = Color.FromArgb(160, 175, 198);
+            }
+        }
+
+        private string NextAutoLabel()
+        {
+            return "P" + (points.Count + 1);
+        }
+
+        private void AddPointAndRefresh(string label, double x, double y, double z)
+        {
+            points.Add(new ScanPoint(label, x, y, z));
+            RefreshTable();
+            if (tbLabel.Text.StartsWith("P"))
+            {
+                tbLabel.Text = NextAutoLabel();
+            }
+        }
+
+        private void RefreshTable()
+        {
+            lvPoints.BeginUpdate();
+            lvPoints.Items.Clear();
+            for (int i = 0; i < points.Count; i++)
+            {
+                ScanPoint p = points[i];
+                string deltaStr = "-";
+                if (i > 0)
+                {
+                    ScanPoint prev = points[i - 1];
+                    double dx = p.X - prev.X, dy = p.Y - prev.Y, dz = p.Z - prev.Z;
+                    double d3 = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                    deltaStr = string.Format(CultureInfo.InvariantCulture,
+                        "dX={0:+0.00;-0.00;0} dY={1:+0.00;-0.00;0} dZ={2:+0.00;-0.00;0} L={3:0.00}", dx, dy, dz, d3);
+                }
+                ListViewItem it = new ListViewItem((i + 1).ToString());
+                it.SubItems.Add(p.Label);
+                it.SubItems.Add(p.X.ToString("0.000", CultureInfo.InvariantCulture));
+                it.SubItems.Add(p.Y.ToString("0.000", CultureInfo.InvariantCulture));
+                it.SubItems.Add(p.Z.ToString("0.000", CultureInfo.InvariantCulture));
+                it.SubItems.Add(deltaStr);
+                lvPoints.Items.Add(it);
+            }
+            if (lvPoints.Items.Count > 0)
+            {
+                lvPoints.EnsureVisible(lvPoints.Items.Count - 1);
+            }
+            lvPoints.EndUpdate();
+            UpdateDeltaInfo();
+        }
+
+        private void UpdateDeltaInfo()
+        {
+            if (points.Count < 2)
+            {
+                lblDelta.Text = "Дельта: запишите хотя бы 2 точки";
+                return;
+            }
+            ScanPoint a, b;
+            if (lvPoints.SelectedIndices.Count >= 2)
+            {
+                a = points[lvPoints.SelectedIndices[0]];
+                b = points[lvPoints.SelectedIndices[lvPoints.SelectedIndices.Count - 1]];
+            }
+            else
+            {
+                a = points[points.Count - 2];
+                b = points[points.Count - 1];
+            }
+            double dx = b.X - a.X, dy = b.Y - a.Y, dz = b.Z - a.Z;
+            double d2 = Math.Sqrt(dx * dx + dy * dy);
+            double d3 = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            lblDelta.Text = string.Format(CultureInfo.InvariantCulture,
+                "{0}->{1}: dX={2:0.000} dY={3:0.000} dZ={4:0.000} | 2D={5:0.000} 3D={6:0.000}",
+                a.Label, b.Label, dx, dy, dz, d2, d3);
+        }
+
+        private void BtnAddCurrent_Click(object sender, EventArgs e)
+        {
+            double wx, wy, wz;
+            if (!main.TryReadWorkCoords(out wx, out wy, out wz))
+            {
+                MessageBox.Show("Не удалось прочитать координаты из NcStudio.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string lbl = tbLabel.Text.Trim();
+            if (lbl.Length == 0) lbl = NextAutoLabel();
+            AddPointAndRefresh(lbl, wx, wy, wz);
+        }
+
+        private bool RunAndWaitIdle(string gcode)
+        {
+            string escaped = gcode.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
+            string resp = main.SendPipe("RUN " + escaped);
+            if (resp == null || !resp.StartsWith("OK")) return false;
+            Thread.Sleep(350);
+            for (int i = 0; i < 600; i++)
+            {
+                if (scanStopRequested) return false;
+                string ping = main.SendPipe("PING");
+                if (ping != null && ping.Contains("IDLE=1")) return true;
+                Thread.Sleep(150);
+            }
+            return false;
+        }
+
+        private void BtnTouchZ_Click(object sender, EventArgs e)
+        {
+            if (isScanning) return;
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключен. Нажмите «DLL-мост к NcStudio» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ping.Contains("IDLE=1"))
+            {
+                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            isScanning = true;
+            scanStopRequested = false;
+            btnTouchZ.Enabled = false;
+            btnGridStart.Enabled = false;
+            string lbl = tbLabel.Text.Trim();
+            if (lbl.Length == 0) lbl = NextAutoLabel();
+            double safeRaise = ParseVal(tbSafeZ, 5.0);
+
+            Thread th = new Thread(delegate() {
+                try
+                {
+                    string gTouch = main.BuildSingleTouchZCode(0, 0, false);
+                    if (RunAndWaitIdle(gTouch))
+                    {
+                        Thread.Sleep(150);
+                        double wx = 0, wy = 0, wz = 0;
+                        bool ok = main.TryReadWorkCoords(out wx, out wy, out wz);
+                        if (ok)
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                AddPointAndRefresh(lbl, wx, wy, wz);
+                            });
+                            RunAndWaitIdle(main.BuildMoveZCode(wz + safeRaise));
+                        }
+                    }
+                }
+                finally
+                {
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        isScanning = false;
+                        btnTouchZ.Enabled = true;
+                        btnGridStart.Enabled = true;
+                    });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private void BtnGridStart_Click(object sender, EventArgs e)
+        {
+            if (isScanning) return;
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключен. Нажмите «DLL-мост к NcStudio» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ping.Contains("IDLE=1"))
+            {
+                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            double startX, startY, startZ;
+            if (!main.TryReadWorkCoords(out startX, out startY, out startZ))
+            {
+                MessageBox.Show("Не удалось прочитать стартовые координаты из NcStudio.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            double sizeX = Math.Abs(ParseVal(tbSizeX, 50));
+            double sizeY = Math.Abs(ParseVal(tbSizeY, 50));
+            double stepX = Math.Max(0.2, Math.Abs(ParseVal(tbStepX, 10)));
+            double stepY = Math.Max(0.2, Math.Abs(ParseVal(tbStepY, 10)));
+            double safeClr = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
+
+            int nx = (int)Math.Floor(sizeX / stepX + 1e-6) + 1;
+            int ny = (int)Math.Floor(sizeY / stepY + 1e-6) + 1;
+            int total = nx * ny;
+
+            if (MessageBox.Show(string.Format(CultureInfo.InvariantCulture,
+                "Запустить авто-сканирование сетки {0}x{1} ({2} точек) от текущей точки ({3:0.00}, {4:0.00})?\r\nУбедитесь, что текущая высота Z={5:0.00} безопасна для переездов над всей деталью!",
+                nx, ny, total, startX, startY, startZ),
+                "Старт 3D-сканирования", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            isScanning = true;
+            scanStopRequested = false;
+            btnTouchZ.Enabled = false;
+            btnGridStart.Enabled = false;
+
+            Thread th = new Thread(delegate() {
+                int done = 0;
+                try
+                {
+                    for (int iy = 0; iy < ny; iy++)
+                    {
+                        for (int ixStep = 0; ixStep < nx; ixStep++)
+                        {
+                            if (scanStopRequested) break;
+                            int ix = (iy % 2 == 0) ? ixStep : (nx - 1 - ixStep);
+                            double tx = startX + ix * stepX;
+                            double ty = startY + iy * stepY;
+                            done++;
+                            int curIdx = done;
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProgress.Text = "Точка " + curIdx + " / " + total;
+                            });
+
+                            string gProbe = main.BuildSingleTouchZCode(tx, ty, true);
+                            if (!RunAndWaitIdle(gProbe) || scanStopRequested) break;
+
+                            Thread.Sleep(150);
+                            double wx = 0, wy = 0, wz = 0;
+                            if (!main.TryReadWorkCoords(out wx, out wy, out wz)) break;
+
+                            string ptLbl = "G" + curIdx;
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                AddPointAndRefresh(ptLbl, wx, wy, wz);
+                            });
+
+                            double safeTargetZ = Math.Max(startZ, wz + safeClr);
+                            if (!RunAndWaitIdle(main.BuildMoveZCode(safeTargetZ)) || scanStopRequested) break;
+                        }
+                        if (scanStopRequested) break;
+                    }
+                }
+                finally
+                {
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        isScanning = false;
+                        btnTouchZ.Enabled = true;
+                        btnGridStart.Enabled = true;
+                        lblProgress.Text = scanStopRequested ? ("Остановлено (" + done + "/" + total + ")") : ("Готово (" + done + " т.)");
+                    });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private void BtnDelete_Click(object sender, EventArgs e)
+        {
+            if (lvPoints.SelectedIndices.Count == 0) return;
+            List<int> idxs = new List<int>();
+            foreach (int idx in lvPoints.SelectedIndices) idxs.Add(idx);
+            idxs.Sort();
+            for (int i = idxs.Count - 1; i >= 0; i--)
+            {
+                points.RemoveAt(idxs[i]);
+            }
+            RefreshTable();
+        }
+
+        private void BtnExportCsv_Click(object sender, EventArgs e)
+        {
+            if (points.Count == 0) { MessageBox.Show("Список точек пуст."); return; }
+            SaveFileDialog sfd = new SaveFileDialog();
+            sfd.Filter = "CSV (Excel)|*.csv";
+            sfd.FileName = "probe_scan.csv";
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("N;Label;X;Y;Z");
+            for (int i = 0; i < points.Count; i++)
+            {
+                ScanPoint p = points[i];
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0};{1};{2:0.000};{3:0.000};{4:0.000}",
+                    i + 1, p.Label, p.X, p.Y, p.Z));
+            }
+            File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(true));
+            lblProgress.Text = "CSV сохранен";
+        }
+
+        private void BtnExportXyz_Click(object sender, EventArgs e)
+        {
+            if (points.Count == 0) { MessageBox.Show("Список точек пуст."); return; }
+            SaveFileDialog sfd = new SaveFileDialog();
+            sfd.Filter = "XYZ Point Cloud|*.xyz;*.txt";
+            sfd.FileName = "probe_cloud.xyz";
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < points.Count; i++)
+            {
+                ScanPoint p = points[i];
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0:0.000} {1:0.000} {2:0.000}", p.X, p.Y, p.Z));
+            }
+            File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.ASCII);
+            lblProgress.Text = "XYZ сохранен";
+        }
+
+        private void BtnExportDxf_Click(object sender, EventArgs e)
+        {
+            if (points.Count == 0) { MessageBox.Show("Список точек пуст."); return; }
+            SaveFileDialog sfd = new SaveFileDialog();
+            sfd.Filter = "AutoCAD DXF R12|*.dxf";
+            sfd.FileName = "probe_points.dxf";
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("0"); sb.AppendLine("SECTION");
+            sb.AppendLine("2"); sb.AppendLine("HEADER");
+            sb.AppendLine("0"); sb.AppendLine("ENDSEC");
+            sb.AppendLine("0"); sb.AppendLine("SECTION");
+            sb.AppendLine("2"); sb.AppendLine("ENTITIES");
+            for (int i = 0; i < points.Count; i++)
+            {
+                ScanPoint p = points[i];
+                sb.AppendLine("0"); sb.AppendLine("POINT");
+                sb.AppendLine("8"); sb.AppendLine("PROBE_POINTS");
+                sb.AppendLine("10"); sb.AppendLine(p.X.ToString("0.0000", CultureInfo.InvariantCulture));
+                sb.AppendLine("20"); sb.AppendLine(p.Y.ToString("0.0000", CultureInfo.InvariantCulture));
+                sb.AppendLine("30"); sb.AppendLine(p.Z.ToString("0.0000", CultureInfo.InvariantCulture));
+            }
+            sb.AppendLine("0"); sb.AppendLine("ENDSEC");
+            sb.AppendLine("0"); sb.AppendLine("EOF");
+            File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.ASCII);
+            lblProgress.Text = "DXF сохранен";
         }
     }
 }

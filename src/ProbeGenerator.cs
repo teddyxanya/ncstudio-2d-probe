@@ -109,6 +109,7 @@ namespace NcStudioProbeGen
 
         private const string PIPE_NAME = "\\\\.\\pipe\\NcStudioProbeBridge";
         private static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
+        private readonly object pipeLock = new object();
 
         private string currentMode = "in_xy";
         private Dictionary<string, ModeInfo> modes = new Dictionary<string, ModeInfo>();
@@ -214,7 +215,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1418,29 +1419,52 @@ namespace NcStudioProbeGen
         // === DLL BRIDGE & NAMED PIPE ===
         private string SendPipeCmd(string cmd)
         {
-            try
+            lock (pipeLock)
             {
-                if (!WaitNamedPipeA(PIPE_NAME, 300)) return null;
-                IntPtr h = CreateFileA(PIPE_NAME, 0xC0000000u, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                if (h == INVALID_HANDLE || h == IntPtr.Zero) return null;
-                try
+                for (int attempt = 0; attempt < 6; attempt++)
                 {
-                    byte[] outBytes = Encoding.ASCII.GetBytes(cmd + "\n");
-                    uint written = 0;
-                    if (!WriteFile(h, outBytes, (uint)outBytes.Length, out written, IntPtr.Zero)) return null;
+                    try
+                    {
+                        if (!WaitNamedPipeA(PIPE_NAME, 250))
+                        {
+                            Thread.Sleep(35);
+                            continue;
+                        }
+                        IntPtr h = CreateFileA(PIPE_NAME, 0xC0000000u, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                        if (h == INVALID_HANDLE || h == IntPtr.Zero)
+                        {
+                            Thread.Sleep(35);
+                            continue;
+                        }
+                        try
+                        {
+                            byte[] outBytes = Encoding.ASCII.GetBytes(cmd + "\n");
+                            uint written = 0;
+                            if (!WriteFile(h, outBytes, (uint)outBytes.Length, out written, IntPtr.Zero))
+                            {
+                                Thread.Sleep(35);
+                                continue;
+                            }
 
-                    byte[] inBuf = new byte[1024];
-                    uint bytesRead = 0;
-                    if (!ReadFile(h, inBuf, (uint)inBuf.Length, out bytesRead, IntPtr.Zero) || bytesRead == 0) return null;
-                    return Encoding.UTF8.GetString(inBuf, 0, (int)bytesRead).Trim();
+                            byte[] inBuf = new byte[1024];
+                            uint bytesRead = 0;
+                            if (!ReadFile(h, inBuf, (uint)inBuf.Length, out bytesRead, IntPtr.Zero) || bytesRead == 0)
+                            {
+                                Thread.Sleep(35);
+                                continue;
+                            }
+                            return Encoding.UTF8.GetString(inBuf, 0, (int)bytesRead).Trim();
+                        }
+                        finally
+                        {
+                            CloseHandle(h);
+                        }
+                    }
+                    catch
+                    {
+                        Thread.Sleep(35);
+                    }
                 }
-                finally
-                {
-                    CloseHandle(h);
-                }
-            }
-            catch
-            {
                 return null;
             }
         }
@@ -2270,6 +2294,12 @@ namespace NcStudioProbeGen
             return "G91\r\nG01 " + axis + "=" + Fmt(relDist) + " F=" + Fmt(feed) + "\r\nG90\r\nM30\r\n";
         }
 
+        public string BuildJogMoveCode(string axis, double relDist)
+        {
+            double feed = (axis == "Z") ? ParseD(tbZf, 200.0) : ParseD(tbMove, 500.0);
+            return "G91\r\nG01 " + axis + "=" + Fmt(relDist) + " F=" + Fmt(feed) + "\r\nG90\r\nM30\r\n";
+        }
+
         public string BuildSingleTouchZCode(double targetX, double targetY, bool moveXYFirst)
         {
             if (!moveXYFirst) return BuildSingleTouchAxisCode("Z", -1);
@@ -2639,11 +2669,11 @@ namespace NcStudioProbeGen
         private bool suppressFeatEvent = false;
 
         private Label lblLive, lblDelta, lblGridCount, lblProgress, lblFeatSummary;
-        private TextBox tbSizeX, tbSizeY, tbStepX, tbStepY, tbSafeZ;
+        private TextBox tbSizeX, tbSizeY, tbStepX, tbStepY, tbSafeZ, tbJogStep;
         private ComboBox cbFeature, cbNewFeatKind, cbViewMode;
-        private CheckBox chkFeatInternal, chkCompR, chkZExag;
+        private CheckBox chkFeatInternal, chkCompR, chkZExag, chkJogMode, chkAutoSimTouch;
         private ListView lvPoints;
-        private Button btnDirYp, btnDirYm, btnDirXm, btnDirXp, btnDirZm, btnAddCur;
+        private Button btnDirYp, btnDirYm, btnDirXm, btnDirXp, btnDirZm, btnDirZp, btnCompStop, btnAddCur;
         private Button btnGridStart, btnGridStop;
         private BufferedPanel pnlScanPlot;
 
@@ -2782,9 +2812,12 @@ namespace NcStudioProbeGen
             btnNewFeat.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
             btnNewFeat.Click += BtnNewFeature_Click;
 
-            // Directional Compass buttons
+            // Directional Compass buttons (Probe G904 OR Manual Jog G91)
             btnDirYp = MakeCompassBtn("↑ Y+", 68, 78, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYp.Click += delegate { RunDirectionalTouch("Y", 1); };
+
+            btnDirZp = MakeCompassBtn("⬆ Z+", 128, 78, 58, 26, Color.FromArgb(52, 92, 74));
+            btnDirZp.Click += delegate { RunDirectionalJog("Z", 1); };
 
             btnDirXm = MakeCompassBtn("← X-", 10, 106, 56, 26, Color.FromArgb(31, 92, 168));
             btnDirXm.Click += delegate { RunDirectionalTouch("X", -1); };
@@ -2795,30 +2828,48 @@ namespace NcStudioProbeGen
             btnDirXp = MakeCompassBtn("X+ →", 128, 106, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirXp.Click += delegate { RunDirectionalTouch("X", 1); };
 
+            btnCompStop = MakeCompassBtn("СТОП", 10, 134, 56, 26, Color.FromArgb(168, 42, 42));
+            btnCompStop.Click += delegate { scanStopRequested = true; main.SendPipe("STOP"); lblDelta.Text = "СТОП отправлен!"; };
+
             btnDirYm = MakeCompassBtn("↓ Y-", 68, 134, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYm.Click += delegate { RunDirectionalTouch("Y", -1); };
+
+            chkJogMode = new CheckBox();
+            chkJogMode.Text = "Ручн. переезд, мм:";
+            chkJogMode.Checked = false;
+            chkJogMode.Location = new Point(196, 77);
+            chkJogMode.Size = new Size(140, 20);
+            chkJogMode.ForeColor = Color.FromArgb(255, 209, 102);
+
+            tbJogStep = new TextBox();
+            tbJogStep.Text = "10";
+            tbJogStep.Location = new Point(340, 76);
+            tbJogStep.Size = new Size(52, 21);
+            tbJogStep.BackColor = Color.FromArgb(22, 25, 32);
+            tbJogStep.ForeColor = Color.White;
+            tbJogStep.BorderStyle = BorderStyle.FixedSingle;
 
             chkCompR = new CheckBox();
             chkCompR.Text = "Учет R шарика (±D/2)";
             chkCompR.Checked = true;
-            chkCompR.Location = new Point(196, 78);
-            chkCompR.Size = new Size(196, 20);
+            chkCompR.Location = new Point(196, 99);
+            chkCompR.Size = new Size(196, 19);
             chkCompR.ForeColor = Color.FromArgb(200, 225, 255);
 
             btnAddCur = new Button();
             btnAddCur.Text = "+ Записать XYZ (вручную)";
-            btnAddCur.Location = new Point(196, 102);
-            btnAddCur.Size = new Size(196, 28);
+            btnAddCur.Location = new Point(196, 120);
+            btnAddCur.Size = new Size(196, 24);
             btnAddCur.BackColor = Color.FromArgb(46, 98, 72);
             btnAddCur.ForeColor = Color.White;
             btnAddCur.FlatStyle = FlatStyle.Flat;
-            btnAddCur.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnAddCur.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnAddCur.Click += BtnAddCurrent_Click;
 
             lblDelta = new Label();
-            lblDelta.Text = "Нажмите направление — щуп коснется и отъедет";
-            lblDelta.Location = new Point(196, 133);
-            lblDelta.Size = new Size(198, 28);
+            lblDelta.Text = "Нажмите направление";
+            lblDelta.Location = new Point(196, 146);
+            lblDelta.Size = new Size(198, 17);
             lblDelta.ForeColor = Color.FromArgb(180, 195, 215);
             lblDelta.Font = new Font("Segoe UI", 7.6F);
 
@@ -2834,8 +2885,8 @@ namespace NcStudioProbeGen
 
             gbMan.Controls.AddRange(new Control[] {
                 cbFeature, btnDelFeat, cbNewFeatKind, chkFeatInternal, btnNewFeat,
-                btnDirYp, btnDirXm, btnDirZm, btnDirXp, btnDirYm,
-                chkCompR, btnAddCur, lblDelta, lblFeatSummary
+                btnDirYp, btnDirZp, btnDirXm, btnDirZm, btnDirXp, btnCompStop, btnDirYm,
+                chkJogMode, tbJogStep, chkCompR, btnAddCur, lblDelta, lblFeatSummary
             });
 
             // === Group 2: Auto Z Grid Scan ===
@@ -2928,14 +2979,15 @@ namespace NcStudioProbeGen
             Button bSimR = MakeCompassBtn("Сброс", 560, 2, 74, 24, Color.FromArgb(75, 50, 56));
             bSimR.Click += delegate { main.ResetDemoSensor(); };
 
-            Label lSimHint = new Label();
-            lSimHint.Text = "жми во время движения";
-            lSimHint.Location = new Point(640, 6);
-            lSimHint.Size = new Size(106, 16);
-            lSimHint.ForeColor = Color.FromArgb(180, 175, 155);
-            lSimHint.Font = new Font("Segoe UI", 7.4F);
+            chkAutoSimTouch = new CheckBox();
+            chkAutoSimTouch.Text = "Авто-тык (симул.)";
+            chkAutoSimTouch.Checked = false;
+            chkAutoSimTouch.Location = new Point(638, 4);
+            chkAutoSimTouch.Size = new Size(110, 20);
+            chkAutoSimTouch.ForeColor = Color.FromArgb(126, 231, 135);
+            chkAutoSimTouch.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
 
-            pnlScanSim.Controls.AddRange(new Control[] { bSim1, bSim2, bSimH, bSimR, lSimHint });
+            pnlScanSim.Controls.AddRange(new Control[] { bSim1, bSim2, bSimH, bSimR, chkAutoSimTouch });
 
             // === Points Table (ListView) ===
             lvPoints = new ListView();
@@ -3319,6 +3371,7 @@ namespace NcStudioProbeGen
         private void SetCompassEnabled(bool en)
         {
             btnDirYp.Enabled = en;
+            btnDirZp.Enabled = en;
             btnDirYm.Enabled = en;
             btnDirXm.Enabled = en;
             btnDirXp.Enabled = en;
@@ -3340,23 +3393,54 @@ namespace NcStudioProbeGen
             RefreshAllFeaturesAndUI();
         }
 
-        private bool RunAndWaitIdle(string gcode)
+        private bool RunAndWaitIdle(string gcode, bool autoSimPulse, out string errMsg)
         {
+            errMsg = "";
             string escaped = gcode.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
-            string resp = main.SendPipe("RUN " + escaped);
-            if (resp == null || !resp.StartsWith("OK")) return false;
-            Thread.Sleep(350);
-            for (int i = 0; i < 600; i++)
+            string resp = null;
+            for (int r = 0; r < 6; r++)
             {
-                if (scanStopRequested) return false;
-                string ping = main.SendPipe("PING");
-                if (ping != null && ping.Contains("IDLE=1")) return true;
+                if (scanStopRequested) { errMsg = "Остановлено"; return false; }
+                resp = main.SendPipe("RUN " + escaped);
+                if (resp != null && resp.StartsWith("OK")) break;
                 Thread.Sleep(150);
             }
+            if (resp == null || !resp.StartsWith("OK"))
+            {
+                errMsg = "Ошибка RUN: " + (resp ?? "нет связи с DLL-мостом");
+                return false;
+            }
+
+            if (autoSimPulse)
+            {
+                int port = main.GetProbePort();
+                int hit = main.GetHitLogicValue();
+                Thread thSim = new Thread(delegate() {
+                    Thread.Sleep(550);
+                    if (!scanStopRequested)
+                        main.SendPipe("SIMPULSE " + port + " " + hit + " 300 2 900");
+                });
+                thSim.IsBackground = true;
+                thSim.Start();
+            }
+
+            Thread.Sleep(250);
+            for (int i = 0; i < 600; i++)
+            {
+                if (scanStopRequested) { errMsg = "Остановлено"; return false; }
+                string ping = main.SendPipe("PING");
+                if (ping != null && ping.Contains("IDLE=1"))
+                {
+                    Thread.Sleep(150);
+                    return true;
+                }
+                Thread.Sleep(150);
+            }
+            errMsg = "Таймаут ожидания IDLE=1";
             return false;
         }
 
-        private void RunDirectionalTouch(string axis, int dir)
+        private void RunDirectionalJog(string axis, int dir)
         {
             if (isScanning) return;
             string ping = main.SendPipe("PING");
@@ -3367,7 +3451,54 @@ namespace NcStudioProbeGen
             }
             if (!ping.Contains("IDLE=1"))
             {
-                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Станок сейчас занят (если щуп ждёт касания — нажмите СТОП).", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            double step = Math.Max(0.05, Math.Abs(ParseVal(tbJogStep, 10.0)));
+            double rel = dir * step;
+            string tag = axis + (dir > 0 ? "+" : "-") + step.ToString("0.##", CultureInfo.InvariantCulture);
+            isScanning = true;
+            scanStopRequested = false;
+            SetCompassEnabled(false);
+            lblDelta.Text = "Переезд " + tag + "...";
+            Thread th = new Thread(delegate() {
+                string err = "";
+                try
+                {
+                    bool ok = RunAndWaitIdle(main.BuildJogMoveCode(axis, rel), false, out err);
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        lblDelta.Text = ok ? ("Готово: " + tag) : err;
+                    });
+                }
+                finally
+                {
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        isScanning = false;
+                        SetCompassEnabled(true);
+                    });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private void RunDirectionalTouch(string axis, int dir)
+        {
+            if (chkJogMode != null && chkJogMode.Checked)
+            {
+                RunDirectionalJog(axis, dir);
+                return;
+            }
+            if (isScanning) return;
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключен. Нажмите «DLL-мост к NcStudio» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ping.Contains("IDLE=1"))
+            {
+                MessageBox.Show("Станок сейчас занят (если щуп ждёт касания — нажмите СТОП).", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -3377,6 +3508,7 @@ namespace NcStudioProbeGen
             double rBall = compR ? (main.GetBallDiameter() * 0.5) : 0.0;
             double retDist = Math.Max(0.5, main.GetRetractDist());
             double safeRaise = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
+            bool autoSim = (chkAutoSimTouch != null && chkAutoSimTouch.Checked && ping.Contains("SIMVER=1"));
             string dirTag = axis + ((axis == "Z") ? "-" : (dir > 0 ? "+" : "-"));
 
             isScanning = true;
@@ -3385,12 +3517,12 @@ namespace NcStudioProbeGen
             lblDelta.Text = "Еду " + dirTag + " до касания...";
 
             Thread th = new Thread(delegate() {
+                string err = "";
                 try
                 {
                     string gTouch = main.BuildSingleTouchAxisCode(axis, dir);
-                    if (RunAndWaitIdle(gTouch))
+                    if (RunAndWaitIdle(gTouch, autoSim, out err))
                     {
-                        Thread.Sleep(150);
                         double wx = 0, wy = 0, wz = 0;
                         if (main.TryReadWorkCoords(out wx, out wy, out wz))
                         {
@@ -3402,14 +3534,19 @@ namespace NcStudioProbeGen
                                 points.Add(new ScanPoint(dirTag, px, py, pz, fid, dirTag));
                                 RefreshAllFeaturesAndUI();
                                 lblDelta.Text = string.Format(CultureInfo.InvariantCulture,
-                                    "Записано {0}: {1:0.000}, {2:0.000}, {3:0.000}", dirTag, px, py, pz);
+                                    "OK {0}: {1:0.00}, {2:0.00}, {3:0.00}", dirTag, px, py, pz);
                             });
 
                             if (axis == "Z")
-                                RunAndWaitIdle(main.BuildMoveZCode(wz + safeRaise));
+                                RunAndWaitIdle(main.BuildMoveZCode(wz + safeRaise), false, out err);
                             else
-                                RunAndWaitIdle(main.BuildAxisRetractCode(axis, -dir * retDist));
+                                RunAndWaitIdle(main.BuildAxisRetractCode(axis, -dir * retDist), false, out err);
                         }
+                    }
+                    else
+                    {
+                        string showErr = err;
+                        this.BeginInvoke((MethodInvoker)delegate { lblDelta.Text = showErr; });
                     }
                 }
                 finally
@@ -3435,7 +3572,7 @@ namespace NcStudioProbeGen
             }
             if (!ping.Contains("IDLE=1"))
             {
-                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Станок сейчас занят (нажмите СТОП, если висит прошлый поиск).", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -3451,14 +3588,17 @@ namespace NcStudioProbeGen
             double stepX = Math.Max(0.2, Math.Abs(ParseVal(tbStepX, 10)));
             double stepY = Math.Max(0.2, Math.Abs(ParseVal(tbStepY, 10)));
             double safeClr = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
+            bool autoSim = (chkAutoSimTouch != null && chkAutoSimTouch.Checked && ping.Contains("SIMVER=1"));
 
             int nx = (int)Math.Floor(sizeX / stepX + 1e-6) + 1;
             int ny = (int)Math.Floor(sizeY / stepY + 1e-6) + 1;
             int total = nx * ny;
 
             if (MessageBox.Show(string.Format(CultureInfo.InvariantCulture,
-                "Запустить сканирование неровности Z по сетке {0}x{1} ({2} точек) от ({3:0.00}, {4:0.00})?\r\nУбедитесь, что текущая высота Z={5:0.00} безопасна для переездов!",
-                nx, ny, total, startX, startY, startZ),
+                "Запустить сканирование неровности Z по сетке {0}x{1} ({2} точек) от ({3:0.00}, {4:0.00})?\r\n{5}Убедитесь, что текущая высота Z={6:0.00} безопасна для переездов!",
+                nx, ny, total, startX, startY,
+                autoSim ? "[РЕЖИМ СИМУЛЯЦИИ: авто-тык ВКЛ]\r\n" : "",
+                startZ),
                 "Старт сканирования сетки Z", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
@@ -3472,6 +3612,7 @@ namespace NcStudioProbeGen
 
             Thread th = new Thread(delegate() {
                 int done = 0;
+                string lastErr = "";
                 try
                 {
                     for (int iy = 0; iy < ny; iy++)
@@ -3489,11 +3630,14 @@ namespace NcStudioProbeGen
                             });
 
                             string gProbe = main.BuildSingleTouchZCode(tx, ty, true);
-                            if (!RunAndWaitIdle(gProbe) || scanStopRequested) break;
+                            if (!RunAndWaitIdle(gProbe, autoSim, out lastErr) || scanStopRequested) break;
 
-                            Thread.Sleep(150);
                             double wx = 0, wy = 0, wz = 0;
-                            if (!main.TryReadWorkCoords(out wx, out wy, out wz)) break;
+                            if (!main.TryReadWorkCoords(out wx, out wy, out wz))
+                            {
+                                lastErr = "DRO недоступен";
+                                break;
+                            }
 
                             string ptLbl = "G" + curIdx;
                             this.BeginInvoke((MethodInvoker)delegate {
@@ -3502,17 +3646,20 @@ namespace NcStudioProbeGen
                             });
 
                             double safeTargetZ = Math.Max(startZ, wz + safeClr);
-                            if (!RunAndWaitIdle(main.BuildMoveZCode(safeTargetZ)) || scanStopRequested) break;
+                            if (!RunAndWaitIdle(main.BuildMoveZCode(safeTargetZ), false, out lastErr) || scanStopRequested) break;
                         }
-                        if (scanStopRequested) break;
+                        if (scanStopRequested || lastErr.Length > 0) break;
                     }
                 }
                 finally
                 {
+                    string finErr = lastErr;
                     this.BeginInvoke((MethodInvoker)delegate {
                         isScanning = false;
                         SetCompassEnabled(true);
-                        lblProgress.Text = scanStopRequested ? ("Остановлено (" + done + "/" + total + ")") : ("Готово (" + done + " т.)");
+                        if (scanStopRequested) lblProgress.Text = "Остановлено (" + done + "/" + total + ")";
+                        else if (finErr.Length > 0) lblProgress.Text = "Сбой на " + done + "/" + total + ": " + finErr;
+                        else lblProgress.Text = "Готово (" + done + " т.)";
                     });
                 }
             });

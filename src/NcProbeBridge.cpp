@@ -474,16 +474,19 @@ static DWORD WINAPI BridgeThread(LPVOID)
     char respBuf[512];
     if (!cmdBuf) return 1;
 
+    HANDLE hPipe = INVALID_HANDLE_VALUE;
     while (!g_StopServer) {
-        HANDLE hPipe = CreateNamedPipeA(
-            "\\\\.\\pipe\\NcStudioProbeBridge",
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            4, 4096, 65536, 0, NULL
-        );
         if (hPipe == INVALID_HANDLE_VALUE) {
-            Sleep(500);
-            continue;
+            hPipe = CreateNamedPipeA(
+                "\\\\.\\pipe\\NcStudioProbeBridge",
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                4, 4096, 65536, 0, NULL
+            );
+            if (hPipe == INVALID_HANDLE_VALUE) {
+                Sleep(300);
+                continue;
+            }
         }
 
         BOOL connected = ConnectNamedPipe(hPipe, NULL) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
@@ -508,11 +511,15 @@ static DWORD WINAPI BridgeThread(LPVOID)
                 WriteFile(hPipe, respBuf, (DWORD)strlen(respBuf), &written, NULL);
                 FlushFileBuffers(hPipe);
             }
+            DisconnectNamedPipe(hPipe);
+        } else {
+            CloseHandle(hPipe);
+            hPipe = INVALID_HANDLE_VALUE;
+            Sleep(50);
         }
-        DisconnectNamedPipe(hPipe);
-        CloseHandle(hPipe);
     }
 
+    if (hPipe != INVALID_HANDLE_VALUE) CloseHandle(hPipe);
     HeapFree(GetProcessHeap(), 0, cmdBuf);
     return 0;
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.2.0 — 2026-12-18
+- **Обнуление `X0 Y0` прямо в центре замеренного элемента (`SetWorkcoor`):**
+  - В `NcProbeBridge.dll` добавлена команда `SETWORK <mask> <x> <y> <z>` (мгновенно задаёт рабочую систему `G54` в `CNcKernel::SetWorkcoor`, без запуска `G92` и без движения станка).
+  - В `ScanForm` добавлена кнопка **«0 в центр XY»** — переносит рабочий ноль NcStudio в вычисленный центр активного элемента и синхронно сдвигает все точки таблицы и 2D/3D чертежа.
+- **Родные хуки ядра (`SetNcKernelHook` / `ReleaseNcKernelHook`):**
+  - `NcProbeBridge.dll` подписывается на события ядра NcStudio; в `PING` возвращаются `HOOK`, `EVT`, `LAST`, `WCS`. В статусе моста отображается `, H` при активном хуке.
+- **Перевод аварий портов без китайских кракозябр (`GetPortAlarmMessage`):**
+  - В `NcProbeBridge.dll` добавлена команда `ALARM`, которая декодирует строку из `CP936` (GBK) в `UTF-8`.
+  - В `MainForm` добавлен переводчик типовых аварий NcStudio (E-Stop, концевики, серво, шпиндель, прерывание) — текст показывается на нормальном русском языке в статусной строке.
+
 ## v2.1.0 — 2026-12-18
 - **Демо-датчик для симуляции прямо в NcStudio (`SimulateInport`):**
   - В `NcProbeBridge.dll` (`src/NcProbeBridge.cpp`) подключён нативный вызов `CNcKernel::SimulateInport` из `NcCore.dll` с сохранением полярности остальных портов (`kernel + 0xAA0`), чтобы не задевать E-Stop/концевики. Добавлены команды Named Pipe: `SIMIO <port> <0|1>`, `SIMPULSE <port> <hit> <holdMs> <count> <gapMs>`, `SIMRESET`, `SIMOFF`; в `PING` добавлены флаги `SIMU`, `SIMVER`, `SIMIO`.

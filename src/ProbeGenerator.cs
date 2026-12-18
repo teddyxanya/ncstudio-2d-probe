@@ -214,7 +214,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1432,7 +1432,7 @@ namespace NcStudioProbeGen
                     byte[] inBuf = new byte[1024];
                     uint bytesRead = 0;
                     if (!ReadFile(h, inBuf, (uint)inBuf.Length, out bytesRead, IntPtr.Zero) || bytesRead == 0) return null;
-                    return Encoding.ASCII.GetString(inBuf, 0, (int)bytesRead).Trim();
+                    return Encoding.UTF8.GetString(inBuf, 0, (int)bytesRead).Trim();
                 }
                 finally
                 {
@@ -1445,6 +1445,23 @@ namespace NcStudioProbeGen
             }
         }
 
+        private string lastAlarmShown = "";
+
+        private string TranslateNcAlarm(string raw)
+        {
+            if (raw == null || raw.Length == 0) return "";
+            string s = raw;
+            if (s.Contains("急停")) s = "Аварийный стоп (E-Stop)!";
+            else if (s.Contains("限位") && s.Contains("正")) s = "Сработал (+) концевик! (" + raw + ")";
+            else if (s.Contains("限位") && s.Contains("负")) s = "Сработал (-) концевик! (" + raw + ")";
+            else if (s.Contains("限位")) s = "Сработал концевик оси! (" + raw + ")";
+            else if (s.Contains("伺服")) s = "Авария серводвигателя! (" + raw + ")";
+            else if (s.Contains("变频") || s.Contains("主轴")) s = "Авария шпинделя/частотника! (" + raw + ")";
+            else if (s.Contains("中断")) s = "Выполнение прервано (" + raw + ")";
+            else if (s.Contains("报警")) s = "Авария порта: " + raw;
+            return s;
+        }
+
         private void RefreshBridgeStatusQuiet()
         {
             string resp = SendPipeCmd("PING");
@@ -1453,12 +1470,36 @@ namespace NcStudioProbeGen
                 bool idle = resp.Contains("IDLE=1");
                 bool hasSim = resp.Contains("SIMIO=1");
                 bool isSimu = resp.Contains("SIMU=1") || resp.Contains("SIMVER=1");
-                lblBridgeStatus.Text = "Мост: ОК (" + (idle ? "Своб." : "Занят") + (isSimu ? ", SIMU" : "") + ")";
+                bool hasHook = resp.Contains("HOOK=1");
+                lblBridgeStatus.Text = "Мост: ОК (" + (idle ? "Своб." : "Занят") + (isSimu ? ", SIMU" : "") + (hasHook ? ", H" : "") + ")";
                 lblBridgeStatus.ForeColor = Color.FromArgb(126, 231, 135);
                 if (!hasSim && lblSimState != null)
                 {
                     lblSimState.Text = "Перезапустите NcStudio (старая DLL)";
                     lblSimState.ForeColor = Color.FromArgb(255, 160, 120);
+                }
+                else if (resp.Contains("WCS=1"))
+                {
+                    string alm = SendPipeCmd("ALARM");
+                    if (alm != null && alm.StartsWith("OK ALARM "))
+                    {
+                        string msg = TranslateNcAlarm(alm.Substring(9).Trim());
+                        if (msg != lastAlarmShown && lblSimState != null)
+                        {
+                            lastAlarmShown = msg;
+                            lblSimState.Text = "АВАРИЯ: " + msg;
+                            lblSimState.ForeColor = Color.FromArgb(255, 105, 105);
+                        }
+                    }
+                    else if (alm != null && alm.StartsWith("OK NONE") && lastAlarmShown.Length > 0)
+                    {
+                        lastAlarmShown = "";
+                        if (lblSimState != null)
+                        {
+                            lblSimState.Text = "Аварий нет (DLL v2.2)";
+                            lblSimState.ForeColor = Color.FromArgb(126, 231, 135);
+                        }
+                    }
                 }
             }
             else
@@ -1466,6 +1507,37 @@ namespace NcStudioProbeGen
                 lblBridgeStatus.Text = "Мост: не подключен";
                 lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
             }
+        }
+
+        public bool SetWorkZeroAt(int axisMask, double originX, double originY, double originZ, out string err)
+        {
+            err = "";
+            string ping = SendPipeCmd("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                err = "DLL-мост не подключен!";
+                return false;
+            }
+            if (!ping.Contains("WCS=1"))
+            {
+                err = "Перезапустите NcStudio, чтобы подгрузить новую NcProbeBridge.dll (v2.2)!";
+                return false;
+            }
+            double wx, wy, wz;
+            if (!TryReadWorkCoords(out wx, out wy, out wz))
+            {
+                err = "Не удалось прочитать текущие координаты из NcStudio!";
+                return false;
+            }
+            double nx = wx - originX;
+            double ny = wy - originY;
+            double nz = wz - originZ;
+            string cmd = string.Format(CultureInfo.InvariantCulture,
+                "SETWORK {0} {1:0.0000} {2:0.0000} {3:0.0000}", axisMask, nx, ny, nz);
+            string resp = SendPipeCmd(cmd);
+            if (resp != null && resp.StartsWith("OK SETWORK")) return true;
+            err = "Ошибка SETWORK: " + (resp ?? "нет ответа");
+            return false;
         }
 
         public int GetProbePort() { return ParsePort(); }
@@ -2953,18 +3025,49 @@ namespace NcStudioProbeGen
 
             // === Bottom Bar ===
             int by = 560;
-            Button bDel = MakeActionBtn("Удалить т.", 12, by, 90, Color.FromArgb(75, 50, 56));
+            Button bDel = MakeActionBtn("Удалить", 12, by, 76, Color.FromArgb(75, 50, 56));
             bDel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bDel.Click += BtnDelete_Click;
 
-            Button bClr = MakeActionBtn("Очистить", 108, by, 84, Color.FromArgb(75, 50, 56));
+            Button bClr = MakeActionBtn("Очистить", 92, by, 74, Color.FromArgb(75, 50, 56));
             bClr.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bClr.Click += delegate {
                 points.Clear();
                 RefreshAllFeaturesAndUI();
             };
 
-            Button bToMill = MakeActionBtn("В Фрезеровку ->", 198, by, 152, Color.FromArgb(148, 86, 24));
+            Button bSetZero = MakeActionBtn("0 в центр XY", 170, by, 114, Color.FromArgb(31, 118, 138));
+            bSetZero.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            bSetZero.Click += delegate {
+                MeasuredFeature f = GetActiveFeature();
+                if (f == null || !f.Valid)
+                {
+                    MessageBox.Show("Сначала замерьте элемент (минимум 2 точки), чтобы вычислить его центр!", "Обнуление X0 Y0", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                double cx = f.CenterX, cy = f.CenterY;
+                if (MessageBox.Show(string.Format(CultureInfo.InvariantCulture,
+                    "Перенести рабочий ноль X0 Y0 в NcStudio прямо в центр «{0}»?\r\nСдвиг: X={1:0.000}, Y={2:0.000}\r\n(Станок НЕ двигается, SetWorkcoor срабатывает мгновенно!)",
+                    f.Name, cx, cy), "SetWorkcoor (G54)", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+                string err;
+                if (!main.SetWorkZeroAt(3 /* XY */, cx, cy, 0.0, out err))
+                {
+                    MessageBox.Show(err, "SetWorkcoor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                // Shift all recorded points so the 2D/3D blueprint stays aligned with the new NcStudio X0 Y0
+                for (int i = 0; i < points.Count; i++)
+                {
+                    points[i].X -= cx;
+                    points[i].Y -= cy;
+                }
+                RefreshAllFeaturesAndUI();
+                lblDelta.Text = "Ноль X0 Y0 перенесён в центр!";
+                lblDelta.ForeColor = Color.FromArgb(126, 231, 135);
+            };
+
+            Button bToMill = MakeActionBtn("В Фрезеровку ->", 288, by, 126, Color.FromArgb(148, 86, 24));
             bToMill.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bToMill.Click += delegate {
                 MeasuredFeature f = GetActiveFeature();
@@ -2975,11 +3078,11 @@ namespace NcStudioProbeGen
                     main.OpenMillFormWithScanContour();
             };
 
-            Button bCsv = MakeActionBtn("Экспорт CSV", 418, by, 110, Color.FromArgb(35, 134, 54));
+            Button bCsv = MakeActionBtn("Экспорт CSV", 422, by, 108, Color.FromArgb(35, 134, 54));
             bCsv.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bCsv.Click += BtnExportCsv_Click;
 
-            Button bXyz = MakeActionBtn("Экспорт XYZ", 534, by, 110, Color.FromArgb(31, 92, 168));
+            Button bXyz = MakeActionBtn("Экспорт XYZ", 536, by, 108, Color.FromArgb(31, 92, 168));
             bXyz.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bXyz.Click += BtnExportXyz_Click;
 
@@ -2987,7 +3090,7 @@ namespace NcStudioProbeGen
             bDxf.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bDxf.Click += BtnExportDxf_Click;
 
-            this.Controls.AddRange(new Control[] { bDel, bClr, bToMill, bCsv, bXyz, bDxf });
+            this.Controls.AddRange(new Control[] { bDel, bClr, bSetZero, bToMill, bCsv, bXyz, bDxf });
         }
 
         private Button MakeCompassBtn(string text, int x, int y, int w, int h, Color bg)

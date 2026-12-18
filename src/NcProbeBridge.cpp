@@ -4,6 +4,14 @@
 #include <string.h>
 #include <stdlib.h>
 
+struct AxisPoint3D {
+    double x;
+    double y;
+    double z;
+};
+
+typedef bool  (__cdecl *FnKernelHook)(void* ctx, void* kernel, int eventType, long arg1, void* arg2);
+
 typedef void* (__cdecl *FnGetNcKernel)();
 typedef bool  (__thiscall *FnIsNcKernelIdle)(void* self);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
@@ -12,6 +20,10 @@ typedef void  (__thiscall *FnStop)(void* self);
 typedef void  (__thiscall *FnSimulateInport)(void* self, unsigned __int64 clearMask, unsigned __int64 setMask);
 typedef bool  (__thiscall *FnIsSimulating)(void* self);
 typedef bool  (__thiscall *FnIsSimulationVersion)(void* self);
+typedef bool  (__thiscall *FnSetWorkcoor)(void* self, int axisMask, AxisPoint3D* newWork, int wcsIndex);
+typedef const char* (__thiscall *FnGetPortAlarmMessage)(void* self);
+typedef bool  (__thiscall *FnSetNcKernelHook)(void* self, FnKernelHook fn, void* ctx);
+typedef bool  (__thiscall *FnReleaseNcKernelHook)(void* self, FnKernelHook fn);
 
 static FnGetNcKernel         g_GetNcKernel         = NULL;
 static FnIsNcKernelIdle      g_IsNcKernelIdle      = NULL;
@@ -21,7 +33,16 @@ static FnStop                g_Stop                = NULL;
 static FnSimulateInport      g_SimulateInport      = NULL;
 static FnIsSimulating        g_IsSimulating        = NULL;
 static FnIsSimulationVersion g_IsSimulationVersion = NULL;
+static FnSetWorkcoor         g_SetWorkcoor         = NULL;
+static FnGetPortAlarmMessage g_GetPortAlarmMessage = NULL;
+static FnSetNcKernelHook     g_SetNcKernelHook     = NULL;
+static FnReleaseNcKernelHook g_ReleaseNcKernelHook = NULL;
 static volatile LONG         g_StopServer          = 0;
+
+// Kernel hook state
+static bool          g_HookInstalled = false;
+static volatile LONG g_HookEvents    = 0;
+static volatile LONG g_LastHookEvent = 0;
 
 // Track current simulated port masks (initialized from kernel polarity at first use)
 static bool             g_SimMasksInit = false;
@@ -37,6 +58,13 @@ struct PulseArgs {
     int count;
 };
 
+static bool __cdecl MyKernelHook(void*, void*, int eventType, long, void*)
+{
+    InterlockedIncrement(&g_HookEvents);
+    InterlockedExchange(&g_LastHookEvent, (LONG)eventType);
+    return true;
+}
+
 static bool InitNcCoreExports()
 {
     HMODULE hCore = GetModuleHandleA("NcCore.dll");
@@ -49,7 +77,77 @@ static bool InitNcCoreExports()
     g_SimulateInport      = (FnSimulateInport)GetProcAddress(hCore, "?SimulateInport@CNcKernel@@QAEX_K0@Z");
     g_IsSimulating        = (FnIsSimulating)GetProcAddress(hCore, "?IsSimulating@CNcKernel@@QAE_NXZ");
     g_IsSimulationVersion = (FnIsSimulationVersion)GetProcAddress(hCore, "?IsSimulationVersion@CNcKernel@@QAE_NXZ");
+    g_SetWorkcoor         = (FnSetWorkcoor)GetProcAddress(hCore, "?SetWorkcoor@CNcKernel@@QAE_NHAAV?$CAxisPoint@N@@H@Z");
+    g_GetPortAlarmMessage = (FnGetPortAlarmMessage)GetProcAddress(hCore, "?GetPortAlarmMessage@CNcKernel@@QAEPBDXZ");
+    g_SetNcKernelHook     = (FnSetNcKernelHook)GetProcAddress(hCore, "?SetNcKernelHook@CNcKernel@@QAE_NP6A_NPAXPAV1@W4hookevent_t@@J0@Z0@Z");
+    g_ReleaseNcKernelHook = (FnReleaseNcKernelHook)GetProcAddress(hCore, "?ReleaseNcKernelHook@CNcKernel@@QAE_NP6A_NPAXPAV1@W4hookevent_t@@J0@Z@Z");
     return (g_GetNcKernel != NULL && g_IsNcKernelIdle != NULL && g_LoadFile != NULL && g_RunGCode != NULL);
+}
+
+static void SehTryInstallHook()
+{
+    if (g_HookInstalled || !g_GetNcKernel || !g_SetNcKernelHook) return;
+    __try {
+        void* k = g_GetNcKernel();
+        if (k) {
+            g_HookInstalled = g_SetNcKernelHook(k, MyKernelHook, NULL);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static void SehTryRemoveHook()
+{
+    if (!g_HookInstalled || !g_GetNcKernel || !g_ReleaseNcKernelHook) return;
+    __try {
+        void* k = g_GetNcKernel();
+        if (k) {
+            g_ReleaseNcKernelHook(k, MyKernelHook);
+        }
+        g_HookInstalled = false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static int SehSetWorkcoor(int axisMask, double x, double y, double z)
+{
+    __try {
+        if (!g_GetNcKernel || !g_SetWorkcoor) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+        if (g_IsNcKernelIdle && !g_IsNcKernelIdle(k)) return -3; // BUSY
+        AxisPoint3D pt;
+        pt.x = x; pt.y = y; pt.z = z;
+        return g_SetWorkcoor(k, axisMask, &pt, -1) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
+}
+
+static int SehGetAlarmUtf8(char* outUtf8, int outMax)
+{
+    outUtf8[0] = '\0';
+    __try {
+        if (!g_GetNcKernel || !g_GetPortAlarmMessage) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+        const char* raw = g_GetPortAlarmMessage(k);
+        if (!raw || raw[0] == '\0') return 0;
+
+        wchar_t wbuf[256];
+        int wn = MultiByteToWideChar(936 /* GBK/CP936 */, 0, raw, -1, wbuf, 255);
+        if (wn <= 0) {
+            wn = MultiByteToWideChar(CP_ACP, 0, raw, -1, wbuf, 255);
+        }
+        if (wn > 0) {
+            WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, outUtf8, outMax - 1, NULL, NULL);
+            outUtf8[outMax - 1] = '\0';
+            return 1;
+        }
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
 }
 
 static unsigned __int64 SehReadPolarity(void* k)
@@ -239,14 +337,44 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
     }
 
     if (strcmp(cmd, "PING") == 0) {
+        SehTryInstallHook();
         int hk = 0, idle = 0, simu = 0, simVer = 0;
         int rc = SehPing(&hk, &idle, &simu, &simVer);
         if (rc >= 0) {
-            _snprintf_s(resp, respSize, _TRUNCATE, "OK PONG KERNEL=%d IDLE=%d SIMU=%d SIMVER=%d SIMIO=%d\n",
-                hk, idle, simu, simVer, (g_SimulateInport != NULL ? 1 : 0));
+            _snprintf_s(resp, respSize, _TRUNCATE,
+                "OK PONG KERNEL=%d IDLE=%d SIMU=%d SIMVER=%d SIMIO=%d HOOK=%d EVT=%ld LAST=%ld WCS=%d\n",
+                hk, idle, simu, simVer,
+                (g_SimulateInport != NULL ? 1 : 0),
+                (g_HookInstalled ? 1 : 0),
+                g_HookEvents,
+                g_LastHookEvent,
+                (g_SetWorkcoor != NULL ? 1 : 0));
         } else {
             _snprintf_s(resp, respSize, _TRUNCATE, "ERR NO_NCCORE (%d)\n", rc);
         }
+        return;
+    }
+
+    if (strncmp(cmd, "SETWORK ", 8) == 0) {
+        int mask = 0;
+        double x = 0.0, y = 0.0, z = 0.0;
+        if (sscanf_s(cmd + 8, "%d %lf %lf %lf", &mask, &x, &y, &z) != 4) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR BAD_ARGS\n");
+            return;
+        }
+        int rc = SehSetWorkcoor(mask, x, y, z);
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK SETWORK\n");
+        else if (rc == -3) _snprintf_s(resp, respSize, _TRUNCATE, "ERR BUSY\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR SETWORK_FAIL (%d)\n", rc);
+        return;
+    }
+
+    if (strcmp(cmd, "ALARM") == 0) {
+        char utf8Msg[384];
+        int rc = SehGetAlarmUtf8(utf8Msg, sizeof(utf8Msg));
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK ALARM %s\n", utf8Msg);
+        else if (rc == 0) _snprintf_s(resp, respSize, _TRUNCATE, "OK NONE\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR ALARM_FAIL (%d)\n", rc);
         return;
     }
 
@@ -398,6 +526,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID)
         if (hTh) CloseHandle(hTh);
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         InterlockedExchange(&g_StopServer, 1);
+        SehTryRemoveHook();
         DeleteCriticalSection(&g_SimLock);
     }
     return TRUE;

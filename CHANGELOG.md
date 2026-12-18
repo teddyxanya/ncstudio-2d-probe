@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.2.4 — 2026-12-19
+- Пересобрана `NcProbeBridge.dll` (`x86 /MT`, `140 288` байт) с проверками `IsParseEngineIdle` / `GetModestate`, ожиданием до `400 мс` перед `RunGCode` и диагностикой `MS=%04X PARSE=%d`.
+
 ## v2.2.3 — 2026-12-18
 - **Диагностика и исправление `ERR RUN_FAIL (0)`:** по дизассемблеру `NcCore.dll::CNcKernel::RunGCode` (`0x100071F0`) установлено, что `false (0)` возвращается в 3 случаях: станок не в состоянии Idle (`state != 1`), парсер G-кода ещё занят (`IsParseEngineIdle() == false`) или запрещённый режим (`modestate & 0xFF00 == 0x300`).
 - В `src/NcProbeBridge.cpp` добавлены проверки `IsParseEngineIdle` и `GetModestate`, ожидание освобождения до `400 мс` перед `RunGCode` и возврат `MS=%04X PARSE=%d` в `PING` / ошибках `RUN` (сама `NcProbeBridge.dll` сейчас занята запущенной `NcStudio.exe`, пересоберётся после её закрытия).

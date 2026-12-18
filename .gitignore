@@ -11,5 +11,7 @@ probe.nc
 *.bak
 *.log
 *.tmp
+*.7z
+*.zip
 Thumbs.db
 .DS_Store

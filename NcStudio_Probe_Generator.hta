@@ -199,7 +199,7 @@
   SHOWINTASKBAR="yes"
   SINGLEINSTANCE="yes"
   SCROLL="auto"
-  VERSION="1.4"
+  VERSION="1.5"
 />
 </head>
 <body>
@@ -283,7 +283,7 @@
             </tr>
           </table>
 
-          <div class="group-title">Замер, 3 точки, проверка перекоса</div>
+          <div class="group-title">Замер, 3 точки, перекос и уровень Z</div>
           <table class="mode-grid">
             <tr>
               <td><button class="mode-btn" id="btn_meas_x" onclick="selectMode('meas_x')">Замер диаметра / паза X</button></td>
@@ -296,6 +296,10 @@
             <tr>
               <td><button class="mode-btn" id="btn_align_yp" onclick="selectMode('align_yp')">Перекос кромки Y+ (шаг X)</button></td>
               <td><button class="mode-btn" id="btn_align_xp" onclick="selectMode('align_xp')">Перекос кромки X+ (шаг Y)</button></td>
+            </tr>
+            <tr>
+              <td><button class="mode-btn" id="btn_align_zx" onclick="selectMode('align_zx')">Перепад Z вдоль X (2 т.)</button></td>
+              <td><button class="mode-btn" id="btn_align_zy" onclick="selectMode('align_zy')">Перепад Z вдоль Y (2 т.)</button></td>
             </tr>
           </table>
         </div>
@@ -389,6 +393,20 @@
                 </div>
               </td>
             </tr>
+            <tr>
+              <td>
+                <div class="field-row">
+                  <label>Макс. ход поиска (0=выкл)</label>
+                  <input type="text" id="p_maxdist" value="30" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+              <td>
+                <div class="field-row">
+                  <label>Подача Z переезда (мм/мин)</label>
+                  <input type="text" id="p_zf" value="200" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+            </tr>
           </table>
 
           <div id="box_calib" class="hidden" style="background:#192230;border:1px solid #3c5478;border-radius:4px;padding:8px;margin-bottom:8px;">
@@ -410,16 +428,25 @@
             <div class="hint">После касания выставит Z = это значение и поднимется вверх на безопасный подъём Z.</div>
           </div>
 
+          <div id="box_probe_z_first" class="chk-row hidden" style="color:#ffd782;">
+            <label><input type="checkbox" id="p_probe_z_first" onchange="onDynamicCheck()">Сначала найти Z=0 (верх детали, затем XY)</label>
+          </div>
+
+          <div id="box_zdrop" class="field-row hidden">
+            <label>Опускание Z ниже верха детали (мм)</label>
+            <input type="text" id="p_zdown" value="8.0" onkeyup="updateAll()" onchange="updateAll()">
+          </div>
+
           <div id="box_corner_shift" class="field-row hidden">
-            <label>Смещение вдоль кромки для обхода угла (мм)</label>
+            <label>Смещение за край / вдоль угла (мм)</label>
             <input type="text" id="p_shift" value="15.0" onkeyup="updateAll()" onchange="updateAll()">
-            <div class="hint">На сколько мм сдвинуться вдоль грани, чтобы гарантированно попасть на стенку.</div>
+            <div class="hint">На сколько мм сдвинуться вдоль грани (или съехать за край при поиске с Z).</div>
           </div>
 
           <div id="box_align_step" class="field-row hidden">
             <label>Шаг между точками вдоль кромки (мм, можно -100)</label>
             <input type="text" id="p_align_step" value="100.0" onkeyup="updateAll()" onchange="updateAll()">
-            <div class="hint">На сколько мм переехать вдоль кромки ко 2-й точке замера перекоса.</div>
+            <div class="hint">На сколько мм переехать ко 2-й точке замера перекоса или перепада Z.</div>
           </div>
 
           <div id="box_outer_dims" class="hidden">
@@ -438,28 +465,10 @@
                   </div>
                 </td>
               </tr>
-              <tr>
-                <td>
-                  <div class="field-row">
-                    <label>Запас за габарит (мм)</label>
-                    <input type="text" id="p_clr" value="10.0" onkeyup="updateAll()" onchange="updateAll()">
-                  </div>
-                </td>
-                <td>
-                  <div class="field-row">
-                    <label>Опускание Z вниз (мм)</label>
-                    <input type="text" id="p_zdown" value="8.0" onkeyup="updateAll()" onchange="updateAll()">
-                  </div>
-                </td>
-              </tr>
             </table>
             <div class="field-row">
-              <label>Подача по Z переезда (мм/мин)</label>
-              <input type="text" id="p_zf" value="200" onkeyup="updateAll()" onchange="updateAll()">
-              <div class="hint">Щуп опустится на «Опускание Z» от поверхности Z=0 (или от текущей высоты) и поднимется обратно.</div>
-            </div>
-            <div class="chk-row" style="color:#ffd782;">
-              <label><input type="checkbox" id="p_probe_z_first" onchange="updateAll()">Сначала найти Z=0 (верх детали, затем XY)</label>
+              <label>Запас за габарит (мм)</label>
+              <input type="text" id="p_clr" value="10.0" onkeyup="updateAll()" onchange="updateAll()">
             </div>
           </div>
 
@@ -629,6 +638,16 @@ var MODES = {
     name: 'Align Edge X+ (step along Y)',
     file: 'probe_align_X+.nc',
     note: 'Щуп в 3-10 мм слева от кромки. Коснется в точке 1 (X=0), сдвинется по Y на заданный шаг (можно с минусом!), коснется в точке 2 и покажет на экране по X ЧИСТЫЙ перекос.'
+  },
+  align_zx: {
+    name: 'Level Z along X (2 points)',
+    file: 'probe_level_Z_X.nc',
+    note: 'Щуп НАД столом/деталью (5-10 мм выше). Коснется Z в точке 1 (Z=0), переедет по X на заданный шаг, коснется в точке 2 и покажет на Z чистый перепад высоты.'
+  },
+  align_zy: {
+    name: 'Level Z along Y (2 points)',
+    file: 'probe_level_Z_Y.nc',
+    note: 'Щуп НАД столом/деталью (5-10 мм выше). Коснется Z в точке 1 (Z=0), переедет по Y на заданный шаг, коснется в точке 2 и покажет на Z чистый перепад высоты.'
   }
 };
 
@@ -650,9 +669,10 @@ function portNumVal() {
   return (isNaN(p) || p < 0 || p > 7) ? 0 : p;
 }
 
-function probeBlock(axis, dir, hitIsOne, portN) {
+function probeBlock(axis, dir, hitIsOne, portN, maxDist) {
   var port = (axis === 'X') ? 'I' : ((axis === 'Y') ? 'J' : 'K');
   var pol  = (axis === 'X') ? 'P' : ((axis === 'Y') ? 'Q' : 'H');
+  var coorVar = (axis === 'X') ? '#SSCURWORKCOOR0' : ((axis === 'Y') ? '#SSCURWORKCOOR1' : '#SSCURWORKCOOR2');
   var fastVar  = (axis === 'Z') ? '#13' : '#3';
   var slowVar  = (axis === 'Z') ? '#14' : '#4';
   var relFinal = (axis === 'Z') ? '10' : '15';
@@ -660,28 +680,26 @@ function probeBlock(axis, dir, hitIsOne, portN) {
   var relVal = hitIsOne ? '0' : '1';
   var sign = (dir > 0) ? '' : '-';
   var opp  = (dir > 0) ? '-' : '';
-  return [
-    'G04 P10',
-    'M802 P196609',
-    'G04 P10',
-    'G904 ' + axis + '=' + sign + fastVar + ' ' + port + portN + ' ' + pol + hitVal,
-    'G04 P50',
-    'G904 ' + axis + '=' + opp + slowVar + ' ' + port + portN + ' ' + pol + relVal,
-    'G04 P10',
-    'M802 P196608',
-    'G04 P10',
-    'G91 G01 ' + axis + '=' + opp + '#6 F=#5',
-    'G04 P10',
-    'M802 P196609',
-    'G04 P10',
-    'G904 ' + axis + '=' + sign + slowVar + ' ' + port + portN + ' ' + pol + hitVal,
-    'G04 P50',
-    'G904 ' + axis + '=' + opp + relFinal + ' ' + port + portN + ' ' + pol + relVal,
-    'G04 P10',
-    'M802 P196608',
-    'G04 P10',
-    'G906'
-  ].join('\r\n');
+  var arr = [];
+  if (maxDist > 0) {
+    arr.push('G906');
+    arr.push('#40=' + coorVar);
+  }
+  arr.push('G04 P10', 'M802 P196609', 'G04 P10');
+  arr.push('G904 ' + axis + '=' + sign + fastVar + ' ' + port + portN + ' ' + pol + hitVal);
+  arr.push('G04 P50');
+  arr.push('G904 ' + axis + '=' + opp + slowVar + ' ' + port + portN + ' ' + pol + relVal);
+  arr.push('G04 P10', 'M802 P196608', 'G04 P10');
+  arr.push('G91 G01 ' + axis + '=' + opp + '#6 F=#5');
+  arr.push('G04 P10', 'M802 P196609', 'G04 P10');
+  arr.push('G904 ' + axis + '=' + sign + slowVar + ' ' + port + portN + ' ' + pol + hitVal);
+  arr.push('G04 P50');
+  arr.push('G904 ' + axis + '=' + opp + relFinal + ' ' + port + portN + ' ' + pol + relVal);
+  arr.push('G04 P10', 'M802 P196608', 'G04 P10', 'G906');
+  if (maxDist > 0) {
+    arr.push('IF(ABS(' + coorVar + '-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;');
+  }
+  return arr.join('\r\n');
 }
 
 function generateGcode() {
@@ -694,6 +712,7 @@ function generateGcode() {
   var zoffset = numVal('p_zoffset', 0.0);
   var move = numVal('p_move', 500);
   var ret  = numVal('p_ret', 2.0);
+  var maxDist = numVal('p_maxdist', 30);
   var shift = numVal('p_shift', 15.0);
   var wx   = numVal('p_wx', 40.0);
   var wy   = numVal('p_wy', 40.0);
@@ -723,23 +742,25 @@ function generateGcode() {
   lines.push("#13=" + fmt(zfast) + "  ' Z fast probe speed (mm/min, safe for 1.5mm stroke)");
   lines.push("#14=" + fmt(zslow) + "  ' Z slow probe speed (mm/min)");
   lines.push("#16=" + fmt(zsafe) + " ' Safe Z height above surface (mm)");
+  lines.push("#17=" + fmt(zf) + "  ' Z travel feedrate (mm/min)");
+  if (maxDist > 0) lines.push("#41=" + fmt(maxDist) + "  ' Max allowed probe stroke before M00 alarm (mm)");
   lines.push("");
   lines.push("' Safety: stop spindle if running");
   lines.push("G906");
   lines.push("IF(#SSOUTPORT24) M5; G04 P3000;");
+  lines.push('M801 "|M|Probe start: ' + MODES[currentMode].name + '"');
   lines.push("G90");
   lines.push("");
 
   if (currentMode === 'surf_z') {
-    lines.push("#8=" + fmt(zf) + "   ' Z move feedrate (mm/min)");
     lines.push("#15=" + fmt(zoffset) + " ' Z surface coordinate / gauge height (mm)");
-    lines.push(probeBlock('Z', -1, hitIsOne, portN));
+    lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
     if (!noZero) {
       lines.push("G92 Z=#15");
     } else {
       lines.push("' Z zeroing disabled (height check mode)");
     }
-    lines.push("G91 G01 Z=#16 F=#8");
+    lines.push("G91 G01 Z=#16 F=#17");
     lines.push("G90");
   }
   else if (currentMode.indexOf('edge_') === 0) {
@@ -747,13 +768,26 @@ function generateGcode() {
     var dir  = (currentMode === 'edge_xp' || currentMode === 'edge_yp') ? 1 : -1;
     var setZ = (dir > 0) ? '-#2' : '#2';
     var rtr  = (dir > 0) ? '-#6' : '#6';
-    lines.push(probeBlock(axis, dir, hitIsOne, portN));
+    var opp  = (dir > 0) ? '-' : '';
+    if (probeZFirst) {
+      lines.push("#7=" + fmt(zdown) + "   ' Z drop depth below surface Z=0 (mm)");
+      lines.push("#8=" + fmt(shift) + "  ' Step off edge into air (mm)");
+      lines.push("' === STEP 1: Find Z=0 on top surface ===");
+      lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
+      lines.push("G92 Z0");
+      lines.push("G90 G01 Z=#16 F=#17");
+      lines.push("' === STEP 2: Step off edge & drop ===");
+      lines.push("G91 G01 " + axis + "=" + opp + "#8 F=#5");
+      lines.push("G90 G01 Z=-#7 F=#17");
+    }
+    lines.push(probeBlock(axis, dir, hitIsOne, portN, maxDist));
     if (!noZero) {
       lines.push("G92 " + axis + "=" + setZ);
     } else {
       lines.push("' Zeroing disabled (alignment / check mode)");
     }
     lines.push("G91 G01 " + axis + "=" + rtr + " F=#5");
+    if (probeZFirst) lines.push("G90 G01 Z=#16 F=#17");
     lines.push("G90");
   }
   else if (currentMode.indexOf('oc_') === 0) {
@@ -764,21 +798,46 @@ function generateGcode() {
     var sy  = (dy > 0) ? '' : '-';
     var osy = (dy > 0) ? '-' : '';
     lines.push("#8=" + fmt(shift) + "  ' Shift along edge (mm)");
-    lines.push("");
-    lines.push("' Step 1: Move along Y to face X wall");
-    lines.push("G91 G01 Y=" + sy + "#8 F=#5");
-    lines.push("G90");
-    lines.push(probeBlock('X', dx, hitIsOne, portN));
-    lines.push("G92 X=" + osx + "#2");
-    lines.push("G91 G01 X=" + osx + "#6 F=#5");
-    lines.push("");
-    lines.push("' Step 2: Return past corner and move along X to face Y wall");
-    lines.push("G91 G01 Y=" + osy + "#8 F=#5");
-    lines.push("G90 G01 X=" + sx + "#8 F=#5");
-    lines.push(probeBlock('Y', dy, hitIsOne, portN));
-    lines.push("G92 Y=" + osy + "#2");
-    lines.push("G91 G01 Y=" + osy + "#6 F=#5");
-    lines.push("G90");
+    if (probeZFirst) {
+      lines.push("#7=" + fmt(zdown) + "   ' Z drop depth below Z=0 (mm)");
+      lines.push("G92 X0 Y0");
+      lines.push("' === STEP 1: Find Z=0 on top near corner ===");
+      lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
+      lines.push("G92 Z0");
+      lines.push("G90 G01 Z=#16 F=#17");
+      lines.push("' === STEP 2: Step off X edge & probe X ===");
+      lines.push("G91 G01 X=" + osx + "(#8+10) F=#5");
+      lines.push("G90 G01 Z=-#7 F=#17");
+      lines.push(probeBlock('X', dx, hitIsOne, portN, maxDist));
+      lines.push("G92 X=" + osx + "#2");
+      lines.push("G91 G01 X=" + osx + "#6 F=#5");
+      lines.push("G90 G01 Z=#16 F=#17");
+      lines.push("' === STEP 3: Move past Y edge & probe Y ===");
+      lines.push("G90 G01 X=" + sx + "#8 F=#5");
+      lines.push("G91 G01 Y=" + osy + "(#8+10) F=#5");
+      lines.push("G90 G01 Z=-#7 F=#17");
+      lines.push(probeBlock('Y', dy, hitIsOne, portN, maxDist));
+      lines.push("G92 Y=" + osy + "#2");
+      lines.push("G91 G01 Y=" + osy + "#6 F=#5");
+      lines.push("G90 G01 Z=#16 F=#17");
+      lines.push("G90 G01 X0 Y0 F=#5");
+    } else {
+      lines.push("");
+      lines.push("' Step 1: Move along Y to face X wall");
+      lines.push("G91 G01 Y=" + sy + "#8 F=#5");
+      lines.push("G90");
+      lines.push(probeBlock('X', dx, hitIsOne, portN, maxDist));
+      lines.push("G92 X=" + osx + "#2");
+      lines.push("G91 G01 X=" + osx + "#6 F=#5");
+      lines.push("");
+      lines.push("' Step 2: Return past corner and move along X to face Y wall");
+      lines.push("G91 G01 Y=" + osy + "#8 F=#5");
+      lines.push("G90 G01 X=" + sx + "#8 F=#5");
+      lines.push(probeBlock('Y', dy, hitIsOne, portN, maxDist));
+      lines.push("G92 Y=" + osy + "#2");
+      lines.push("G91 G01 Y=" + osy + "#6 F=#5");
+      lines.push("G90");
+    }
   }
   else if (currentMode.indexOf('ic_') === 0) {
     var idx = (currentMode === 'ic_xm_ym' || currentMode === 'ic_xm_yp') ? -1 : 1;
@@ -786,24 +845,24 @@ function generateGcode() {
     var iosx = (idx > 0) ? '-' : '';
     var iosy = (idy > 0) ? '-' : '';
     lines.push("' Probe X wall");
-    lines.push(probeBlock('X', idx, hitIsOne, portN));
+    lines.push(probeBlock('X', idx, hitIsOne, portN, maxDist));
     lines.push("G92 X=" + iosx + "#2");
     lines.push("G91 G01 X=" + iosx + "#6 F=#5");
     lines.push("G90");
     lines.push("");
     lines.push("' Probe Y wall");
-    lines.push(probeBlock('Y', idy, hitIsOne, portN));
+    lines.push(probeBlock('Y', idy, hitIsOne, portN, maxDist));
     lines.push("G92 Y=" + iosy + "#2");
     lines.push("G91 G01 Y=" + iosy + "#6 F=#5");
     lines.push("G90");
   }
   else if (currentMode === 'in_x') {
     lines.push("G92 X0");
-    lines.push(probeBlock('X', -1, hitIsOne, portN));
+    lines.push(probeBlock('X', -1, hitIsOne, portN, maxDist));
     lines.push("#20=#SSCURWORKCOOR0");
     lines.push("G91 G01 X=#6 F=#5");
     lines.push("G90");
-    lines.push(probeBlock('X', 1, hitIsOne, portN));
+    lines.push(probeBlock('X', 1, hitIsOne, portN, maxDist));
     lines.push("#21=#SSCURWORKCOOR0");
     lines.push("G91 G01 X=-#6 F=#5");
     lines.push("G90");
@@ -813,11 +872,11 @@ function generateGcode() {
   }
   else if (currentMode === 'in_y') {
     lines.push("G92 Y0");
-    lines.push(probeBlock('Y', -1, hitIsOne, portN));
+    lines.push(probeBlock('Y', -1, hitIsOne, portN, maxDist));
     lines.push("#23=#SSCURWORKCOOR1");
     lines.push("G91 G01 Y=#6 F=#5");
     lines.push("G90");
-    lines.push(probeBlock('Y', 1, hitIsOne, portN));
+    lines.push(probeBlock('Y', 1, hitIsOne, portN, maxDist));
     lines.push("#24=#SSCURWORKCOOR1");
     lines.push("G91 G01 Y=-#6 F=#5");
     lines.push("G90");
@@ -830,11 +889,11 @@ function generateGcode() {
     lines.push("G92 X0 Y0");
     for (var p = 1; p <= passes; p++) {
       lines.push("' === PASS " + p + ": X ===");
-      lines.push(probeBlock('X', -1, hitIsOne, portN));
+      lines.push(probeBlock('X', -1, hitIsOne, portN, maxDist));
       lines.push("#20=#SSCURWORKCOOR0");
       lines.push("G91 G01 X=#6 F=#5");
       lines.push("G90");
-      lines.push(probeBlock('X', 1, hitIsOne, portN));
+      lines.push(probeBlock('X', 1, hitIsOne, portN, maxDist));
       lines.push("#21=#SSCURWORKCOOR0");
       lines.push("G91 G01 X=-#6 F=#5");
       lines.push("G90");
@@ -843,11 +902,11 @@ function generateGcode() {
       lines.push("G92 X0");
       lines.push("");
       lines.push("' === PASS " + p + ": Y ===");
-      lines.push(probeBlock('Y', -1, hitIsOne, portN));
+      lines.push(probeBlock('Y', -1, hitIsOne, portN, maxDist));
       lines.push("#23=#SSCURWORKCOOR1");
       lines.push("G91 G01 Y=#6 F=#5");
       lines.push("G90");
-      lines.push(probeBlock('Y', 1, hitIsOne, portN));
+      lines.push(probeBlock('Y', 1, hitIsOne, portN, maxDist));
       lines.push("#24=#SSCURWORKCOOR1");
       lines.push("G91 G01 Y=-#6 F=#5");
       lines.push("G90");
@@ -859,7 +918,6 @@ function generateGcode() {
   }
   else if (currentMode === 'out_x' || currentMode === 'out_y' || currentMode === 'out_xy') {
     lines.push("#7=" + fmt(zdown) + "   ' Z drop depth below surface/safe height (mm)");
-    lines.push("#8=" + fmt(zf) + "   ' Z move feedrate (mm/min)");
     lines.push("#12=" + fmt(clr) + " ' Side clearance outside part (mm)");
     if (currentMode === 'out_x' || currentMode === 'out_xy') {
       lines.push("#10=" + fmt(wx) + " ' Approx workpiece width X (mm)");
@@ -877,14 +935,14 @@ function generateGcode() {
     if (probeZFirst) {
       lines.push("");
       lines.push("' === STEP 0: Find Z=0 on top surface ===");
-      lines.push(probeBlock('Z', -1, hitIsOne, portN));
+      lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
       lines.push("G92 Z0");
-      lines.push("G90 G01 Z=#16 F=#8");
+      lines.push("G90 G01 Z=#16 F=#17");
       lines.push("");
     }
 
-    var zDropCmd = probeZFirst ? "G90 G01 Z=-#7 F=#8" : "G91 G01 Z=-#7 F=#8";
-    var zRiseCmd = probeZFirst ? "G90 G01 Z=#16 F=#8" : "G91 G01 Z=#7 F=#8";
+    var zDropCmd = probeZFirst ? "G90 G01 Z=-#7 F=#17" : "G91 G01 Z=-#7 F=#17";
+    var zRiseCmd = probeZFirst ? "G90 G01 Z=#16 F=#17" : "G91 G01 Z=#7 F=#17";
 
     var outerPasses = (currentMode === 'out_xy' && dbl) ? 2 : 1;
     for (var op = 1; op <= outerPasses; op++) {
@@ -893,7 +951,7 @@ function generateGcode() {
         lines.push("G90 G01 X=-#30 F=#5");
         lines.push(zDropCmd);
         lines.push("G90");
-        lines.push(probeBlock('X', 1, hitIsOne, portN));
+        lines.push(probeBlock('X', 1, hitIsOne, portN, maxDist));
         lines.push("#20=#SSCURWORKCOOR0");
         lines.push("G91 G01 X=-#6 F=#5");
         lines.push(zRiseCmd);
@@ -901,7 +959,7 @@ function generateGcode() {
         lines.push("G90 G01 X=#30 F=#5");
         lines.push(zDropCmd);
         lines.push("G90");
-        lines.push(probeBlock('X', -1, hitIsOne, portN));
+        lines.push(probeBlock('X', -1, hitIsOne, portN, maxDist));
         lines.push("#21=#SSCURWORKCOOR0");
         lines.push("G91 G01 X=#6 F=#5");
         lines.push(zRiseCmd);
@@ -916,7 +974,7 @@ function generateGcode() {
         lines.push("G90 G01 Y=-#31 F=#5");
         lines.push(zDropCmd);
         lines.push("G90");
-        lines.push(probeBlock('Y', 1, hitIsOne, portN));
+        lines.push(probeBlock('Y', 1, hitIsOne, portN, maxDist));
         lines.push("#23=#SSCURWORKCOOR1");
         lines.push("G91 G01 Y=-#6 F=#5");
         lines.push(zRiseCmd);
@@ -924,7 +982,7 @@ function generateGcode() {
         lines.push("G90 G01 Y=#31 F=#5");
         lines.push(zDropCmd);
         lines.push("G90");
-        lines.push(probeBlock('Y', -1, hitIsOne, portN));
+        lines.push(probeBlock('Y', -1, hitIsOne, portN, maxDist));
         lines.push("#24=#SSCURWORKCOOR1");
         lines.push("G91 G01 Y=#6 F=#5");
         lines.push(zRiseCmd);
@@ -940,11 +998,11 @@ function generateGcode() {
   else if (currentMode === 'meas_x' || currentMode === 'meas_y') {
     var ax = (currentMode === 'meas_x') ? 'X' : 'Y';
     lines.push("' Result: after finish, " + ax + " coordinate on screen = REAL width/diameter (mm)");
-    lines.push(probeBlock(ax, -1, hitIsOne, portN));
+    lines.push(probeBlock(ax, -1, hitIsOne, portN, maxDist));
     lines.push("G92 " + ax + "=#1+#6");
     lines.push("G91 G01 " + ax + "=#6 F=#5");
     lines.push("G90");
-    lines.push(probeBlock(ax, 1, hitIsOne, portN));
+    lines.push(probeBlock(ax, 1, hitIsOne, portN, maxDist));
     lines.push("G91 G01 " + ax + "=-#6 F=#5");
     lines.push("G90");
   }
@@ -953,15 +1011,15 @@ function generateGcode() {
     lines.push("' 3-Point Circle Center: P1(-X), P2(+X), P3(" + (yDir > 0 ? "+Y" : "-Y") + ")");
     lines.push("G92 X0 Y0");
     lines.push("' Point 1: -X");
-    lines.push(probeBlock('X', -1, hitIsOne, portN));
+    lines.push(probeBlock('X', -1, hitIsOne, portN, maxDist));
     lines.push("#20=#SSCURWORKCOOR0");
     lines.push("G90 G01 X0 F=#5");
     lines.push("' Point 2: +X");
-    lines.push(probeBlock('X', 1, hitIsOne, portN));
+    lines.push(probeBlock('X', 1, hitIsOne, portN, maxDist));
     lines.push("#21=#SSCURWORKCOOR0");
     lines.push("G90 G01 X0 F=#5");
     lines.push("' Point 3: " + (yDir > 0 ? "+Y" : "-Y"));
-    lines.push(probeBlock('Y', yDir, hitIsOne, portN));
+    lines.push(probeBlock('Y', yDir, hitIsOne, portN, maxDist));
     lines.push("#22=#SSCURWORKCOOR1");
     lines.push("G91 G01 Y=" + (yDir > 0 ? "-#6" : "#6") + " F=#5");
     lines.push("G90");
@@ -976,16 +1034,30 @@ function generateGcode() {
     var sAx = (currentMode === 'align_yp') ? 'X' : 'Y';
     lines.push("#9=" + fmt(alignStep) + "  ' Step along edge between point 1 and point 2 (mm)");
     lines.push("' Result: after finish, " + pAx + " coordinate on screen = PURE SKEW over step #9");
-    lines.push(probeBlock(pAx, 1, hitIsOne, portN));
+    lines.push(probeBlock(pAx, 1, hitIsOne, portN, maxDist));
     lines.push("G92 " + pAx + "=#6");
     lines.push("G91 G01 " + pAx + "=-#6 F=#5");
     lines.push("G91 G01 " + sAx + "=#9 F=#5");
     lines.push("G90");
-    lines.push(probeBlock(pAx, 1, hitIsOne, portN));
+    lines.push(probeBlock(pAx, 1, hitIsOne, portN, maxDist));
     lines.push("G91 G01 " + pAx + "=-#6 F=#5");
     lines.push("G90");
   }
+  else if (currentMode === 'align_zx' || currentMode === 'align_zy') {
+    var zStepAx = (currentMode === 'align_zx') ? 'X' : 'Y';
+    lines.push("#9=" + fmt(alignStep) + "  ' Step along " + zStepAx + " between point 1 and point 2 (mm)");
+    lines.push("' Result: after finish, Z coordinate on screen = HEIGHT DIFFERENCE over step #9");
+    lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
+    lines.push("G92 Z=-#16");
+    lines.push("G91 G01 Z=#16 F=#17");
+    lines.push("G91 G01 " + zStepAx + "=#9 F=#5");
+    lines.push("G90");
+    lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
+    lines.push("G91 G01 Z=#16 F=#17");
+    lines.push("G90");
+  }
 
+  lines.push('M801 "|M|Probe OK"');
   lines.push("M30");
   return lines.join('\r\n') + '\r\n';
 }
@@ -1012,6 +1084,7 @@ function drawDiagramFallback(mode) {
            '<div style="position:absolute;left:' + (x-7) + 'px;top:' + (y-1) + 'px;width:14px;height:2px;background:#58a6ff;"></div>';
   }
   if (mode === 'surf_z')        h += box(45, 74, 120, 44) + dot(105, 28) + zmk(105, 74);
+  else if (mode === 'align_zx' || mode === 'align_zy') h += box(30, 76, 150, 38) + dot(55, 34) + zmk(55, 76);
   else if (mode === 'edge_xp') h += box(105, 25, 80, 90) + dot(55, 70) + zmk(105, 70);
   else if (mode === 'edge_xm') h += box(25, 25, 80, 90) + dot(155, 70) + zmk(105, 70);
   else if (mode === 'edge_yp') h += box(55, 18, 100, 52) + dot(105, 112) + zmk(105, 70);
@@ -1069,6 +1142,10 @@ function drawDiagram(mode) {
     svg += '<rect x="45" y="74" width="120" height="44" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
     svg += arrow(105, 32, 105, 70) + probeDot(105, 28) + zeroMark(105, 74);
     svg += '<text x="48" y="16" fill="#ffd166" font-size="10">Вид сбоку: Z- до Z0</text>';
+  } else if (mode === 'align_zx' || mode === 'align_zy') {
+    svg += '<rect x="30" y="76" width="150" height="38" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
+    svg += arrow(60, 34, 60, 72) + arrow(60, 34, 150, 34) + arrow(150, 34, 150, 72) + probeDot(60, 34);
+    svg += '<text x="36" y="18" fill="#ffd166" font-size="10">1 (Z=0) -> 2 (Перепад Z)</text>';
   } else if (mode === 'edge_xp') {
     svg += '<rect x="105" y="25" width="80" height="90" fill="#2f486d" stroke="#7ab8ff" stroke-width="2"/>';
     svg += arrow(55, 70, 99, 70) + probeDot(55, 70) + zeroMark(105, 70);
@@ -1136,6 +1213,31 @@ function drawDiagram(mode) {
   document.getElementById('diagramBox').innerHTML = svg;
 }
 
+function updateVisibility(mode) {
+  var isEdge = (mode.indexOf('edge_') === 0);
+  var isOc   = (mode.indexOf('oc_') === 0);
+  var isOuter = (mode === 'out_x' || mode === 'out_y' || mode === 'out_xy');
+  var zFirst = document.getElementById('p_probe_z_first').checked;
+
+  document.getElementById('box_probe_z_first').className = (isEdge || isOc || isOuter) ? 'chk-row' : 'chk-row hidden';
+  document.getElementById('box_zdrop').className = (isOuter || ((isEdge || isOc) && zFirst)) ? 'field-row' : 'field-row hidden';
+  document.getElementById('box_corner_shift').className = (isOc || (isEdge && zFirst)) ? 'field-row' : 'field-row hidden';
+  document.getElementById('box_surf_z').className = (mode === 'surf_z') ? 'field-row' : 'field-row hidden';
+  document.getElementById('box_align_step').className = (mode.indexOf('align_') === 0) ? 'field-row' : 'field-row hidden';
+  document.getElementById('box_outer_dims').className = isOuter ? '' : 'hidden';
+  if (isOuter) {
+    document.getElementById('cell_wx').style.display = (mode === 'out_y') ? 'none' : '';
+    document.getElementById('cell_wy').style.display = (mode === 'out_x') ? 'none' : '';
+  }
+  document.getElementById('box_double_pass').className = (mode === 'in_xy' || mode === 'out_xy') ? 'chk-row' : 'chk-row hidden';
+  document.getElementById('box_no_zero').className = (isEdge || mode === 'surf_z') ? 'chk-row' : 'chk-row hidden';
+}
+
+function onDynamicCheck() {
+  updateVisibility(currentMode);
+  updateAll();
+}
+
 function selectMode(mode) {
   currentMode = mode;
   for (var k in MODES) {
@@ -1144,17 +1246,7 @@ function selectMode(mode) {
       if (b) b.className = (k === mode) ? 'mode-btn active' : 'mode-btn';
     }
   }
-  document.getElementById('box_surf_z').className = (mode === 'surf_z') ? 'field-row' : 'field-row hidden';
-  document.getElementById('box_corner_shift').className = (mode.indexOf('oc_') === 0) ? 'field-row' : 'field-row hidden';
-  document.getElementById('box_align_step').className = (mode.indexOf('align_') === 0) ? 'field-row' : 'field-row hidden';
-  var isOuter = (mode === 'out_x' || mode === 'out_y' || mode === 'out_xy');
-  document.getElementById('box_outer_dims').className = isOuter ? '' : 'hidden';
-  if (isOuter) {
-    document.getElementById('cell_wx').style.display = (mode === 'out_y') ? 'none' : '';
-    document.getElementById('cell_wy').style.display = (mode === 'out_x') ? 'none' : '';
-  }
-  document.getElementById('box_double_pass').className = (mode === 'in_xy' || mode === 'out_xy') ? 'chk-row' : 'chk-row hidden';
-  document.getElementById('box_no_zero').className = (mode.indexOf('edge_') === 0 || mode === 'surf_z') ? 'chk-row' : 'chk-row hidden';
+  updateVisibility(mode);
 
   if (!isHta) {
     document.getElementById('p_filename').value = MODES[mode].file;
@@ -1186,7 +1278,7 @@ function applyCalib() {
 function saveSettings() {
   try {
     if (window.localStorage) {
-      var ids = ['p_ball','p_pol','p_port','p_fast','p_slow','p_zfast','p_zslow','p_zsafe','p_zoffset','p_move','p_ret','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
+      var ids = ['p_ball','p_pol','p_port','p_fast','p_slow','p_zfast','p_zslow','p_zsafe','p_zoffset','p_move','p_ret','p_maxdist','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
       for (var i = 0; i < ids.length; i++) {
         localStorage.setItem('ncs_probe_' + ids[i], document.getElementById(ids[i]).value);
       }
@@ -1198,7 +1290,7 @@ function saveSettings() {
 function loadSettings() {
   try {
     if (window.localStorage) {
-      var ids = ['p_ball','p_pol','p_port','p_fast','p_slow','p_zfast','p_zslow','p_zsafe','p_zoffset','p_move','p_ret','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
+      var ids = ['p_ball','p_pol','p_port','p_fast','p_slow','p_zfast','p_zslow','p_zsafe','p_zoffset','p_move','p_ret','p_maxdist','p_shift','p_wx','p_wy','p_clr','p_zdown','p_zf','p_align_step'];
       for (var i = 0; i < ids.length; i++) {
         var v = localStorage.getItem('ncs_probe_' + ids[i]);
         if (v !== null && v !== '') {

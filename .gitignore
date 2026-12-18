@@ -13,5 +13,8 @@ probe.nc
 *.tmp
 *.7z
 *.zip
+*.obj
+*.exp
+*.lib
 Thumbs.db
 .DS_Store

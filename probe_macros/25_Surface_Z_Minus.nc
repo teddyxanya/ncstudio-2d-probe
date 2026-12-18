@@ -1,6 +1,6 @@
-' Mode: Surface Z- (Height / Z0, safe for 1.5mm Z stroke)
 ' ============================================================
 ' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)
+' Mode: Surface Z- (Height / Z0)
 ' Signal: Port 0, Hit=1, Release=0 (Inverted input in NcStudio)
 ' ============================================================
 #1=2.0   ' Stylus ball diameter (mm)
@@ -12,14 +12,17 @@
 #13=80   ' Z fast probe speed (mm/min, safe for 1.5mm stroke)
 #14=15   ' Z slow probe speed (mm/min)
 #16=5.0  ' Safe Z height above surface (mm)
+#17=200  ' Z travel feedrate (mm/min)
+#41=30   ' Max allowed probe stroke before M00 alarm (mm)
 
 ' Safety: stop spindle if running
 G906
 IF(#SSOUTPORT24) M5; G04 P3000;
+M801 "|M|Probe start: Surface Z- (Height / Z0)"
 G90
-#8=200   ' Z move feedrate (mm/min)
-#15=0.0  ' Z surface coordinate / gauge height (mm)
-
+#15=0.0
+G906
+#40=#SSCURWORKCOOR2
 G04 P10
 M802 P196609
 G04 P10
@@ -40,7 +43,9 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR2-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 G92 Z=#15
-G91 G01 Z=#16 F=#8
+G91 G01 Z=#16 F=#17
 G90
+M801 "|M|Probe OK"
 M30

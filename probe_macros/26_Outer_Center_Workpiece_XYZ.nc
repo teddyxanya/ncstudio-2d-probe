@@ -1,6 +1,6 @@
-' Mode: Outer Center XYZ (Find top Z=0, then X0 Y0 center)
 ' ============================================================
 ' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)
+' Mode: Outer Center XYZ (Top Z=0 + XY center)
 ' Signal: Port 0, Hit=1, Release=0 (Inverted input in NcStudio)
 ' ============================================================
 #1=2.0   ' Stylus ball diameter (mm)
@@ -12,22 +12,24 @@
 #13=80   ' Z fast probe speed (mm/min, safe for 1.5mm stroke)
 #14=15   ' Z slow probe speed (mm/min)
 #16=5.0  ' Safe Z height above surface (mm)
+#17=200  ' Z travel feedrate (mm/min)
+#41=30   ' Max allowed probe stroke before M00 alarm (mm)
 
 ' Safety: stop spindle if running
 G906
 IF(#SSOUTPORT24) M5; G04 P3000;
+M801 "|M|Probe start: Outer Center XYZ (Top Z=0 + XY center)"
 G90
-#7=8.0   ' Z drop depth below Z=0 surface (mm)
-#8=200   ' Z move feedrate (mm/min)
-#10=40.0 ' Approx workpiece width X (mm)
-#11=40.0 ' Approx workpiece width Y (mm)
-#12=10.0 ' Side clearance outside part (mm)
+#7=8.0
+#10=40.0
+#11=40.0
+#12=10.0
 #30=(#10/2)+#12
 #31=(#11/2)+#12
-
 G92 X0 Y0
 
-' === STEP 0: Find Z=0 on top surface ===
+G906
+#40=#SSCURWORKCOOR2
 G04 P10
 M802 P196609
 G04 P10
@@ -48,12 +50,14 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR2-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 G92 Z0
-G90 G01 Z=#16 F=#8
+G90 G01 Z=#16 F=#17
 
-' === OUTER X ===
 G90 G01 X=-#30 F=#5
-G90 G01 Z=-#7 F=#8
+G90 G01 Z=-#7 F=#17
+G906
+#40=#SSCURWORKCOOR0
 G04 P10
 M802 P196609
 G04 P10
@@ -74,12 +78,15 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR0-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 #20=#SSCURWORKCOOR0
 G91 G01 X=-#6 F=#5
-G90 G01 Z=#16 F=#8
+G90 G01 Z=#16 F=#17
 
 G90 G01 X=#30 F=#5
-G90 G01 Z=-#7 F=#8
+G90 G01 Z=-#7 F=#17
+G906
+#40=#SSCURWORKCOOR0
 G04 P10
 M802 P196609
 G04 P10
@@ -100,17 +107,19 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR0-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 #21=#SSCURWORKCOOR0
 G91 G01 X=#6 F=#5
-G90 G01 Z=#16 F=#8
+G90 G01 Z=#16 F=#17
 
 #22=(#20+#21)/2
 G90 G01 X=#22 F=#5
 G92 X0
 
-' === OUTER Y ===
 G90 G01 Y=-#31 F=#5
-G90 G01 Z=-#7 F=#8
+G90 G01 Z=-#7 F=#17
+G906
+#40=#SSCURWORKCOOR1
 G04 P10
 M802 P196609
 G04 P10
@@ -131,12 +140,15 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR1-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 #23=#SSCURWORKCOOR1
 G91 G01 Y=-#6 F=#5
-G90 G01 Z=#16 F=#8
+G90 G01 Z=#16 F=#17
 
 G90 G01 Y=#31 F=#5
-G90 G01 Z=-#7 F=#8
+G90 G01 Z=-#7 F=#17
+G906
+#40=#SSCURWORKCOOR1
 G04 P10
 M802 P196609
 G04 P10
@@ -157,11 +169,13 @@ G04 P10
 M802 P196608
 G04 P10
 G906
+IF(ABS(#SSCURWORKCOOR1-#40)>#41) M801 "|E|PROBE OUT OF RANGE!"; M00;
 #24=#SSCURWORKCOOR1
 G91 G01 Y=#6 F=#5
-G90 G01 Z=#16 F=#8
+G90 G01 Z=#16 F=#17
 
 #25=(#23+#24)/2
 G90 G01 Y=#25 F=#5
 G92 Y0
+M801 "|M|Probe OK"
 M30

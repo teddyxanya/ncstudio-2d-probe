@@ -116,7 +116,7 @@ namespace NcStudioProbeGen
 
         private Panel topBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
         private FlowLayoutPanel settingsFlow;
-        private Button btnMiniToggle, btnBridgeConnect, btnScanOpen;
+        private Button btnMiniToggle, btnBridgeConnect, btnScanOpen, btnMillOpen;
         private CheckBox chkTopMost;
         private Label lblBridgeStatus, lblDro;
         private System.Windows.Forms.Timer droTimer;
@@ -125,6 +125,8 @@ namespace NcStudioProbeGen
         private IntPtr hWx = IntPtr.Zero, hWy = IntPtr.Zero, hWz = IntPtr.Zero;
         private IntPtr hMx = IntPtr.Zero, hMy = IntPtr.Zero, hMz = IntPtr.Zero;
         private ScanForm scanForm = null;
+        private MillForm millForm = null;
+        private List<ScanPoint> lastScanPoints = new List<ScanPoint>();
         private bool isMiniMode = false;
         private Size fullSize = new Size(1096, 795);
 
@@ -151,7 +153,7 @@ namespace NcStudioProbeGen
             SelectMode("in_xy");
             RefreshBridgeStatusQuiet();
             droTimer = new System.Windows.Forms.Timer();
-            droTimer.Interval = 250;
+            droTimer.Interval = 50;
             droTimer.Tick += DroTimer_Tick;
             droTimer.Start();
             UpdateDroDisplay();
@@ -208,7 +210,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — Генератор 3D-поиска щупом (XY + Z) v1.6";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v1.7";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -265,18 +267,29 @@ namespace NcStudioProbeGen
             btnScanOpen.Click += BtnScanOpen_Click;
             topBar.Controls.Add(btnScanOpen);
 
+            btnMillOpen = new Button();
+            btnMillOpen.Text = "Фрезеровка";
+            btnMillOpen.Location = new Point(472, 4);
+            btnMillOpen.Size = new Size(96, 24);
+            btnMillOpen.BackColor = Color.FromArgb(148, 86, 24);
+            btnMillOpen.ForeColor = Color.White;
+            btnMillOpen.FlatStyle = FlatStyle.Flat;
+            btnMillOpen.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
+            btnMillOpen.Click += BtnMillOpen_Click;
+            topBar.Controls.Add(btnMillOpen);
+
             lblBridgeStatus = new Label();
             lblBridgeStatus.Text = "Мост: не подключен";
-            lblBridgeStatus.Location = new Point(474, 7);
-            lblBridgeStatus.Size = new Size(256, 18);
+            lblBridgeStatus.Location = new Point(574, 7);
+            lblBridgeStatus.Size = new Size(188, 18);
             lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
             lblBridgeStatus.Font = new Font("Segoe UI", 8.0F);
             topBar.Controls.Add(lblBridgeStatus);
 
             lblDro = new Label();
             lblDro.Text = "DRO: NcStudio не найдена";
-            lblDro.Location = new Point(734, 7);
-            lblDro.Size = new Size(322, 18);
+            lblDro.Location = new Point(766, 7);
+            lblDro.Size = new Size(290, 18);
             lblDro.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblDro.TextAlign = ContentAlignment.MiddleRight;
             lblDro.ForeColor = Color.FromArgb(160, 175, 198);
@@ -642,6 +655,10 @@ namespace NcStudioProbeGen
                 btnMiniToggle.Text = "Полный вид";
                 chkTopMost.Checked = true;
                 this.TopMost = true;
+                btnBridgeConnect.Visible = false;
+                btnScanOpen.Visible = false;
+                btnMillOpen.Visible = false;
+                lblBridgeStatus.Visible = false;
                 this.Size = new Size(372, this.Height);
             }
             else
@@ -649,6 +666,10 @@ namespace NcStudioProbeGen
                 pnlMiniActions.Visible = false;
                 midPanel.Visible = true;
                 rightPanel.Visible = true;
+                btnBridgeConnect.Visible = true;
+                btnScanOpen.Visible = true;
+                btnMillOpen.Visible = true;
+                lblBridgeStatus.Visible = true;
                 btnMiniToggle.Text = "Мини-панель";
                 this.Size = fullSize;
             }
@@ -1500,34 +1521,33 @@ namespace NcStudioProbeGen
             return foundEdit;
         }
 
-        private void BtnLoadNc_Click(object sender, EventArgs e)
+        public bool OpenFileInNcStudio(string fullPath, out string statusMsg)
         {
+            statusMsg = "";
             try
             {
-                string fullPath = SaveProbeFile();
-
-                // Check busy via DLL bridge if connected (do NOT call LOAD silently since it bypasses UI document view)
                 string ping = SendPipeCmd("PING");
                 if (ping != null && ping.StartsWith("OK PONG") && ping.Contains("IDLE=0"))
                 {
                     MessageBox.Show("NcStudio сейчас выполняет задачу. Дождитесь остановки.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                    statusMsg = "NcStudio занята";
+                    return false;
                 }
 
                 Process[] procs = Process.GetProcessesByName("NcStudio");
                 if (procs == null || procs.Length == 0)
                 {
-                    lblStatus.Text = "Сохранено (NcStudio не запущена)";
+                    statusMsg = "Сохранено (NcStudio не запущена)";
                     MessageBox.Show("Файл сохранен:\r\n" + fullPath + "\r\n\r\nОкно NcStudio не найдено. Откройте NcStudio и загрузите файл вручную.", "NcStudio не найдена", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    return false;
                 }
 
                 int ncPid = procs[0].Id;
                 IntPtr hwnd = procs[0].MainWindowHandle;
                 if (hwnd == IntPtr.Zero)
                 {
-                    lblStatus.Text = "Сохранено (нет главного окна NcStudio)";
-                    return;
+                    statusMsg = "Сохранено (нет главного окна NcStudio)";
+                    return false;
                 }
 
                 if (IsIconic(hwnd)) ShowWindow(hwnd, 9); // SW_RESTORE
@@ -1553,22 +1573,39 @@ namespace NcStudioProbeGen
                         SendMessageA(hEdit, 0x000Cu, IntPtr.Zero, fullPath); // WM_SETTEXT
                         Thread.Sleep(80);
                         PostMessage(hDlg, 0x0111, (IntPtr)1, IntPtr.Zero); // IDOK
-                        lblStatus.Text = "Открыто в NcStudio (проверьте и жмите Start)";
-                        return;
+                        statusMsg = "Открыто в NcStudio (проверьте и жмите Start)";
+                        return true;
                     }
                 }
 
-                // Fallback if dialog control wasn't found directly
                 Clipboard.SetText(fullPath);
                 Thread.Sleep(250);
                 SendKeys.SendWait("^v");
                 Thread.Sleep(150);
                 SendKeys.SendWait("{ENTER}");
-                lblStatus.Text = "Отправлено в диалог NcStudio";
+                statusMsg = "Отправлено в диалог NcStudio";
+                return true;
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Файл сохранен, но не удалось автоматически открыть в NcStudio:\r\n" + ex.Message, "Автозагрузка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                statusMsg = "Ошибка автозагрузки";
+                return false;
+            }
+        }
+
+        private void BtnLoadNc_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                string fullPath = SaveProbeFile();
+                string msg;
+                OpenFileInNcStudio(fullPath, out msg);
+                if (msg.Length > 0) lblStatus.Text = msg;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка записи файла: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1785,7 +1822,7 @@ namespace NcStudioProbeGen
         {
             UpdateDroDisplay();
             droTickCount++;
-            if (droTickCount % 4 == 0)
+            if (droTickCount % 20 == 0)
             {
                 RefreshBridgeStatusQuiet();
             }
@@ -1925,6 +1962,30 @@ namespace NcStudioProbeGen
             return "G90\r\nG01 Z=" + Fmt(zTarget) + " F=" + Fmt(ParseD(tbZf, 200)) + "\r\nM30\r\n";
         }
 
+        public string GetAppDir() { return appDir; }
+
+        public void UpdateLastScanPoints(List<ScanPoint> pts)
+        {
+            lastScanPoints.Clear();
+            if (pts == null) return;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                ScanPoint p = pts[i];
+                lastScanPoints.Add(new ScanPoint(p.Label, p.X, p.Y, p.Z));
+            }
+        }
+
+        public List<ScanPoint> GetLastScanPoints()
+        {
+            List<ScanPoint> copy = new List<ScanPoint>();
+            for (int i = 0; i < lastScanPoints.Count; i++)
+            {
+                ScanPoint p = lastScanPoints[i];
+                copy.Add(new ScanPoint(p.Label, p.X, p.Y, p.Z));
+            }
+            return copy;
+        }
+
         private void BtnScanOpen_Click(object sender, EventArgs e)
         {
             if (scanForm == null || scanForm.IsDisposed)
@@ -1935,12 +1996,42 @@ namespace NcStudioProbeGen
             else scanForm.BringToFront();
         }
 
+        private void BtnMillOpen_Click(object sender, EventArgs e)
+        {
+            if (millForm == null || millForm.IsDisposed)
+            {
+                millForm = new MillForm(this);
+            }
+            if (!millForm.Visible) millForm.Show(this);
+            else millForm.BringToFront();
+        }
+
+        public void OpenMillFormWithScanContour()
+        {
+            if (millForm == null || millForm.IsDisposed)
+            {
+                millForm = new MillForm(this);
+            }
+            if (!millForm.Visible) millForm.Show(this);
+            else millForm.BringToFront();
+            millForm.LoadContourFromScan();
+        }
+
         [STAThread]
         public static void Main()
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
+        }
+    }
+
+    public class BufferedPanel : Panel
+    {
+        public BufferedPanel()
+        {
+            this.DoubleBuffered = true;
+            this.ResizeRedraw = true;
         }
     }
 
@@ -1964,6 +2055,13 @@ namespace NcStudioProbeGen
         private TextBox tbLabel, tbSizeX, tbSizeY, tbStepX, tbStepY, tbSafeZ;
         private ListView lvPoints;
         private Button btnTouchZ, btnGridStart, btnGridStop;
+        private ComboBox cbViewMode;
+        private CheckBox chkZExag;
+        private BufferedPanel pnlScanPlot;
+        private double viewYaw = -0.65;
+        private double viewPitch = 0.55;
+        private bool isDragging3D = false;
+        private Point dragStartPt;
         private System.Windows.Forms.Timer uiTimer;
         private volatile bool scanStopRequested = false;
         private volatile bool isScanning = false;
@@ -1971,13 +2069,16 @@ namespace NcStudioProbeGen
         public ScanForm(MainForm owner)
         {
             main = owner;
+            List<ScanPoint> prev = main.GetLastScanPoints();
+            if (prev != null && prev.Count > 0) points = prev;
             InitScanUI();
             uiTimer = new System.Windows.Forms.Timer();
-            uiTimer.Interval = 250;
+            uiTimer.Interval = 60;
             uiTimer.Tick += delegate { RefreshLive(); };
             uiTimer.Start();
             RefreshLive();
             UpdateGridCount();
+            RefreshTable();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1989,9 +2090,9 @@ namespace NcStudioProbeGen
 
         private void InitScanUI()
         {
-            this.Text = "Обмер и 3D-сканирование детали (КИМ / Сетка Z)";
-            this.Size = new Size(780, 585);
-            this.MinimumSize = new Size(720, 520);
+            this.Text = "Обмер и 3D-сканирование детали (КИМ / Сетка Z + Карта)";
+            this.Size = new Size(1120, 605);
+            this.MinimumSize = new Size(980, 540);
             this.StartPosition = FormStartPosition.CenterParent;
             this.BackColor = Color.FromArgb(30, 34, 42);
             this.ForeColor = Color.FromArgb(230, 234, 240);
@@ -2000,7 +2101,7 @@ namespace NcStudioProbeGen
             // Live DRO bar
             lblLive = new Label();
             lblLive.Location = new Point(12, 10);
-            lblLive.Size = new Size(740, 24);
+            lblLive.Size = new Size(1080, 24);
             lblLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblLive.BackColor = Color.FromArgb(20, 24, 32);
             lblLive.ForeColor = Color.FromArgb(126, 231, 135);
@@ -2057,7 +2158,7 @@ namespace NcStudioProbeGen
             gbGrid.ForeColor = Color.FromArgb(122, 184, 255);
             gbGrid.Location = new Point(386, 42);
             gbGrid.Size = new Size(366, 152);
-            gbGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            gbGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             gbGrid.BackColor = Color.FromArgb(38, 43, 54);
             this.Controls.Add(gbGrid);
 
@@ -2107,8 +2208,8 @@ namespace NcStudioProbeGen
             // Points Table (ListView)
             lvPoints = new ListView();
             lvPoints.Location = new Point(12, 202);
-            lvPoints.Size = new Size(740, 288);
-            lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            lvPoints.Size = new Size(740, 304);
+            lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             lvPoints.View = View.Details;
             lvPoints.FullRowSelect = true;
             lvPoints.GridLines = true;
@@ -2122,32 +2223,108 @@ namespace NcStudioProbeGen
             lvPoints.Columns.Add("Y (мм)", 110);
             lvPoints.Columns.Add("Z (мм)", 110);
             lvPoints.Columns.Add("Δ от пред. (мм)", 250);
-            lvPoints.SelectedIndexChanged += delegate { UpdateDeltaInfo(); };
+            lvPoints.SelectedIndexChanged += delegate { UpdateDeltaInfo(); if (pnlScanPlot != null) pnlScanPlot.Invalidate(); };
             this.Controls.Add(lvPoints);
 
-            // Bottom buttons: Delete, Clear, Export CSV / XYZ / DXF
-            int by = 498;
-            Button bDel = MakeActionBtn("Удалить", 12, by, 86, Color.FromArgb(75, 50, 56));
+            // Right visualization panel (Heatmap Z / 2D Contour / 3D Iso)
+            Panel pnlVisHeader = new Panel();
+            pnlVisHeader.Location = new Point(764, 46);
+            pnlVisHeader.Size = new Size(328, 28);
+            pnlVisHeader.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            pnlVisHeader.BackColor = Color.FromArgb(35, 41, 52);
+            this.Controls.Add(pnlVisHeader);
+
+            cbViewMode = new ComboBox();
+            cbViewMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbViewMode.Location = new Point(2, 2);
+            cbViewMode.Size = new Size(234, 22);
+            cbViewMode.BackColor = Color.FromArgb(22, 25, 32);
+            cbViewMode.ForeColor = Color.White;
+            cbViewMode.Items.AddRange(new object[] {
+                "Тепловая карта Z + 2D",
+                "2D Контур XY (КИМ)",
+                "3D Изометрия (вращ. мышью)"
+            });
+            cbViewMode.SelectedIndex = 0;
+            cbViewMode.SelectedIndexChanged += delegate {
+                chkZExag.Enabled = (cbViewMode.SelectedIndex == 2);
+                pnlScanPlot.Invalidate();
+            };
+            pnlVisHeader.Controls.Add(cbViewMode);
+
+            chkZExag = new CheckBox();
+            chkZExag.Text = "Z x5";
+            chkZExag.Checked = true;
+            chkZExag.Enabled = false;
+            chkZExag.Location = new Point(242, 4);
+            chkZExag.Size = new Size(80, 20);
+            chkZExag.ForeColor = Color.FromArgb(215, 228, 248);
+            chkZExag.CheckedChanged += delegate { pnlScanPlot.Invalidate(); };
+            pnlVisHeader.Controls.Add(chkZExag);
+
+            pnlScanPlot = new BufferedPanel();
+            pnlScanPlot.Location = new Point(764, 78);
+            pnlScanPlot.Size = new Size(328, 474);
+            pnlScanPlot.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            pnlScanPlot.BackColor = Color.FromArgb(16, 20, 27);
+            pnlScanPlot.BorderStyle = BorderStyle.FixedSingle;
+            pnlScanPlot.Paint += PnlScanPlot_Paint;
+            pnlScanPlot.MouseDown += delegate(object s, MouseEventArgs me) {
+                if (cbViewMode.SelectedIndex == 2 && me.Button == MouseButtons.Left)
+                {
+                    isDragging3D = true;
+                    dragStartPt = me.Location;
+                }
+            };
+            pnlScanPlot.MouseMove += delegate(object s, MouseEventArgs me) {
+                if (isDragging3D)
+                {
+                    viewYaw += (me.X - dragStartPt.X) * 0.012;
+                    viewPitch += (me.Y - dragStartPt.Y) * 0.012;
+                    if (viewPitch > 1.45) viewPitch = 1.45;
+                    if (viewPitch < -1.45) viewPitch = -1.45;
+                    dragStartPt = me.Location;
+                    pnlScanPlot.Invalidate();
+                }
+            };
+            pnlScanPlot.MouseUp += delegate { isDragging3D = false; };
+            this.Controls.Add(pnlScanPlot);
+
+            // Bottom buttons: Delete, Clear, Handoff to Chamfer, Export CSV / XYZ / DXF
+            int by = 516;
+            Button bDel = MakeActionBtn("Удалить", 12, by, 80, Color.FromArgb(75, 50, 56));
             bDel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bDel.Click += BtnDelete_Click;
 
-            Button bClr = MakeActionBtn("Очистить", 104, by, 86, Color.FromArgb(75, 50, 56));
+            Button bClr = MakeActionBtn("Очистить", 98, by, 80, Color.FromArgb(75, 50, 56));
             bClr.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bClr.Click += delegate { points.Clear(); RefreshTable(); };
 
+            Button bToChamfer = MakeActionBtn("В Фаску 45° ->", 188, by, 146, Color.FromArgb(148, 86, 24));
+            bToChamfer.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            bToChamfer.Click += delegate {
+                if (points.Count < 2)
+                {
+                    MessageBox.Show("Запишите хотя бы 2 точки контура для снятия фаски!", "Обмер -> Фаска 45°", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                main.UpdateLastScanPoints(points);
+                main.OpenMillFormWithScanContour();
+            };
+
             Button bCsv = MakeActionBtn("Экспорт CSV", 412, by, 108, Color.FromArgb(35, 134, 54));
-            bCsv.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bCsv.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bCsv.Click += BtnExportCsv_Click;
 
             Button bXyz = MakeActionBtn("Экспорт XYZ", 526, by, 108, Color.FromArgb(31, 92, 168));
-            bXyz.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bXyz.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bXyz.Click += BtnExportXyz_Click;
 
             Button bDxf = MakeActionBtn("Экспорт DXF", 640, by, 112, Color.FromArgb(118, 72, 152));
-            bDxf.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            bDxf.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             bDxf.Click += BtnExportDxf_Click;
 
-            this.Controls.AddRange(new Control[] { bDel, bClr, bCsv, bXyz, bDxf });
+            this.Controls.AddRange(new Control[] { bDel, bClr, bToChamfer, bCsv, bXyz, bDxf });
         }
 
         private Button MakeActionBtn(string text, int x, int y, int w, Color bg)
@@ -2250,6 +2427,258 @@ namespace NcStudioProbeGen
             }
             lvPoints.EndUpdate();
             UpdateDeltaInfo();
+            main.UpdateLastScanPoints(points);
+            if (pnlScanPlot != null) pnlScanPlot.Invalidate();
+        }
+
+        private Color HeightToColor(double t)
+        {
+            if (t < 0.0) t = 0.0;
+            if (t > 1.0) t = 1.0;
+            int r = 0, g = 0, b = 0;
+            if (t < 0.25)
+            {
+                double k = t / 0.25;
+                r = 40; g = (int)(100 + 155 * k); b = 255;
+            }
+            else if (t < 0.5)
+            {
+                double k = (t - 0.25) / 0.25;
+                r = (int)(40 + 40 * k); g = 255; b = (int)(255 - 175 * k);
+            }
+            else if (t < 0.75)
+            {
+                double k = (t - 0.5) / 0.25;
+                r = (int)(80 + 175 * k); g = 255; b = (int)(80 - 80 * k);
+            }
+            else
+            {
+                double k = (t - 0.75) / 0.25;
+                r = 255; g = (int)(255 - 185 * k); b = 40;
+            }
+            return Color.FromArgb(r, g, b);
+        }
+
+        private void PnlScanPlot_Paint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int W = pnlScanPlot.ClientSize.Width;
+            int H = pnlScanPlot.ClientSize.Height;
+            if (W < 40 || H < 40) return;
+
+            if (points.Count == 0)
+            {
+                using (Font fHint = new Font("Segoe UI", 9.2F))
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("Запишите точки или запустите\r\nсканирование сетки Z —\r\nздесь появится карта / контур",
+                        fHint, Brushes.SlateGray, new RectangleF(10, 10, W - 20, H - 20), sf);
+                }
+                return;
+            }
+
+            double minX = points[0].X, maxX = points[0].X;
+            double minY = points[0].Y, maxY = points[0].Y;
+            double minZ = points[0].Z, maxZ = points[0].Z;
+            for (int i = 1; i < points.Count; i++)
+            {
+                ScanPoint p = points[i];
+                if (p.X < minX) minX = p.X; if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y; if (p.Y > maxY) maxY = p.Y;
+                if (p.Z < minZ) minZ = p.Z; if (p.Z > maxZ) maxZ = p.Z;
+            }
+            double spanX = Math.Max(1.0, maxX - minX);
+            double spanY = Math.Max(1.0, maxY - minY);
+            double dZ = maxZ - minZ;
+
+            int viewMode = (cbViewMode != null) ? cbViewMode.SelectedIndex : 0;
+
+            using (Font fSmall = new Font("Consolas", 7.8F))
+            using (Font fBold = new Font("Segoe UI", 8.2F, FontStyle.Bold))
+            {
+                if (viewMode == 2)
+                {
+                    // 3D Isometric view with mouse rotation
+                    double cx = (minX + maxX) * 0.5;
+                    double cy = (minY + maxY) * 0.5;
+                    double cz = (minZ + maxZ) * 0.5;
+                    double zMul = (chkZExag != null && chkZExag.Checked) ? 5.0 : 1.0;
+
+                    double maxDim = Math.Max(Math.Max(spanX, spanY), Math.Max(1.0, dZ * zMul));
+                    double scale = Math.Min(W - 60, H - 70) / (maxDim * 1.25);
+                    double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw);
+                    double cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
+
+                    PointF[] proj = new PointF[points.Count];
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double x = points[i].X - cx;
+                        double y = points[i].Y - cy;
+                        double z = (points[i].Z - cz) * zMul;
+                        double rx = x * cyaw - y * syaw;
+                        double ry = x * syaw + y * cyaw;
+                        double rz = z * cp + ry * sp;
+                        float sx = (float)(W * 0.5 + rx * scale);
+                        float sy = (float)(H * 0.5 - rz * scale);
+                        proj[i] = new PointF(sx, sy);
+                    }
+
+                    // Draw faint 3D grid lines connecting consecutive points
+                    using (Pen pathPen = new Pen(Color.FromArgb(80, 120, 175), 1.2F))
+                    {
+                        for (int i = 1; i < proj.Length; i++)
+                        {
+                            g.DrawLine(pathPen, proj[i - 1], proj[i]);
+                        }
+                    }
+
+                    // Draw points colored by height
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double t = (dZ > 1e-6) ? ((points[i].Z - minZ) / dZ) : 0.5;
+                        Color c = HeightToColor(t);
+                        using (Brush br = new SolidBrush(c))
+                        {
+                            g.FillEllipse(br, proj[i].X - 4, proj[i].Y - 4, 8, 8);
+                        }
+                        if (points.Count <= 25)
+                        {
+                            g.DrawString(points[i].Label, fSmall, Brushes.WhiteSmoke, proj[i].X + 5, proj[i].Y - 6);
+                        }
+                    }
+
+                    g.DrawString(string.Format(CultureInfo.InvariantCulture,
+                        "3D (тяните мышью) | Z: {0:0.000}..{1:0.000} (dZ={2:0.000})", minZ, maxZ, dZ),
+                        fSmall, Brushes.LightSkyBlue, 8, H - 18);
+                    return;
+                }
+
+                // 2D Modes (Heatmap or Contour XY)
+                int padL = 24, padR = 24, padT = 24, padB = (viewMode == 0) ? 48 : 30;
+                double plotW = Math.Max(20, W - padL - padR);
+                double plotH = Math.Max(20, H - padT - padB);
+                double scale2D = Math.Min(plotW / spanX, plotH / spanY);
+                double ox = padL + (plotW - spanX * scale2D) * 0.5 - minX * scale2D;
+                double oy = padT + (plotH - spanY * scale2D) * 0.5 + maxY * scale2D; // +Y UP
+
+                PointF[] pts2d = new PointF[points.Count];
+                for (int i = 0; i < points.Count; i++)
+                {
+                    pts2d[i] = new PointF(
+                        (float)(ox + points[i].X * scale2D),
+                        (float)(oy - points[i].Y * scale2D));
+                }
+
+                // Draw axes if (0,0) is near
+                float xZero = (float)(ox);
+                float yZero = (float)(oy);
+                using (Pen axPen = new Pen(Color.FromArgb(45, 58, 78), 1F))
+                {
+                    axPen.DashStyle = DashStyle.Dot;
+                    if (xZero >= 0 && xZero <= W) g.DrawLine(axPen, xZero, padT - 6, xZero, H - padB + 4);
+                    if (yZero >= 0 && yZero <= H) g.DrawLine(axPen, padL - 6, yZero, W - padR + 6, yZero);
+                }
+
+                // Bounding box info
+                float bx1 = (float)(ox + minX * scale2D);
+                float bx2 = (float)(ox + maxX * scale2D);
+                float by1 = (float)(oy - maxY * scale2D);
+                float by2 = (float)(oy - minY * scale2D);
+                using (Pen boxPen = new Pen(Color.FromArgb(55, 85, 120), 1F))
+                {
+                    boxPen.DashStyle = DashStyle.Dash;
+                    g.DrawRectangle(boxPen, bx1, by1, Math.Max(1, bx2 - bx1), Math.Max(1, by2 - by1));
+                }
+
+                if (viewMode == 1)
+                {
+                    // 2D Contour XY
+                    using (Pen polyPen = new Pen(Color.FromArgb(90, 210, 255), 2F))
+                    {
+                        for (int i = 1; i < pts2d.Length; i++)
+                        {
+                            g.DrawLine(polyPen, pts2d[i - 1], pts2d[i]);
+                        }
+                    }
+                    if (pts2d.Length >= 3)
+                    {
+                        using (Pen closePen = new Pen(Color.FromArgb(255, 200, 90), 1.5F))
+                        {
+                            closePen.DashStyle = DashStyle.Dash;
+                            g.DrawLine(closePen, pts2d[pts2d.Length - 1], pts2d[0]);
+                        }
+                    }
+                    for (int i = 0; i < pts2d.Length; i++)
+                    {
+                        Brush b = (i == 0) ? Brushes.LimeGreen : (i == pts2d.Length - 1 ? Brushes.Orange : Brushes.DeepSkyBlue);
+                        g.FillEllipse(b, pts2d[i].X - 4, pts2d[i].Y - 4, 8, 8);
+                        g.DrawEllipse(Pens.White, pts2d[i].X - 4, pts2d[i].Y - 4, 8, 8);
+                        if (points.Count <= 35)
+                        {
+                            g.DrawString(points[i].Label, fSmall, Brushes.WhiteSmoke, pts2d[i].X + 6, pts2d[i].Y - 7);
+                        }
+                    }
+                    g.DrawString(string.Format(CultureInfo.InvariantCulture,
+                        "Габарит: X={0:0.00} мм  Y={1:0.00} мм ({2} т.)", maxX - minX, maxY - minY, points.Count),
+                        fSmall, Brushes.LightGreen, 8, 6);
+                }
+                else
+                {
+                    // Mode 0: Z Heatmap + 2D
+                    using (Pen linePen = new Pen(Color.FromArgb(65, 90, 125), 1F))
+                    {
+                        for (int i = 1; i < pts2d.Length; i++)
+                        {
+                            g.DrawLine(linePen, pts2d[i - 1], pts2d[i]);
+                        }
+                    }
+
+                    int r = (points.Count > 80) ? 5 : (points.Count > 30 ? 7 : 9);
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double t = (dZ > 1e-6) ? ((points[i].Z - minZ) / dZ) : 0.3;
+                        Color c = HeightToColor(t);
+                        using (Brush br = new SolidBrush(c))
+                        {
+                            g.FillEllipse(br, pts2d[i].X - r, pts2d[i].Y - r, r * 2, r * 2);
+                        }
+                        if (lvPoints.SelectedIndices.Contains(i))
+                        {
+                            using (Pen selPen = new Pen(Color.White, 2F))
+                                g.DrawEllipse(selPen, pts2d[i].X - r - 2, pts2d[i].Y - r - 2, r * 2 + 4, r * 2 + 4);
+                        }
+                        if (points.Count <= 25)
+                        {
+                            g.DrawString(points[i].Label, fSmall, Brushes.WhiteSmoke, pts2d[i].X + r + 2, pts2d[i].Y - 6);
+                        }
+                    }
+
+                    g.DrawString(string.Format(CultureInfo.InvariantCulture,
+                        "XY: {0:0.0}x{1:0.0} мм | Zmin={2:0.000} Zmax={3:0.000} dZ={4:0.000}",
+                        maxX - minX, maxY - minY, minZ, maxZ, dZ),
+                        fSmall, Brushes.Gold, 8, 6);
+
+                    // Color bar legend
+                    int barX = 14, barY = H - 28, barW = W - 28, barH = 10;
+                    if (barW > 40)
+                    {
+                        for (int px = 0; px < barW; px += 3)
+                        {
+                            double t = (double)px / (double)barW;
+                            using (Brush br = new SolidBrush(HeightToColor(t)))
+                                g.FillRectangle(br, barX + px, barY, 3, barH);
+                        }
+                        g.DrawRectangle(Pens.DimGray, barX, barY, barW, barH);
+                        g.DrawString(minZ.ToString("0.000", CultureInfo.InvariantCulture), fSmall, Brushes.LightSkyBlue, barX, barY - 14);
+                        string maxS = maxZ.ToString("0.000", CultureInfo.InvariantCulture);
+                        SizeF sz = g.MeasureString(maxS, fSmall);
+                        g.DrawString(maxS, fSmall, Brushes.LightSalmon, barX + barW - sz.Width, barY - 14);
+                    }
+                }
+            }
         }
 
         private void UpdateDeltaInfo()
@@ -2529,6 +2958,993 @@ namespace NcStudioProbeGen
             sb.AppendLine("0"); sb.AppendLine("EOF");
             File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.ASCII);
             lblProgress.Text = "DXF сохранен";
+        }
+    }
+
+    public class ToolpathSeg
+    {
+        public double X1, Y1, X2, Y2;
+        public int Kind; // 0 = rapid, 1 = cut, 2 = part outline
+        public ToolpathSeg(double x1, double y1, double x2, double y2, int kind)
+        {
+            X1 = x1; Y1 = y1; X2 = x2; Y2 = y2; Kind = kind;
+        }
+    }
+
+    public class MillForm : Form
+    {
+        private MainForm main;
+        private Panel pnlLeft, pnlOpChamfer, pnlOpFace, pnlOpBore;
+        private GroupBox gbCommon;
+        private BufferedPanel pnlToolpath;
+        private ComboBox cbOp, cbChGeom, cbChOrigin, cbChEdgeDir, cbChScanSide, cbFaceOrigin;
+        private Label lblChDimX, lblChDimY, lblChOrigin, lblChEdgeDir, lblChScanInfo, lblChCalc, lblMillStatus;
+        private TextBox tbChDimX, tbChDimY, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
+        private CheckBox chkChClosed;
+        private Button btnChReloadScan;
+
+        private TextBox tbFaceX, tbFaceY, tbFaceToolD, tbFaceStepPct, tbFaceTotalZ, tbFacePassZ, tbFaceOver;
+        private TextBox tbBoreHoleD, tbBoreDepth, tbBoreToolD, tbBorePitchZ;
+        private CheckBox chkBoreSpring;
+
+        private TextBox tbSpindle, tbFeedXY, tbFeedZ, tbSafeZ, tbApproachZ, tbMillCode;
+        private List<ToolpathSeg> previewSegs = new List<ToolpathSeg>();
+
+        public MillForm(MainForm owner)
+        {
+            main = owner;
+            InitMillUI();
+            UpdateOpVisibility();
+            RegenerateMillCode();
+        }
+
+        public void LoadContourFromScan()
+        {
+            cbOp.SelectedIndex = 0;
+            cbChGeom.SelectedIndex = 5;
+            UpdateOpVisibility();
+            RegenerateMillCode();
+        }
+
+        private void InitMillUI()
+        {
+            this.Text = "Быстрая фрезеровка (Conversational CAM) — NcStudio 5.5.60";
+            this.Size = new Size(1060, 670);
+            this.MinimumSize = new Size(940, 600);
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = Color.FromArgb(30, 34, 42);
+            this.ForeColor = Color.FromArgb(230, 234, 240);
+            this.Font = new Font("Segoe UI", 8.8F);
+
+            pnlLeft = new Panel();
+            pnlLeft.Location = new Point(12, 10);
+            pnlLeft.Size = new Size(340, 612);
+            pnlLeft.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+            pnlLeft.BackColor = Color.FromArgb(38, 43, 54);
+            pnlLeft.AutoScroll = true;
+            this.Controls.Add(pnlLeft);
+
+            Label lOp = MakeLbl("Операция фрезеровки:", 12, 10, 290);
+            lOp.ForeColor = Color.FromArgb(122, 184, 255);
+            lOp.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            pnlLeft.Controls.Add(lOp);
+
+            cbOp = new ComboBox();
+            cbOp.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbOp.Location = new Point(12, 30);
+            cbOp.Size = new Size(298, 24);
+            cbOp.BackColor = Color.FromArgb(22, 25, 32);
+            cbOp.ForeColor = Color.White;
+            cbOp.Items.AddRange(new object[] {
+                "1. Фаска 45° (Chamfer)",
+                "2. Торцовка плоскости (Face Mill)",
+                "3. Расточка отверстия (Спираль)"
+            });
+            cbOp.SelectedIndex = 0;
+            cbOp.SelectedIndexChanged += delegate { UpdateOpVisibility(); RegenerateMillCode(); };
+            pnlLeft.Controls.Add(cbOp);
+
+            // === PANEL 1: CHAMFER 45 ===
+            pnlOpChamfer = new Panel();
+            pnlOpChamfer.Location = new Point(12, 62);
+            pnlOpChamfer.Size = new Size(300, 354);
+            pnlOpChamfer.BackColor = Color.FromArgb(44, 50, 64);
+            pnlLeft.Controls.Add(pnlOpChamfer);
+
+            pnlOpChamfer.Controls.Add(MakeLbl("Геометрия фаски:", 8, 6, 280));
+            cbChGeom = new ComboBox();
+            cbChGeom.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbChGeom.Location = new Point(8, 24);
+            cbChGeom.Size = new Size(284, 22);
+            cbChGeom.BackColor = Color.FromArgb(22, 25, 32);
+            cbChGeom.ForeColor = Color.White;
+            cbChGeom.Items.AddRange(new object[] {
+                "Прямоугольник (наруж.)",
+                "Прямоугольник (внутр. карман)",
+                "Отверстие круглое (внутр.)",
+                "Бобышка круглая (наруж.)",
+                "Прямая кромка",
+                "Контур из «Обмера» (КИМ)"
+            });
+            cbChGeom.SelectedIndex = 0;
+            cbChGeom.SelectedIndexChanged += delegate { UpdateChamferSubControls(); RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(cbChGeom);
+
+            lblChOrigin = MakeLbl("Ноль (X0 Y0):", 8, 52, 280);
+            cbChOrigin = new ComboBox();
+            cbChOrigin.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbChOrigin.Location = new Point(8, 70);
+            cbChOrigin.Size = new Size(284, 22);
+            cbChOrigin.BackColor = Color.FromArgb(22, 25, 32);
+            cbChOrigin.ForeColor = Color.White;
+            cbChOrigin.Items.AddRange(new object[] {
+                "Центр детали (X0 Y0)",
+                "Левый нижний угол (X0 Y0)"
+            });
+            cbChOrigin.SelectedIndex = 0;
+            cbChOrigin.SelectedIndexChanged += delegate { RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(lblChOrigin);
+            pnlOpChamfer.Controls.Add(cbChOrigin);
+
+            lblChEdgeDir = MakeLbl("Направление кромки от X0 Y0:", 8, 52, 280);
+            cbChEdgeDir = new ComboBox();
+            cbChEdgeDir.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbChEdgeDir.Location = new Point(8, 70);
+            cbChEdgeDir.Size = new Size(284, 22);
+            cbChEdgeDir.BackColor = Color.FromArgb(22, 25, 32);
+            cbChEdgeDir.ForeColor = Color.White;
+            cbChEdgeDir.Items.AddRange(new object[] {
+                "Вдоль X+ (кромка Y=0, деталь сверху)",
+                "Вдоль X+ (кромка Y=0, деталь снизу)",
+                "Вдоль Y+ (кромка X=0, деталь справа)",
+                "Вдоль Y+ (кромка X=0, деталь слева)"
+            });
+            cbChEdgeDir.SelectedIndex = 0;
+            cbChEdgeDir.SelectedIndexChanged += delegate { RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(lblChEdgeDir);
+            pnlOpChamfer.Controls.Add(cbChEdgeDir);
+
+            // Scan contour sub-controls (overlap same region y=52..140 when mode=5)
+            chkChClosed = new CheckBox();
+            chkChClosed.Text = "Замкнуть контур";
+            chkChClosed.Checked = true;
+            chkChClosed.Location = new Point(8, 52);
+            chkChClosed.Size = new Size(134, 22);
+            chkChClosed.CheckedChanged += delegate { RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(chkChClosed);
+
+            cbChScanSide = new ComboBox();
+            cbChScanSide.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbChScanSide.Location = new Point(144, 52);
+            cbChScanSide.Size = new Size(148, 22);
+            cbChScanSide.BackColor = Color.FromArgb(22, 25, 32);
+            cbChScanSide.ForeColor = Color.White;
+            cbChScanSide.Items.AddRange(new object[] { "Снаружи", "Внутри", "По линии" });
+            cbChScanSide.SelectedIndex = 0;
+            cbChScanSide.SelectedIndexChanged += delegate { RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(cbChScanSide);
+
+            btnChReloadScan = new Button();
+            btnChReloadScan.Text = "Взять точки из «Обмера»";
+            btnChReloadScan.Location = new Point(8, 80);
+            btnChReloadScan.Size = new Size(284, 24);
+            btnChReloadScan.BackColor = Color.FromArgb(46, 98, 72);
+            btnChReloadScan.ForeColor = Color.White;
+            btnChReloadScan.FlatStyle = FlatStyle.Flat;
+            btnChReloadScan.Click += delegate { RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(btnChReloadScan);
+
+            lblChScanInfo = MakeLbl("Точек из обмера: 0", 8, 108, 284);
+            lblChScanInfo.ForeColor = Color.FromArgb(255, 215, 130);
+            pnlOpChamfer.Controls.Add(lblChScanInfo);
+
+            // Dimension X / Y (y=98..140)
+            lblChDimX = MakeLbl("Размер X (мм):", 8, 98, 136);
+            tbChDimX = MakeTb("100.0", 8, 116, 136);
+            lblChDimY = MakeLbl("Размер Y (мм):", 154, 98, 138);
+            tbChDimY = MakeTb("60.0", 154, 116, 138);
+            pnlOpChamfer.Controls.AddRange(new Control[] { lblChDimX, tbChDimX, lblChDimY, tbChDimY });
+
+            // Cutter & Chamfer Size (y=146..292)
+            AddMillPair(pnlOpChamfer, "Размер фаски C (мм):", "1.0", out tbChSize, "Диаметр фрезы D (мм):", "6.0", out tbChToolD, 146);
+            AddMillPair(pnlOpChamfer, "Притупл. кончика d:", "0.5", out tbChTipD, "Доп. заглубление Z:", "1.0", out tbChExtraZ, 192);
+
+            lblChCalc = new Label();
+            lblChCalc.Location = new Point(8, 240);
+            lblChCalc.Size = new Size(284, 48);
+            lblChCalc.ForeColor = Color.FromArgb(126, 231, 135);
+            lblChCalc.Font = new Font("Segoe UI", 8.0F);
+            pnlOpChamfer.Controls.Add(lblChCalc);
+
+            pnlOpChamfer.Size = new Size(300, 294);
+
+            // === PANEL 2: FACE MILL ===
+            pnlOpFace = new Panel();
+            pnlOpFace.Location = new Point(12, 62);
+            pnlOpFace.Size = new Size(300, 244);
+            pnlOpFace.BackColor = Color.FromArgb(44, 50, 64);
+            pnlLeft.Controls.Add(pnlOpFace);
+
+            pnlOpFace.Controls.Add(MakeLbl("Ноль (X0 Y0):", 8, 6, 280));
+            cbFaceOrigin = new ComboBox();
+            cbFaceOrigin.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbFaceOrigin.Location = new Point(8, 24);
+            cbFaceOrigin.Size = new Size(284, 22);
+            cbFaceOrigin.BackColor = Color.FromArgb(22, 25, 32);
+            cbFaceOrigin.ForeColor = Color.White;
+            cbFaceOrigin.Items.AddRange(new object[] {
+                "Левый нижний угол (X0 Y0)",
+                "Центр заготовки (X0 Y0)"
+            });
+            cbFaceOrigin.SelectedIndex = 0;
+            cbFaceOrigin.SelectedIndexChanged += delegate { RegenerateMillCode(); };
+            pnlOpFace.Controls.Add(cbFaceOrigin);
+
+            AddMillPair(pnlOpFace, "Ширина X (мм):", "100.0", out tbFaceX, "Длина Y (мм):", "60.0", out tbFaceY, 52);
+            AddMillPair(pnlOpFace, "Диаметр фрезы D (мм):", "20.0", out tbFaceToolD, "Шаг по Y (% от D):", "65", out tbFaceStepPct, 98);
+            AddMillPair(pnlOpFace, "Общий съем Z (мм):", "1.0", out tbFaceTotalZ, "Съем за проход (мм):", "0.5", out tbFacePassZ, 144);
+            pnlOpFace.Controls.Add(MakeLbl("Вылет за край по X (мм):", 8, 190, 200));
+            tbFaceOver = MakeTb("12.0", 8, 208, 136);
+            pnlOpFace.Controls.Add(tbFaceOver);
+
+            // === PANEL 3: HELICAL BORE ===
+            pnlOpBore = new Panel();
+            pnlOpBore.Location = new Point(12, 62);
+            pnlOpBore.Size = new Size(300, 140);
+            pnlOpBore.BackColor = Color.FromArgb(44, 50, 64);
+            pnlLeft.Controls.Add(pnlOpBore);
+
+            AddMillPair(pnlOpBore, "Диаметр отверстия (мм):", "20.0", out tbBoreHoleD, "Глубина Z (мм):", "10.0", out tbBoreDepth, 8);
+            AddMillPair(pnlOpBore, "Диаметр фрезы D (мм):", "6.0", out tbBoreToolD, "Шаг спирали Z (мм):", "0.5", out tbBorePitchZ, 54);
+            chkBoreSpring = new CheckBox();
+            chkBoreSpring.Text = "Чистовой полный круг на дне";
+            chkBoreSpring.Checked = true;
+            chkBoreSpring.Location = new Point(8, 104);
+            chkBoreSpring.Size = new Size(280, 22);
+            chkBoreSpring.CheckedChanged += delegate { RegenerateMillCode(); };
+            pnlOpBore.Controls.Add(chkBoreSpring);
+
+            // === COMMON CUTTING PARAMETERS ===
+            gbCommon = new GroupBox();
+            gbCommon.Text = "Режимы резания и высоты";
+            gbCommon.ForeColor = Color.FromArgb(122, 184, 255);
+            gbCommon.Location = new Point(12, 366);
+            gbCommon.Size = new Size(300, 168);
+            gbCommon.BackColor = Color.FromArgb(38, 43, 54);
+            pnlLeft.Controls.Add(gbCommon);
+
+            AddMillPair(gbCommon, "Обороты S (0=выкл):", "12000", out tbSpindle, "Подача XY (мм/мин):", "600", out tbFeedXY, 20);
+            AddMillPair(gbCommon, "Подача врезания Z:", "150", out tbFeedZ, "Безопасная Z (мм):", "15.0", out tbSafeZ, 66);
+            gbCommon.Controls.Add(MakeLbl("Высота подвода Z (мм):", 8, 112, 180));
+            tbApproachZ = MakeTb("2.0", 8, 130, 136);
+            gbCommon.Controls.Add(tbApproachZ);
+
+            // === RIGHT AREA: TOOLPATH PREVIEW + ACTIONS + G-CODE ===
+            pnlToolpath = new BufferedPanel();
+            pnlToolpath.Location = new Point(362, 10);
+            pnlToolpath.Size = new Size(672, 290);
+            pnlToolpath.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            pnlToolpath.BackColor = Color.FromArgb(16, 20, 27);
+            pnlToolpath.BorderStyle = BorderStyle.FixedSingle;
+            pnlToolpath.Paint += PnlToolpath_Paint;
+            this.Controls.Add(pnlToolpath);
+
+            int ay = 308;
+            Button btnSave = MakeMillBtn("Сохранить .nc", 362, ay, 120, Color.FromArgb(35, 134, 54));
+            btnSave.Click += BtnMillSave_Click;
+
+            Button btnOpenNc = MakeMillBtn("Открыть в NcStudio", 488, ay, 166, Color.FromArgb(31, 92, 168));
+            btnOpenNc.Click += BtnMillOpenNc_Click;
+
+            Button btnRunDll = MakeMillBtn("Выполнить (DLL)", 660, ay, 144, Color.FromArgb(148, 86, 24));
+            btnRunDll.Click += BtnMillRunDll_Click;
+
+            Button btnStopDll = MakeMillBtn("СТОП", 810, ay, 76, Color.FromArgb(168, 42, 42));
+            btnStopDll.Click += delegate {
+                string r = main.SendPipe("STOP");
+                lblMillStatus.Text = (r != null && r.StartsWith("OK")) ? "DLL: СТОП отправлен!" : "DLL-мост не подключен";
+            };
+
+            Button btnCopy = MakeMillBtn("Копировать", 892, ay, 142, Color.FromArgb(52, 60, 76));
+            btnCopy.Click += delegate {
+                try { Clipboard.SetText(tbMillCode.Text); lblMillStatus.Text = "G-код скопирован в буфер"; } catch { }
+            };
+
+            this.Controls.AddRange(new Control[] { btnSave, btnOpenNc, btnRunDll, btnStopDll, btnCopy });
+
+            lblMillStatus = new Label();
+            lblMillStatus.Location = new Point(362, 345);
+            lblMillStatus.Size = new Size(672, 18);
+            lblMillStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblMillStatus.ForeColor = Color.FromArgb(126, 231, 135);
+            lblMillStatus.Text = "Готово";
+            this.Controls.Add(lblMillStatus);
+
+            tbMillCode = new TextBox();
+            tbMillCode.Location = new Point(362, 366);
+            tbMillCode.Size = new Size(672, 256);
+            tbMillCode.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            tbMillCode.Multiline = true;
+            tbMillCode.ReadOnly = true;
+            tbMillCode.WordWrap = false;
+            tbMillCode.ScrollBars = ScrollBars.Both;
+            tbMillCode.Font = new Font("Consolas", 8.8F);
+            tbMillCode.BackColor = Color.FromArgb(17, 20, 26);
+            tbMillCode.ForeColor = Color.FromArgb(166, 227, 161);
+            this.Controls.Add(tbMillCode);
+        }
+
+        private Label MakeLbl(string txt, int x, int y, int w)
+        {
+            Label l = new Label();
+            l.Text = txt; l.Location = new Point(x, y); l.Size = new Size(w, 16);
+            l.ForeColor = Color.FromArgb(190, 200, 218);
+            l.Font = new Font("Segoe UI", 8.0F);
+            return l;
+        }
+
+        private TextBox MakeTb(string def, int x, int y, int w)
+        {
+            TextBox tb = new TextBox();
+            tb.Text = def; tb.Location = new Point(x, y); tb.Size = new Size(w, 22);
+            tb.BackColor = Color.FromArgb(22, 25, 32);
+            tb.ForeColor = Color.White;
+            tb.BorderStyle = BorderStyle.FixedSingle;
+            tb.TextChanged += delegate { RegenerateMillCode(); };
+            return tb;
+        }
+
+        private void AddMillPair(Control p, string l1, string v1, out TextBox tb1, string l2, string v2, out TextBox tb2, int y)
+        {
+            p.Controls.Add(MakeLbl(l1, 8, y, 138));
+            tb1 = MakeTb(v1, 8, y + 17, 136);
+            p.Controls.Add(tb1);
+            p.Controls.Add(MakeLbl(l2, 154, y, 140));
+            tb2 = MakeTb(v2, 154, y + 17, 138);
+            p.Controls.Add(tb2);
+        }
+
+        private Button MakeMillBtn(string txt, int x, int y, int w, Color bg)
+        {
+            Button b = new Button();
+            b.Text = txt; b.Location = new Point(x, y); b.Size = new Size(w, 32);
+            b.BackColor = bg; b.ForeColor = Color.White; b.FlatStyle = FlatStyle.Flat;
+            b.Font = new Font("Segoe UI", 8.6F, FontStyle.Bold);
+            return b;
+        }
+
+        private double ParseM(TextBox tb, double def)
+        {
+            double v;
+            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                return v;
+            return def;
+        }
+
+        private string FmtM(double v)
+        {
+            return v.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        private void UpdateOpVisibility()
+        {
+            int op = cbOp.SelectedIndex;
+            pnlOpChamfer.Visible = (op == 0);
+            pnlOpFace.Visible = (op == 1);
+            pnlOpBore.Visible = (op == 2);
+
+            Panel active = (op == 0) ? pnlOpChamfer : (op == 1 ? pnlOpFace : pnlOpBore);
+            gbCommon.Top = active.Bottom + 10;
+            if (op == 0) UpdateChamferSubControls();
+        }
+
+        private void UpdateChamferSubControls()
+        {
+            int g = cbChGeom.SelectedIndex;
+            bool isRect = (g == 0 || g == 1);
+            bool isCircle = (g == 2 || g == 3);
+            bool isEdge = (g == 4);
+            bool isScan = (g == 5);
+
+            lblChOrigin.Visible = cbChOrigin.Visible = isRect;
+            lblChEdgeDir.Visible = cbChEdgeDir.Visible = isEdge;
+            chkChClosed.Visible = cbChScanSide.Visible = btnChReloadScan.Visible = lblChScanInfo.Visible = isScan;
+
+            lblChDimX.Visible = tbChDimX.Visible = !isScan;
+            lblChDimY.Visible = tbChDimY.Visible = isRect;
+
+            if (isRect) { lblChDimX.Text = "Размер X (мм):"; lblChDimY.Text = "Размер Y (мм):"; }
+            else if (isCircle) { lblChDimX.Text = (g == 2) ? "Диаметр отверстия (мм):" : "Диаметр бобышки (мм):"; }
+            else if (isEdge) { lblChDimX.Text = "Длина кромки (мм):"; }
+        }
+
+        private void RegenerateMillCode()
+        {
+            if (tbMillCode == null) return;
+            previewSegs.Clear();
+            StringBuilder sb = new StringBuilder();
+
+            double rpm = ParseM(tbSpindle, 12000);
+            double feedXY = Math.Max(10, ParseM(tbFeedXY, 600));
+            double feedZ = Math.Max(10, ParseM(tbFeedZ, 150));
+            double safeZ = Math.Max(1.0, ParseM(tbSafeZ, 15.0));
+            double appZ = Math.Max(0.5, ParseM(tbApproachZ, 2.0));
+            if (appZ > safeZ) appZ = safeZ;
+
+            sb.AppendLine("%");
+            sb.AppendLine("G90 G17 G40 G49 G80");
+            if (rpm > 0)
+            {
+                sb.AppendLine("M3 S" + ((int)Math.Round(rpm)).ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("G04 P2500");
+            }
+            sb.AppendLine("G00 Z" + FmtM(safeZ));
+
+            int op = cbOp.SelectedIndex;
+            if (op == 0) GenerateChamfer(sb, feedXY, feedZ, safeZ, appZ);
+            else if (op == 1) GenerateFaceMill(sb, feedXY, feedZ, safeZ, appZ);
+            else if (op == 2) GenerateHelicalBore(sb, feedXY, feedZ, safeZ, appZ);
+
+            sb.AppendLine("G00 Z" + FmtM(safeZ));
+            if (rpm > 0) sb.AppendLine("M5");
+            sb.AppendLine("M30");
+            sb.AppendLine("%");
+
+            tbMillCode.Text = sb.ToString();
+            if (pnlToolpath != null) pnlToolpath.Invalidate();
+        }
+
+        private void EmitRapidXY(StringBuilder sb, ref double cx, ref double cy, double tx, double ty)
+        {
+            sb.AppendLine("G00 X" + FmtM(tx) + " Y" + FmtM(ty));
+            previewSegs.Add(new ToolpathSeg(cx, cy, tx, ty, 0));
+            cx = tx; cy = ty;
+        }
+
+        private void EmitCutXY(StringBuilder sb, ref double cx, ref double cy, double tx, double ty, double feed)
+        {
+            sb.AppendLine("G01 X" + FmtM(tx) + " Y" + FmtM(ty) + " F" + FmtM(feed));
+            previewSegs.Add(new ToolpathSeg(cx, cy, tx, ty, 1));
+            cx = tx; cy = ty;
+        }
+
+        private void EmitCircleSegPreview(double cx0, double cy0, double r, int steps)
+        {
+            double px = cx0 + r, py = cy0;
+            for (int i = 1; i <= steps; i++)
+            {
+                double a = (2.0 * Math.PI * i) / steps;
+                double nx = cx0 + r * Math.Cos(a);
+                double ny = cy0 + r * Math.Sin(a);
+                previewSegs.Add(new ToolpathSeg(px, py, nx, ny, 1));
+                px = nx; py = ny;
+            }
+        }
+
+        private void EmitPartCirclePreview(double cx0, double cy0, double r, int steps)
+        {
+            double px = cx0 + r, py = cy0;
+            for (int i = 1; i <= steps; i++)
+            {
+                double a = (2.0 * Math.PI * i) / steps;
+                double nx = cx0 + r * Math.Cos(a);
+                double ny = cy0 + r * Math.Sin(a);
+                previewSegs.Add(new ToolpathSeg(px, py, nx, ny, 2));
+                px = nx; py = ny;
+            }
+        }
+
+        private void GenerateChamfer(StringBuilder sb, double feedXY, double feedZ, double safeZ, double appZ)
+        {
+            double cSize = Math.Max(0.05, ParseM(tbChSize, 1.0));
+            double toolD = Math.Max(0.5, ParseM(tbChToolD, 6.0));
+            double tipD = Math.Max(0.0, ParseM(tbChTipD, 0.5));
+            double extraZ = Math.Max(0.0, ParseM(tbChExtraZ, 1.0));
+
+            double rTip = tipD * 0.5;
+            double zCut = -(cSize + extraZ);
+            double offset = rTip + extraZ;
+            double reqRadius = rTip + cSize + extraZ;
+            double maxRadius = toolD * 0.5;
+
+            if (reqRadius > maxRadius + 1e-6)
+            {
+                lblChCalc.Text = string.Format(CultureInfo.InvariantCulture,
+                    "ВНИМАНИЕ! Нужен радиус {0:0.00} > Rфрезы {1:0.00}!\r\nУменьшите фаску C или Доп.Z!",
+                    reqRadius, maxRadius);
+                lblChCalc.ForeColor = Color.FromArgb(255, 110, 110);
+            }
+            else
+            {
+                lblChCalc.Text = string.Format(CultureInfo.InvariantCulture,
+                    "Фаска {0:0.00}x45° | Z реза = {1:0.000} мм\r\nСмещение центра фрезы = {2:0.000} мм",
+                    cSize, zCut, offset);
+                lblChCalc.ForeColor = Color.FromArgb(126, 231, 135);
+            }
+
+            int geom = cbChGeom.SelectedIndex;
+            double lead = Math.Max(1.5, Math.Min(5.0, toolD * 0.5));
+            double curX = 0.0, curY = 0.0;
+
+            sb.AppendLine("(CHAMFER 45 DEG C=" + FmtM(cSize) + " Z=" + FmtM(zCut) + " OFF=" + FmtM(offset) + ")");
+
+            if (geom == 0 || geom == 1)
+            {
+                // Rect outer (0) or inner (1)
+                double wx = Math.Max(1.0, ParseM(tbChDimX, 100.0));
+                double wy = Math.Max(1.0, ParseM(tbChDimY, 60.0));
+                bool centerOrigin = (cbChOrigin.SelectedIndex == 0);
+                double x0 = centerOrigin ? -wx * 0.5 : 0.0;
+                double x1 = centerOrigin ? wx * 0.5 : wx;
+                double y0 = centerOrigin ? -wy * 0.5 : 0.0;
+                double y1 = centerOrigin ? wy * 0.5 : wy;
+
+                previewSegs.Add(new ToolpathSeg(x0, y0, x1, y0, 2));
+                previewSegs.Add(new ToolpathSeg(x1, y0, x1, y1, 2));
+                previewSegs.Add(new ToolpathSeg(x1, y1, x0, y1, 2));
+                previewSegs.Add(new ToolpathSeg(x0, y1, x0, y0, 2));
+
+                if (geom == 0)
+                {
+                    double rx0 = x0 - offset, rx1 = x1 + offset;
+                    double ry0 = y0 - offset, ry1 = y1 + offset;
+                    double sx = rx0 - lead, sy = ry0;
+                    EmitRapidXY(sb, ref curX, ref curY, sx, sy);
+                    sb.AppendLine("G00 Z" + FmtM(appZ));
+                    sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry1, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx1, ry1, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx1, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, sx, sy, feedXY);
+                }
+                else
+                {
+                    double rx0 = x0 + offset, rx1 = x1 - offset;
+                    double ry0 = y0 + offset, ry1 = y1 - offset;
+                    if (rx1 <= rx0 + 0.1 || ry1 <= ry0 + 0.1)
+                    {
+                        sb.AppendLine("(ERROR: Inner pocket too small for chamfer offset)");
+                        lblMillStatus.Text = "Ошибка: внутренний карман слишком мал!";
+                        return;
+                    }
+                    double cxm = (rx0 + rx1) * 0.5, cym = (ry0 + ry1) * 0.5;
+                    EmitRapidXY(sb, ref curX, ref curY, cxm, cym);
+                    sb.AppendLine("G00 Z" + FmtM(appZ));
+                    sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx1, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx1, ry1, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry1, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, rx0, ry0, feedXY);
+                    EmitCutXY(sb, ref curX, ref curY, cxm, cym, feedXY);
+                }
+            }
+            else if (geom == 2)
+            {
+                // Circular hole (internal)
+                double holeD = Math.Max(1.0, ParseM(tbChDimX, 30.0));
+                double rHole = holeD * 0.5;
+                EmitPartCirclePreview(0, 0, rHole, 48);
+                double rPath = rHole - offset;
+                if (rPath <= 0.1)
+                {
+                    sb.AppendLine("(ERROR: Hole too small for chamfer offset)");
+                    lblMillStatus.Text = "Ошибка: отверстие слишком мало!";
+                    return;
+                }
+                EmitRapidXY(sb, ref curX, ref curY, 0.0, 0.0);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                EmitCutXY(sb, ref curX, ref curY, rPath, 0.0, feedXY);
+                sb.AppendLine("G03 X" + FmtM(rPath) + " Y0 I" + FmtM(-rPath) + " J0 F" + FmtM(feedXY));
+                EmitCircleSegPreview(0, 0, rPath, 48);
+                EmitCutXY(sb, ref curX, ref curY, 0.0, 0.0, feedXY);
+            }
+            else if (geom == 3)
+            {
+                // Circular boss (external)
+                double bossD = Math.Max(1.0, ParseM(tbChDimX, 30.0));
+                double rBoss = bossD * 0.5;
+                EmitPartCirclePreview(0, 0, rBoss, 48);
+                double rPath = rBoss + offset;
+                double sx = rPath + lead;
+                EmitRapidXY(sb, ref curX, ref curY, sx, 0.0);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                EmitCutXY(sb, ref curX, ref curY, rPath, 0.0, feedXY);
+                sb.AppendLine("G02 X" + FmtM(rPath) + " Y0 I" + FmtM(-rPath) + " J0 F" + FmtM(feedXY));
+                EmitCircleSegPreview(0, 0, rPath, 48);
+                EmitCutXY(sb, ref curX, ref curY, sx, 0.0, feedXY);
+            }
+            else if (geom == 4)
+            {
+                // Straight edge
+                double len = Math.Max(1.0, ParseM(tbChDimX, 100.0));
+                int dir = cbChEdgeDir.SelectedIndex;
+                double sx = 0, sy = 0, ex = 0, ey = 0, px = 0, py = 0, peX = 0, peY = 0;
+                if (dir == 0) { px = 0; py = 0; peX = len; peY = 0; sx = -lead; sy = -offset; ex = len + lead; ey = -offset; }
+                else if (dir == 1) { px = 0; py = 0; peX = len; peY = 0; sx = -lead; sy = offset; ex = len + lead; ey = offset; }
+                else if (dir == 2) { px = 0; py = 0; peX = 0; peY = len; sx = -offset; sy = -lead; ex = -offset; ey = len + lead; }
+                else { px = 0; py = 0; peX = 0; peY = len; sx = offset; sy = -lead; ex = offset; ey = len + lead; }
+
+                previewSegs.Add(new ToolpathSeg(px, py, peX, peY, 2));
+                EmitRapidXY(sb, ref curX, ref curY, sx, sy);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                EmitCutXY(sb, ref curX, ref curY, ex, ey, feedXY);
+            }
+            else if (geom == 5)
+            {
+                // Contour from ScanForm
+                List<ScanPoint> raw = main.GetLastScanPoints();
+                List<ScanPoint> clean = new List<ScanPoint>();
+                for (int i = 0; i < raw.Count; i++)
+                {
+                    if (clean.Count == 0) clean.Add(raw[i]);
+                    else
+                    {
+                        ScanPoint prev = clean[clean.Count - 1];
+                        double d = Math.Sqrt((raw[i].X - prev.X) * (raw[i].X - prev.X) + (raw[i].Y - prev.Y) * (raw[i].Y - prev.Y));
+                        if (d > 0.01) clean.Add(raw[i]);
+                    }
+                }
+                lblChScanInfo.Text = "Точек из обмера: " + clean.Count;
+                if (clean.Count < 2)
+                {
+                    sb.AppendLine("(NO SCAN CONTOUR: record >= 2 points in ScanForm)");
+                    lblMillStatus.Text = "Нет точек контура из «Обмера» (минимум 2 точки)";
+                    return;
+                }
+
+                bool closed = chkChClosed.Checked && (clean.Count >= 3);
+                for (int i = 1; i < clean.Count; i++)
+                    previewSegs.Add(new ToolpathSeg(clean[i - 1].X, clean[i - 1].Y, clean[i].X, clean[i].Y, 2));
+                if (closed)
+                    previewSegs.Add(new ToolpathSeg(clean[clean.Count - 1].X, clean[clean.Count - 1].Y, clean[0].X, clean[0].Y, 2));
+
+                List<PointF> path = ComputeOffsetContour(clean, closed, cbChScanSide.SelectedIndex, offset);
+                EmitRapidXY(sb, ref curX, ref curY, path[0].X, path[0].Y);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                for (int i = 1; i < path.Count; i++)
+                {
+                    EmitCutXY(sb, ref curX, ref curY, path[i].X, path[i].Y, feedXY);
+                }
+                if (closed && path.Count > 2)
+                {
+                    EmitCutXY(sb, ref curX, ref curY, path[0].X, path[0].Y, feedXY);
+                }
+            }
+
+            lblMillStatus.Text = "Фаска 45° готова (G-код сгенерирован)";
+        }
+
+        private List<PointF> ComputeOffsetContour(List<ScanPoint> pts, bool closed, int sideIdx, double offset)
+        {
+            List<PointF> res = new List<PointF>();
+            if (sideIdx == 2 || offset < 1e-6)
+            {
+                for (int i = 0; i < pts.Count; i++) res.Add(new PointF((float)pts[i].X, (float)pts[i].Y));
+                return res;
+            }
+
+            // Compute signed area for closed polygon to keep Outside / Inside invariant to CW vs CCW order
+            double area2 = 0.0;
+            if (closed)
+            {
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    ScanPoint a = pts[i];
+                    ScanPoint b = pts[(i + 1) % pts.Count];
+                    area2 += (a.X * b.Y - b.X * a.Y);
+                }
+            }
+            double ccwSign = (closed && area2 < 0) ? -1.0 : 1.0;
+            double sideSign = (sideIdx == 0) ? 1.0 : -1.0; // 0 = Outside, 1 = Inside
+            double s = ccwSign * sideSign;
+
+            int n = pts.Count;
+            for (int i = 0; i < n; i++)
+            {
+                if (!closed && (i == 0 || i == n - 1))
+                {
+                    int i0 = (i == 0) ? 0 : n - 2;
+                    int i1 = (i == 0) ? 1 : n - 1;
+                    double dx = pts[i1].X - pts[i0].X, dy = pts[i1].Y - pts[i0].Y;
+                    double L = Math.Sqrt(dx * dx + dy * dy);
+                    double nx = (dy / L) * s, ny = (-dx / L) * s;
+                    res.Add(new PointF((float)(pts[i].X + nx * offset), (float)(pts[i].Y + ny * offset)));
+                    continue;
+                }
+
+                ScanPoint prev = pts[(i - 1 + n) % n];
+                ScanPoint curr = pts[i];
+                ScanPoint next = pts[(i + 1) % n];
+
+                double dx1 = curr.X - prev.X, dy1 = curr.Y - prev.Y;
+                double L1 = Math.Max(1e-6, Math.Sqrt(dx1 * dx1 + dy1 * dy1));
+                double n1x = (dy1 / L1) * s, n1y = (-dx1 / L1) * s;
+
+                double dx2 = next.X - curr.X, dy2 = next.Y - curr.Y;
+                double L2 = Math.Max(1e-6, Math.Sqrt(dx2 * dx2 + dy2 * dy2));
+                double n2x = (dy2 / L2) * s, n2y = (-dx2 / L2) * s;
+
+                double bx = n1x + n2x, by = n1y + n2y;
+                double denom = 1.0 + (n1x * n2x + n1y * n2y);
+                double ox, oy;
+                if (denom < 0.25)
+                {
+                    double bLen = Math.Max(1e-6, Math.Sqrt(bx * bx + by * by));
+                    ox = (bx / bLen) * offset * 2.0;
+                    oy = (by / bLen) * offset * 2.0;
+                }
+                else
+                {
+                    ox = (bx / denom) * offset;
+                    oy = (by / denom) * offset;
+                }
+                res.Add(new PointF((float)(curr.X + ox), (float)(curr.Y + oy)));
+            }
+            return res;
+        }
+
+        private void GenerateFaceMill(StringBuilder sb, double feedXY, double feedZ, double safeZ, double appZ)
+        {
+            double wx = Math.Max(1.0, ParseM(tbFaceX, 100.0));
+            double wy = Math.Max(1.0, ParseM(tbFaceY, 60.0));
+            double toolD = Math.Max(1.0, ParseM(tbFaceToolD, 20.0));
+            double stepPct = Math.Max(10.0, Math.Min(95.0, ParseM(tbFaceStepPct, 65.0)));
+            double totalZ = Math.Max(0.05, ParseM(tbFaceTotalZ, 1.0));
+            double passZ = Math.Max(0.05, ParseM(tbFacePassZ, 0.5));
+            double over = Math.Max(0.0, ParseM(tbFaceOver, 12.0));
+
+            bool centerOrigin = (cbFaceOrigin.SelectedIndex == 1);
+            double x0 = centerOrigin ? -wx * 0.5 : 0.0;
+            double x1 = centerOrigin ? wx * 0.5 : wx;
+            double y0 = centerOrigin ? -wy * 0.5 : 0.0;
+            double y1 = centerOrigin ? wy * 0.5 : wy;
+
+            previewSegs.Add(new ToolpathSeg(x0, y0, x1, y0, 2));
+            previewSegs.Add(new ToolpathSeg(x1, y0, x1, y1, 2));
+            previewSegs.Add(new ToolpathSeg(x1, y1, x0, y1, 2));
+            previewSegs.Add(new ToolpathSeg(x0, y1, x0, y0, 2));
+
+            double stepY = Math.Max(0.5, toolD * stepPct / 100.0);
+            int zPasses = Math.Max(1, (int)Math.Ceiling(totalZ / passZ - 1e-6));
+            double dz = totalZ / zPasses;
+
+            List<double> ys = new List<double>();
+            double rTool = toolD * 0.5;
+            double yCur = y0 + Math.Min(rTool * 0.6, stepY * 0.5);
+            double yLimit = y1 - Math.Min(rTool * 0.4, stepY * 0.25);
+            if (yLimit < yCur) yCur = (y0 + y1) * 0.5;
+            while (true)
+            {
+                ys.Add(yCur);
+                if (yCur + rTool >= y1 - 0.01) break;
+                yCur += stepY;
+                if (yCur + rTool > y1 && yCur > y1 - rTool * 0.3)
+                {
+                    ys.Add(Math.Max(y0, y1 - rTool * 0.4));
+                    break;
+                }
+            }
+
+            double curX = 0.0, curY = 0.0;
+            double sxLeft = x0 - over, sxRight = x1 + over;
+
+            sb.AppendLine("(FACE MILL " + FmtM(wx) + "x" + FmtM(wy) + " D=" + FmtM(toolD) + " TOTAL_Z=" + FmtM(totalZ) + ")");
+            for (int p = 1; p <= zPasses; p++)
+            {
+                double curZ = -dz * p;
+                sb.AppendLine("(Z PASS " + p + " Z=" + FmtM(curZ) + ")");
+                EmitRapidXY(sb, ref curX, ref curY, sxLeft, ys[0]);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                sb.AppendLine("G01 Z" + FmtM(curZ) + " F" + FmtM(feedZ));
+
+                for (int i = 0; i < ys.Count; i++)
+                {
+                    double yPos = ys[i];
+                    if (i > 0) EmitCutXY(sb, ref curX, ref curY, curX, yPos, feedXY);
+                    double targetX = (i % 2 == 0) ? sxRight : sxLeft;
+                    EmitCutXY(sb, ref curX, ref curY, targetX, yPos, feedXY);
+                }
+                if (p < zPasses) sb.AppendLine("G00 Z" + FmtM(appZ));
+            }
+            lblMillStatus.Text = string.Format(CultureInfo.InvariantCulture,
+                "Торцовка: {0} проходов по Z, {1} строк по Y", zPasses, ys.Count);
+        }
+
+        private void GenerateHelicalBore(StringBuilder sb, double feedXY, double feedZ, double safeZ, double appZ)
+        {
+            double holeD = Math.Max(1.0, ParseM(tbBoreHoleD, 20.0));
+            double depth = Math.Max(0.1, ParseM(tbBoreDepth, 10.0));
+            double toolD = Math.Max(0.5, ParseM(tbBoreToolD, 6.0));
+            double pitchZ = Math.Max(0.05, ParseM(tbBorePitchZ, 0.5));
+            bool spring = chkBoreSpring.Checked;
+
+            EmitPartCirclePreview(0, 0, holeD * 0.5, 48);
+
+            if (holeD <= toolD + 0.1)
+            {
+                sb.AppendLine("(ERROR: Hole diameter must be larger than tool diameter)");
+                lblMillStatus.Text = "Ошибка: диаметр отверстия должен быть больше фрезы!";
+                return;
+            }
+
+            double rPath = (holeD - toolD) * 0.5;
+            int turns = Math.Max(1, (int)Math.Ceiling(depth / pitchZ - 1e-6));
+            double dz = depth / turns;
+
+            sb.AppendLine("(HELICAL BORE D=" + FmtM(holeD) + " TOOL=" + FmtM(toolD) + " DEPTH=" + FmtM(depth) + ")");
+            double curX = 0.0, curY = 0.0;
+            EmitRapidXY(sb, ref curX, ref curY, 0.0, 0.0);
+            sb.AppendLine("G00 Z" + FmtM(appZ));
+            sb.AppendLine("G01 Z0 F" + FmtM(feedZ));
+            EmitCutXY(sb, ref curX, ref curY, rPath, 0.0, feedXY);
+
+            for (int t = 1; t <= turns; t++)
+            {
+                double cz = -dz * t;
+                sb.AppendLine("G03 X" + FmtM(rPath) + " Y0 Z" + FmtM(cz) + " I" + FmtM(-rPath) + " J0 F" + FmtM(feedXY));
+            }
+            if (spring)
+            {
+                sb.AppendLine("G03 X" + FmtM(rPath) + " Y0 I" + FmtM(-rPath) + " J0 F" + FmtM(feedXY));
+            }
+            EmitCircleSegPreview(0, 0, rPath, 48);
+            EmitCutXY(sb, ref curX, ref curY, 0.0, 0.0, feedXY);
+
+            lblMillStatus.Text = string.Format(CultureInfo.InvariantCulture,
+                "Спираль: {0} витков (шаг {1:0.000} мм), Rтраект={2:0.000}", turns, dz, rPath);
+        }
+
+        private void PnlToolpath_Paint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int W = pnlToolpath.ClientSize.Width;
+            int H = pnlToolpath.ClientSize.Height;
+            if (W < 40 || H < 40) return;
+
+            if (previewSegs.Count == 0)
+            {
+                using (Font f = new Font("Segoe UI", 9F))
+                    g.DrawString("Нет траектории для отображения", f, Brushes.SlateGray, 16, 16);
+                return;
+            }
+
+            double minX = 0, maxX = 0, minY = 0, maxY = 0;
+            bool first = true;
+            for (int i = 0; i < previewSegs.Count; i++)
+            {
+                ToolpathSeg s = previewSegs[i];
+                if (first)
+                {
+                    minX = Math.Min(s.X1, s.X2); maxX = Math.Max(s.X1, s.X2);
+                    minY = Math.Min(s.Y1, s.Y2); maxY = Math.Max(s.Y1, s.Y2);
+                    first = false;
+                }
+                else
+                {
+                    if (s.X1 < minX) minX = s.X1; if (s.X1 > maxX) maxX = s.X1;
+                    if (s.X2 < minX) minX = s.X2; if (s.X2 > maxX) maxX = s.X2;
+                    if (s.Y1 < minY) minY = s.Y1; if (s.Y1 > maxY) maxY = s.Y1;
+                    if (s.Y2 < minY) minY = s.Y2; if (s.Y2 > maxY) maxY = s.Y2;
+                }
+            }
+            if (0 < minX) minX = 0; if (0 > maxX) maxX = 0;
+            if (0 < minY) minY = 0; if (0 > maxY) maxY = 0;
+
+            double spanX = Math.Max(5.0, maxX - minX);
+            double spanY = Math.Max(5.0, maxY - minY);
+            int pad = 28;
+            double scale = Math.Min((W - pad * 2) / spanX, (H - pad * 2 - 14) / spanY);
+            double ox = pad + ((W - pad * 2) - spanX * scale) * 0.5 - minX * scale;
+            double oy = pad + ((H - pad * 2 - 14) - spanY * scale) * 0.5 + maxY * scale;
+
+            // Origin cross (X0 Y0)
+            float x0s = (float)ox, y0s = (float)oy;
+            using (Pen axPen = new Pen(Color.FromArgb(45, 58, 76), 1F))
+            {
+                g.DrawLine(axPen, x0s, 6, x0s, H - 20);
+                g.DrawLine(axPen, 6, y0s, W - 6, y0s);
+            }
+
+            // Pass 1: Part outline (blue)
+            using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 2F))
+            {
+                for (int i = 0; i < previewSegs.Count; i++)
+                {
+                    ToolpathSeg s = previewSegs[i];
+                    if (s.Kind != 2) continue;
+                    g.DrawLine(partPen, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                        (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                }
+            }
+
+            // Pass 2: Rapids (dashed gray)
+            using (Pen rapidPen = new Pen(Color.FromArgb(145, 155, 170), 1.2F))
+            {
+                rapidPen.DashStyle = DashStyle.Dash;
+                for (int i = 0; i < previewSegs.Count; i++)
+                {
+                    ToolpathSeg s = previewSegs[i];
+                    if (s.Kind != 0) continue;
+                    g.DrawLine(rapidPen, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                         (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                }
+            }
+
+            // Pass 3: Cuts (bright cyan/green)
+            using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2F))
+            {
+                for (int i = 0; i < previewSegs.Count; i++)
+                {
+                    ToolpathSeg s = previewSegs[i];
+                    if (s.Kind != 1) continue;
+                    g.DrawLine(cutPen, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                       (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                }
+            }
+
+            // Origin marker
+            using (Pen zeroPen = new Pen(Color.Gold, 2F))
+            {
+                g.DrawLine(zeroPen, x0s - 7, y0s, x0s + 7, y0s);
+                g.DrawLine(zeroPen, x0s, y0s - 7, x0s, y0s + 7);
+            }
+
+            using (Font fLeg = new Font("Segoe UI", 7.8F))
+            {
+                g.DrawString("Синий = контур детали | Бирюзовый = траектория фрезы | Пунктир = холостой | Желтый крест = X0 Y0",
+                    fLeg, Brushes.LightSlateGray, 8, H - 17);
+            }
+        }
+
+        private void BtnMillSave_Click(object sender, EventArgs e)
+        {
+            SaveFileDialog sfd = new SaveFileDialog();
+            sfd.Filter = "NcStudio G-code (*.nc)|*.nc";
+            sfd.InitialDirectory = main.GetAppDir();
+            sfd.FileName = (cbOp.SelectedIndex == 0) ? "chamfer45.nc" : (cbOp.SelectedIndex == 1 ? "facemill.nc" : "helical_bore.nc");
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllText(sfd.FileName, tbMillCode.Text, Encoding.ASCII);
+            lblMillStatus.Text = "Сохранено: " + Path.GetFileName(sfd.FileName);
+        }
+
+        private void BtnMillOpenNc_Click(object sender, EventArgs e)
+        {
+            string fname = (cbOp.SelectedIndex == 0) ? "chamfer45.nc" : (cbOp.SelectedIndex == 1 ? "facemill.nc" : "helical_bore.nc");
+            string full = Path.Combine(main.GetAppDir(), fname);
+            File.WriteAllText(full, tbMillCode.Text, Encoding.ASCII);
+            string msg;
+            main.OpenFileInNcStudio(full, out msg);
+            if (msg.Length > 0) lblMillStatus.Text = msg;
+        }
+
+        private void BtnMillRunDll_Click(object sender, EventArgs e)
+        {
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключен. Нажмите в главном окне «DLL-мост к NcStudio» или «Открыть в NcStudio».", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(
+                "ЗАПУСТИТЬ ФРЕЗЕРОВКУ ПРЯМО СЕЙЧАС НА СТАНКЕ?\r\n\r\n" +
+                "Проверьте:\r\n" +
+                "1) Щуп снят, установлена нужная фреза!\r\n" +
+                "2) Задан верный ноль детали X0 Y0 Z0!\r\n" +
+                "3) Траектория на схеме не задевает прижимы!",
+                "ОСТОРОЖНО: Запуск фрезеровки (DLL)", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
+            string escaped = tbMillCode.Text.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
+            string resp = main.SendPipe("RUN " + escaped);
+            lblMillStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: фрезеровка запущена!" : ("DLL ошибка: " + (resp ?? "нет ответа"));
         }
     }
 }

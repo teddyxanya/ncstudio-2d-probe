@@ -1,5 +1,5 @@
 ' ============================================================
-' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)
+' NcStudio 5.5.60 - Probe Macro
 ' Mode: 3D Outer Corner Front-Left (X- Y- Z0)
 ' Signal: Port 0, Hit=1, Release=0 (Inverted input in NcStudio)
 ' ============================================================
@@ -36,7 +36,7 @@ G904 Z=-#14 K0 H0
 G04 P10
 M802 P196608
 G04 P10
-G91 G01 Z=-#6 F=#5
+G91 G01 Z=-#6 F=#17
 G04 P10
 M802 P196609
 G04 P10

@@ -199,7 +199,7 @@
   SHOWINTASKBAR="yes"
   SINGLEINSTANCE="yes"
   SCROLL="auto"
-  VERSION="1.5"
+  VERSION="1.5.1"
 />
 </head>
 <body>
@@ -320,7 +320,7 @@
           <h2>3. Параметры щупа и детали</h2>
 
           <table class="inline-2">
-            <tr>
+            <tr id="row_signal">
               <td>
                 <div class="field-row">
                   <label>Логика сигнала (порт)</label>
@@ -337,21 +337,29 @@
                 </div>
               </td>
             </tr>
-            <tr>
-              <td>
-                <div class="field-row">
-                  <label>Диаметр шарика D (мм) <a href="#" onclick="toggleCalib();return false;" style="color:#7ab8ff;margin-left:4px;">[Калибровка]</a></label>
-                  <input type="text" id="p_ball" value="2.0" onkeyup="updateAll()" onchange="updateAll()">
-                </div>
-              </td>
+            <tr id="row_ret_max">
               <td>
                 <div class="field-row">
                   <label>Отскок от стенки (мм)</label>
                   <input type="text" id="p_ret" value="2.0" onkeyup="updateAll()" onchange="updateAll()">
                 </div>
               </td>
+              <td>
+                <div class="field-row">
+                  <label>Макс. ход поиска (0=выкл)</label>
+                  <input type="text" id="p_maxdist" value="30" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
             </tr>
-            <tr>
+            <tr id="row_ball">
+              <td colspan="2">
+                <div class="field-row">
+                  <label>Диаметр шарика D (мм) — для краёв/углов/замеров <a href="#" onclick="toggleCalib();return false;" style="color:#7ab8ff;margin-left:4px;">[Калибровка]</a></label>
+                  <input type="text" id="p_ball" value="2.0" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+            </tr>
+            <tr id="row_xy_probe">
               <td>
                 <div class="field-row">
                   <label>XY быстрый (мм/мин)</label>
@@ -365,7 +373,15 @@
                 </div>
               </td>
             </tr>
-            <tr>
+            <tr id="row_xy_move">
+              <td colspan="2">
+                <div class="field-row">
+                  <label>Переезд F XY (мм/мин)</label>
+                  <input type="text" id="p_move" value="500" onkeyup="updateAll()" onchange="updateAll()">
+                </div>
+              </td>
+            </tr>
+            <tr id="row_z_probe">
               <td>
                 <div class="field-row">
                   <label>Z быстрый (ход 1.5!)</label>
@@ -379,28 +395,14 @@
                 </div>
               </td>
             </tr>
-            <tr>
-              <td>
-                <div class="field-row">
-                  <label>Переезд F XY (мм/мин)</label>
-                  <input type="text" id="p_move" value="500" onkeyup="updateAll()" onchange="updateAll()">
-                </div>
-              </td>
-              <td>
+            <tr id="row_z_safe_move">
+              <td id="cell_zsafe">
                 <div class="field-row">
                   <label>Безопасн. подъём Z (мм)</label>
                   <input type="text" id="p_zsafe" value="5.0" onkeyup="updateAll()" onchange="updateAll()">
                 </div>
               </td>
-            </tr>
-            <tr>
-              <td>
-                <div class="field-row">
-                  <label>Макс. ход поиска (0=выкл)</label>
-                  <input type="text" id="p_maxdist" value="30" onkeyup="updateAll()" onchange="updateAll()">
-                </div>
-              </td>
-              <td>
+              <td id="cell_zmove">
                 <div class="field-row">
                   <label>Подача Z переезда (мм/мин)</label>
                   <input type="text" id="p_zf" value="200" onkeyup="updateAll()" onchange="updateAll()">
@@ -669,12 +671,31 @@ function portNumVal() {
   return (isNaN(p) || p < 0 || p > 7) ? 0 : p;
 }
 
+function modeUsesBall(m) {
+  return (m.indexOf('edge_') === 0 || m.indexOf('oc_') === 0 || m.indexOf('ic_') === 0 || m.indexOf('meas_') === 0);
+}
+function modeUsesXYProbe(m) {
+  return (m !== 'surf_z' && m !== 'align_zx' && m !== 'align_zy');
+}
+function modeUsesXYMove(m) {
+  return (m !== 'surf_z');
+}
+function modeUsesZProbe(m, zFirst) {
+  if (m === 'surf_z' || m === 'align_zx' || m === 'align_zy') return true;
+  if (zFirst && (m.indexOf('edge_') === 0 || m.indexOf('oc_') === 0 || m.indexOf('out_') === 0)) return true;
+  return false;
+}
+function modeUsesZMove(m, zFirst) {
+  return modeUsesZProbe(m, zFirst) || m.indexOf('out_') === 0;
+}
+
 function probeBlock(axis, dir, hitIsOne, portN, maxDist) {
   var port = (axis === 'X') ? 'I' : ((axis === 'Y') ? 'J' : 'K');
   var pol  = (axis === 'X') ? 'P' : ((axis === 'Y') ? 'Q' : 'H');
   var coorVar = (axis === 'X') ? '#SSCURWORKCOOR0' : ((axis === 'Y') ? '#SSCURWORKCOOR1' : '#SSCURWORKCOOR2');
   var fastVar  = (axis === 'Z') ? '#13' : '#3';
   var slowVar  = (axis === 'Z') ? '#14' : '#4';
+  var retFeed  = (axis === 'Z') ? '#17' : '#5';
   var relFinal = (axis === 'Z') ? '10' : '15';
   var hitVal = hitIsOne ? '1' : '0';
   var relVal = hitIsOne ? '0' : '1';
@@ -690,7 +711,7 @@ function probeBlock(axis, dir, hitIsOne, portN, maxDist) {
   arr.push('G04 P50');
   arr.push('G904 ' + axis + '=' + opp + slowVar + ' ' + port + portN + ' ' + pol + relVal);
   arr.push('G04 P10', 'M802 P196608', 'G04 P10');
-  arr.push('G91 G01 ' + axis + '=' + opp + '#6 F=#5');
+  arr.push('G91 G01 ' + axis + '=' + opp + '#6 F=' + retFeed);
   arr.push('G04 P10', 'M802 P196609', 'G04 P10');
   arr.push('G904 ' + axis + '=' + sign + slowVar + ' ' + port + portN + ' ' + pol + hitVal);
   arr.push('G04 P50');
@@ -727,22 +748,38 @@ function generateGcode() {
   var noZero = document.getElementById('p_nozero').checked;
   var probeZFirst = document.getElementById('p_probe_z_first').checked;
 
+  var usesBall    = modeUsesBall(currentMode);
+  var usesXYProbe = modeUsesXYProbe(currentMode);
+  var usesXYMove  = modeUsesXYMove(currentMode);
+  var usesZProbe  = modeUsesZProbe(currentMode, probeZFirst);
+  var usesZMove   = modeUsesZMove(currentMode, probeZFirst);
+
   var lines = [];
   lines.push("' ============================================================");
-  lines.push("' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)");
+  lines.push("' NcStudio 5.5.60 - Probe Macro");
   lines.push("' Mode: " + MODES[currentMode].name);
   lines.push("' Signal: Port " + portN + ", Hit=" + (hitIsOne ? '1' : '0') + ", Release=" + (hitIsOne ? '0' : '1'));
   lines.push("' ============================================================");
-  lines.push("#1=" + fmt(ball) + "   ' Stylus ball diameter (mm)");
-  lines.push("#2=#1/2  ' Ball radius (mm)");
-  lines.push("#3=" + fmt(fast) + "   ' XY fast probe speed (mm/min)");
-  lines.push("#4=" + fmt(slow) + "    ' XY slow probe speed (mm/min)");
-  lines.push("#5=" + fmt(move) + "   ' XY travel feedrate (mm/min)");
+  if (usesBall) {
+    lines.push("#1=" + fmt(ball) + "   ' Stylus ball diameter (mm)");
+    lines.push("#2=#1/2  ' Ball radius (mm)");
+  }
+  if (usesXYProbe) {
+    lines.push("#3=" + fmt(fast) + "   ' XY fast probe speed (mm/min)");
+    lines.push("#4=" + fmt(slow) + "    ' XY slow probe speed (mm/min)");
+  }
+  if (usesXYMove) {
+    lines.push("#5=" + fmt(move) + "   ' XY travel feedrate (mm/min)");
+  }
   lines.push("#6=" + fmt(ret) + "   ' Retract distance after touch (mm)");
-  lines.push("#13=" + fmt(zfast) + "  ' Z fast probe speed (mm/min, safe for 1.5mm stroke)");
-  lines.push("#14=" + fmt(zslow) + "  ' Z slow probe speed (mm/min)");
-  lines.push("#16=" + fmt(zsafe) + " ' Safe Z height above surface (mm)");
-  lines.push("#17=" + fmt(zf) + "  ' Z travel feedrate (mm/min)");
+  if (usesZProbe) {
+    lines.push("#13=" + fmt(zfast) + "  ' Z fast probe speed (mm/min, safe for 1.5mm stroke)");
+    lines.push("#14=" + fmt(zslow) + "  ' Z slow probe speed (mm/min)");
+    lines.push("#16=" + fmt(zsafe) + " ' Safe Z height above surface (mm)");
+  }
+  if (usesZMove) {
+    lines.push("#17=" + fmt(zf) + "  ' Z travel feedrate (mm/min)");
+  }
   if (maxDist > 0) lines.push("#41=" + fmt(maxDist) + "  ' Max allowed probe stroke before M00 alarm (mm)");
   lines.push("");
   lines.push("' Safety: stop spindle if running");
@@ -1218,6 +1255,18 @@ function updateVisibility(mode) {
   var isOc   = (mode.indexOf('oc_') === 0);
   var isOuter = (mode === 'out_x' || mode === 'out_y' || mode === 'out_xy');
   var zFirst = document.getElementById('p_probe_z_first').checked;
+  var uBall = modeUsesBall(mode);
+  var uZProbe = modeUsesZProbe(mode, zFirst);
+  var uZMove  = modeUsesZMove(mode, zFirst);
+
+  document.getElementById('row_ball').className = uBall ? '' : 'hidden';
+  if (!uBall) document.getElementById('box_calib').className = 'hidden';
+  document.getElementById('row_xy_probe').className = modeUsesXYProbe(mode) ? '' : 'hidden';
+  document.getElementById('row_xy_move').className = modeUsesXYMove(mode) ? '' : 'hidden';
+  document.getElementById('row_z_probe').className = uZProbe ? '' : 'hidden';
+  document.getElementById('row_z_safe_move').className = (uZProbe || uZMove) ? '' : 'hidden';
+  document.getElementById('cell_zsafe').style.display = uZProbe ? '' : 'none';
+  document.getElementById('cell_zmove').style.display = uZMove ? '' : 'none';
 
   document.getElementById('box_probe_z_first').className = (isEdge || isOc || isOuter) ? 'chk-row' : 'chk-row hidden';
   document.getElementById('box_zdrop').className = (isOuter || ((isEdge || isOc) && zFirst)) ? 'field-row' : 'field-row hidden';

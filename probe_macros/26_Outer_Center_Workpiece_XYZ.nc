@@ -1,10 +1,8 @@
 ' ============================================================
-' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)
+' NcStudio 5.5.60 - Probe Macro
 ' Mode: Outer Center XYZ (Top Z=0 + XY center)
 ' Signal: Port 0, Hit=1, Release=0 (Inverted input in NcStudio)
 ' ============================================================
-#1=2.0   ' Stylus ball diameter (mm)
-#2=#1/2  ' Ball radius (mm)
 #3=150   ' XY fast probe speed (mm/min)
 #4=25    ' XY slow probe speed (mm/min)
 #5=500   ' XY travel feedrate (mm/min)
@@ -39,7 +37,7 @@ G904 Z=-#14 K0 H0
 G04 P10
 M802 P196608
 G04 P10
-G91 G01 Z=-#6 F=#5
+G91 G01 Z=-#6 F=#17
 G04 P10
 M802 P196609
 G04 P10

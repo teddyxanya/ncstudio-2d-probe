@@ -26,6 +26,8 @@ namespace NcStudioProbeGen
 
     public class MainForm : Form
     {
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
@@ -36,7 +38,25 @@ namespace NcStudioProbeGen
         private static extern bool IsIconic(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+        private static extern IntPtr SendMessageA(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+        private static extern int GetClassNameA(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         // Win32 Named Pipe & DLL Injection P/Invoke (.NET 2.0 compatible)
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
@@ -86,6 +106,7 @@ namespace NcStudioProbeGen
         private Dictionary<string, Button> modeButtons = new Dictionary<string, Button>();
 
         private Panel topBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
+        private FlowLayoutPanel settingsFlow;
         private Button btnMiniToggle, btnBridgeConnect;
         private CheckBox chkTopMost;
         private Label lblBridgeStatus;
@@ -99,6 +120,7 @@ namespace NcStudioProbeGen
         private TextBox tbShift, tbWx, tbWy, tbClr, tbZdown, tbZf, tbAlignStep, tbFileName, tbCode;
         private ComboBox cbPol;
         private CheckBox chkDouble, chkNoZero, chkProbeZFirst;
+        private Panel pnlSignal, pnlBall, pnlXYProbeSpeeds, pnlXYMoveSpeed, pnlZProbeSpeeds, pnlZMoveSpeed;
         private Panel pnlShift, pnlOuter, pnlDouble, pnlNoZero, pnlAlign, pnlSurfZ, pnlProbeZFirst, pnlZDrop;
         private Label lblWx, lblWy, lblStatus;
         private string appDir;
@@ -156,9 +178,17 @@ namespace NcStudioProbeGen
             modes[id] = new ModeInfo(id, title, enName, note);
         }
 
+        private Panel MakeFlowBlock(int height)
+        {
+            Panel p = new Panel();
+            p.Size = new Size(334, height);
+            p.Margin = new Padding(0, 0, 0, 2);
+            return p;
+        }
+
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — Генератор 3D-поиска щупом (XY + Z) v1.5";
+            this.Text = "NcStudio 5.5.60 — Генератор 3D-поиска щупом (XY + Z) v1.5.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -257,7 +287,7 @@ namespace NcStudioProbeGen
             pnlMiniActions.Visible = false;
 
             Button bMiniLoad = new Button();
-            bMiniLoad.Text = "Загрузить в NcStudio";
+            bMiniLoad.Text = "Открыть в окне NcStudio";
             bMiniLoad.Location = new Point(4, 4);
             bMiniLoad.Size = new Size(310, 28);
             bMiniLoad.BackColor = Color.FromArgb(31, 92, 168);
@@ -298,36 +328,44 @@ namespace NcStudioProbeGen
             pnlMiniActions.Controls.AddRange(new Control[] { bMiniLoad, bMiniRun, bMiniStop, bMiniExpand });
             leftPanel.Controls.Add(pnlMiniActions);
 
-            // MIDDLE PANEL: Diagram + Settings
+            // MIDDLE PANEL: Diagram + Flow Settings
             midPanel = new Panel();
             midPanel.Location = new Point(364, 44);
             midPanel.Size = new Size(362, 704);
             midPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             midPanel.BackColor = Color.FromArgb(38, 43, 54);
-            midPanel.AutoScroll = true;
             this.Controls.Add(midPanel);
 
             picDiagram = new PictureBox();
             picDiagram.Location = new Point(12, 10);
-            picDiagram.Size = new Size(330, 140);
+            picDiagram.Size = new Size(338, 138);
             picDiagram.BackColor = Color.FromArgb(20, 24, 32);
             picDiagram.Paint += new PaintEventHandler(PicDiagram_Paint);
             midPanel.Controls.Add(picDiagram);
 
             lblNote = new Label();
-            lblNote.Location = new Point(12, 154);
-            lblNote.Size = new Size(330, 62);
+            lblNote.Location = new Point(12, 152);
+            lblNote.Size = new Size(338, 56);
             lblNote.ForeColor = Color.FromArgb(200, 222, 255);
             lblNote.Font = new Font("Segoe UI", 8.2F);
             midPanel.Controls.Add(lblNote);
 
-            int py = 220;
-            // Signal polarity + Port
-            midPanel.Controls.Add(MakeLabel("Логика сигнала (порт):", 12, py, 224));
-            midPanel.Controls.Add(MakeLabel("Порт (0-7):", 250, py, 92));
+            settingsFlow = new FlowLayoutPanel();
+            settingsFlow.Location = new Point(8, 212);
+            settingsFlow.Size = new Size(348, 484);
+            settingsFlow.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            settingsFlow.FlowDirection = FlowDirection.TopDown;
+            settingsFlow.WrapContents = false;
+            settingsFlow.AutoScroll = true;
+            midPanel.Controls.Add(settingsFlow);
+
+            // 1. Signal + Port + Retract + MaxDist (always visible)
+            pnlSignal = MakeFlowBlock(90);
+            pnlSignal.Controls.Add(MakeLabel("Логика сигнала (порт):", 4, 0, 224));
+            pnlSignal.Controls.Add(MakeLabel("Порт (0-7):", 238, 0, 92));
             cbPol = new ComboBox();
-            cbPol.Location = new Point(12, py + 18);
-            cbPol.Size = new Size(230, 22);
+            cbPol.Location = new Point(4, 18);
+            cbPol.Size = new Size(226, 22);
             cbPol.DropDownStyle = ComboBoxStyle.DropDownList;
             cbPol.BackColor = Color.FromArgb(22, 25, 32);
             cbPol.ForeColor = Color.White;
@@ -335,133 +373,137 @@ namespace NcStudioProbeGen
             cbPol.Items.Add("Касание=0, Отпуск=1 (Прямой NC)");
             cbPol.SelectedIndex = 0;
             cbPol.SelectedIndexChanged += OnParamChanged;
-            midPanel.Controls.Add(cbPol);
+            pnlSignal.Controls.Add(cbPol);
 
-            tbPort = MakeTextBox("0", 250, py + 18, 92);
-            midPanel.Controls.Add(tbPort);
-            py += 44;
+            tbPort = MakeTextBox("0", 238, 18, 92);
+            pnlSignal.Controls.Add(tbPort);
 
-            // Ball diameter + Calib + Retract
-            midPanel.Controls.Add(MakeLabel("Диаметр шарика D (мм):", 12, py, 165));
-            tbBall = MakeTextBox("2.0", 12, py + 18, 92);
-            midPanel.Controls.Add(tbBall);
+            pnlSignal.Controls.Add(MakeLabel("Отскок от стенки (мм):", 4, 46, 158));
+            tbRet = MakeTextBox("2.0", 4, 64, 158);
+            pnlSignal.Controls.Add(tbRet);
+
+            pnlSignal.Controls.Add(MakeLabel("Макс. ход поиска (0=выкл):", 172, 46, 158));
+            tbMaxDist = MakeTextBox("30", 172, 64, 158);
+            pnlSignal.Controls.Add(tbMaxDist);
+            settingsFlow.Controls.Add(pnlSignal);
+
+            // 2. Ball diameter (only edge, oc, ic, meas)
+            pnlBall = MakeFlowBlock(46);
+            pnlBall.Controls.Add(MakeLabel("Диаметр шарика D (мм) — для краёв/углов/замеров:", 4, 0, 326));
+            tbBall = MakeTextBox("2.0", 4, 18, 158);
+            pnlBall.Controls.Add(tbBall);
 
             Button btnCalib = new Button();
-            btnCalib.Text = "Калибр...";
-            btnCalib.Location = new Point(108, py + 17);
-            btnCalib.Size = new Size(68, 24);
+            btnCalib.Text = "Калибр. шарика...";
+            btnCalib.Location = new Point(172, 17);
+            btnCalib.Size = new Size(158, 24);
             btnCalib.BackColor = Color.FromArgb(42, 74, 114);
             btnCalib.ForeColor = Color.White;
             btnCalib.FlatStyle = FlatStyle.Flat;
-            btnCalib.Font = new Font("Segoe UI", 8F);
+            btnCalib.Font = new Font("Segoe UI", 8.2F);
             btnCalib.Click += BtnCalib_Click;
-            midPanel.Controls.Add(btnCalib);
+            pnlBall.Controls.Add(btnCalib);
+            settingsFlow.Controls.Add(pnlBall);
 
-            midPanel.Controls.Add(MakeLabel("Отскок от стенки (мм):", 184, py, 158));
-            tbRet = MakeTextBox("2.0", 184, py + 18, 158);
-            midPanel.Controls.Add(tbRet);
-            py += 44;
+            // 3. XY Probe Speeds (hidden in surf_z, align_zx, align_zy)
+            pnlXYProbeSpeeds = MakeFlowBlock(46);
+            AddFieldPairText(pnlXYProbeSpeeds, "XY быстрый (мм/мин):", "150", out tbFast, "XY точный (мм/мин):", "25", out tbSlow, 0);
+            settingsFlow.Controls.Add(pnlXYProbeSpeeds);
 
-            AddFieldPairText(midPanel, "XY быстрый (мм/мин):", "150", out tbFast, "XY точный (мм/мин):", "25", out tbSlow, py);
-            py += 44;
+            // 4. XY Travel Speed (hidden in surf_z)
+            pnlXYMoveSpeed = MakeFlowBlock(46);
+            pnlXYMoveSpeed.Controls.Add(MakeLabel("Переезд F XY (мм/мин):", 4, 0, 320));
+            tbMove = MakeTextBox("500", 4, 18, 158);
+            pnlXYMoveSpeed.Controls.Add(tbMove);
+            settingsFlow.Controls.Add(pnlXYMoveSpeed);
 
-            AddFieldPairText(midPanel, "Z быстрый (ход 1.5!):", "80", out tbZFast, "Z точный (мм/мин):", "15", out tbZSlow, py);
-            py += 44;
+            // 5. Z Probe Speeds + Safe Z (only when Z probing is used)
+            pnlZProbeSpeeds = MakeFlowBlock(90);
+            AddFieldPairText(pnlZProbeSpeeds, "Z быстрый (ход 1.5!):", "80", out tbZFast, "Z точный (мм/мин):", "15", out tbZSlow, 0);
+            pnlZProbeSpeeds.Controls.Add(MakeLabel("Безопасн. подъём Z (мм):", 4, 46, 220));
+            tbZSafe = MakeTextBox("5.0", 4, 64, 158);
+            pnlZProbeSpeeds.Controls.Add(tbZSafe);
+            settingsFlow.Controls.Add(pnlZProbeSpeeds);
 
-            AddFieldPairText(midPanel, "Переезд F XY (мм/мин):", "500", out tbMove, "Безопасн. подъём Z (мм):", "5.0", out tbZSafe, py);
-            py += 44;
+            // 6. Z Move Speed (when Z probing or out_*)
+            pnlZMoveSpeed = MakeFlowBlock(46);
+            pnlZMoveSpeed.Controls.Add(MakeLabel("Подача Z переезда (мм/мин):", 4, 0, 220));
+            tbZf = MakeTextBox("200", 4, 18, 158);
+            pnlZMoveSpeed.Controls.Add(tbZf);
+            settingsFlow.Controls.Add(pnlZMoveSpeed);
 
-            AddFieldPairText(midPanel, "Макс. ход поиска (0=выкл):", "30", out tbMaxDist, "Подача Z переезда (мм/м):", "200", out tbZf, py);
-            py += 48;
-
-            // Dynamic: Probe Z First checkbox (visible for edge_*, oc_*, out_*)
-            pnlProbeZFirst = new Panel();
-            pnlProbeZFirst.Location = new Point(10, py);
-            pnlProbeZFirst.Size = new Size(334, 26);
+            // 7. Dynamic: Probe Z First checkbox
+            pnlProbeZFirst = MakeFlowBlock(28);
             chkProbeZFirst = new CheckBox();
             chkProbeZFirst.Text = "Сначала найти Z=0 (верх детали, затем XY)";
             chkProbeZFirst.Checked = false;
-            chkProbeZFirst.Location = new Point(2, 2);
-            chkProbeZFirst.Size = new Size(328, 22);
+            chkProbeZFirst.Location = new Point(4, 3);
+            chkProbeZFirst.Size = new Size(326, 22);
             chkProbeZFirst.ForeColor = Color.FromArgb(255, 215, 130);
             chkProbeZFirst.CheckedChanged += OnDynamicCheckChanged;
             pnlProbeZFirst.Controls.Add(chkProbeZFirst);
-            midPanel.Controls.Add(pnlProbeZFirst);
+            settingsFlow.Controls.Add(pnlProbeZFirst);
 
-            // Dynamic: Z drop depth (visible for out_* OR when ProbeZFirst checked on edge_*/oc_*)
-            pnlZDrop = new Panel();
-            pnlZDrop.Location = new Point(10, py + 28);
-            pnlZDrop.Size = new Size(334, 44);
-            Label lzd = MakeLabel("Опускание Z ниже верха детали (мм):", 2, 0, 326);
-            tbZdown = MakeTextBox("8.0", 2, 18, 158);
-            pnlZDrop.Controls.AddRange(new Control[] { lzd, tbZdown });
-            midPanel.Controls.Add(pnlZDrop);
+            // 8. Dynamic: Z drop depth
+            pnlZDrop = MakeFlowBlock(46);
+            pnlZDrop.Controls.Add(MakeLabel("Опускание Z ниже верха детали (мм):", 4, 0, 326));
+            tbZdown = MakeTextBox("8.0", 4, 18, 158);
+            pnlZDrop.Controls.Add(tbZdown);
+            settingsFlow.Controls.Add(pnlZDrop);
 
-            // Dynamic: Corner Shift (visible for oc_* OR when ProbeZFirst checked on edge_*)
-            pnlShift = new Panel();
-            pnlShift.Location = new Point(10, py + 74);
-            pnlShift.Size = new Size(334, 44);
-            Label ls = MakeLabel("Смещение за край / вдоль угла (мм):", 2, 0, 326);
-            tbShift = MakeTextBox("15.0", 2, 18, 158);
-            pnlShift.Controls.AddRange(new Control[] { ls, tbShift });
-            midPanel.Controls.Add(pnlShift);
+            // 9. Dynamic: Corner / Edge Shift
+            pnlShift = MakeFlowBlock(46);
+            pnlShift.Controls.Add(MakeLabel("Смещение за край / вдоль угла (мм):", 4, 0, 326));
+            tbShift = MakeTextBox("15.0", 4, 18, 158);
+            pnlShift.Controls.Add(tbShift);
+            settingsFlow.Controls.Add(pnlShift);
 
-            // Dynamic: Surface Z offset
-            pnlSurfZ = new Panel();
-            pnlSurfZ.Location = new Point(10, py);
-            pnlSurfZ.Size = new Size(334, 44);
-            Label lzoff = MakeLabel("Координата Z на поверхности (0 или подкладка, мм):", 2, 0, 326);
-            tbZOffset = MakeTextBox("0.0", 2, 18, 158);
-            pnlSurfZ.Controls.AddRange(new Control[] { lzoff, tbZOffset });
-            midPanel.Controls.Add(pnlSurfZ);
+            // 10. Dynamic: Surface Z offset
+            pnlSurfZ = MakeFlowBlock(46);
+            pnlSurfZ.Controls.Add(MakeLabel("Координата Z на поверхности (0 или подкладка, мм):", 4, 0, 326));
+            tbZOffset = MakeTextBox("0.0", 4, 18, 158);
+            pnlSurfZ.Controls.Add(tbZOffset);
+            settingsFlow.Controls.Add(pnlSurfZ);
 
-            // Dynamic: Align Step
-            pnlAlign = new Panel();
-            pnlAlign.Location = new Point(10, py);
-            pnlAlign.Size = new Size(334, 46);
-            Label la = MakeLabel("Шаг между точками вдоль кромки (мм, можно -100):", 2, 0, 328);
-            tbAlignStep = MakeTextBox("100.0", 2, 18, 158);
-            pnlAlign.Controls.AddRange(new Control[] { la, tbAlignStep });
-            midPanel.Controls.Add(pnlAlign);
+            // 11. Dynamic: Align Step
+            pnlAlign = MakeFlowBlock(46);
+            pnlAlign.Controls.Add(MakeLabel("Шаг между точками (мм, можно -100):", 4, 0, 326));
+            tbAlignStep = MakeTextBox("100.0", 4, 18, 158);
+            pnlAlign.Controls.Add(tbAlignStep);
+            settingsFlow.Controls.Add(pnlAlign);
 
-            // Dynamic: Outer Dims (width X, Y, clearance)
-            pnlOuter = new Panel();
-            pnlOuter.Location = new Point(10, py + 74);
-            pnlOuter.Size = new Size(334, 92);
-            lblWx = MakeLabel("Ширина X (мм):", 2, 0, 158);
-            tbWx = MakeTextBox("40.0", 2, 18, 158);
-            lblWy = MakeLabel("Ширина Y (мм):", 174, 0, 158);
-            tbWy = MakeTextBox("40.0", 174, 18, 158);
-            Label lclr = MakeLabel("Запас за габарит (мм):", 2, 46, 158);
-            tbClr = MakeTextBox("10.0", 2, 64, 158);
+            // 12. Dynamic: Outer Dims
+            pnlOuter = MakeFlowBlock(90);
+            lblWx = MakeLabel("Ширина X (мм):", 4, 0, 158);
+            tbWx = MakeTextBox("40.0", 4, 18, 158);
+            lblWy = MakeLabel("Ширина Y (мм):", 172, 0, 158);
+            tbWy = MakeTextBox("40.0", 172, 18, 158);
+            Label lclr = MakeLabel("Запас за габарит (мм):", 4, 46, 158);
+            tbClr = MakeTextBox("10.0", 4, 64, 158);
             pnlOuter.Controls.AddRange(new Control[] { lblWx, tbWx, lblWy, tbWy, lclr, tbClr });
-            midPanel.Controls.Add(pnlOuter);
+            settingsFlow.Controls.Add(pnlOuter);
 
-            // Dynamic: Double pass
-            pnlDouble = new Panel();
-            pnlDouble.Location = new Point(10, py + 168);
-            pnlDouble.Size = new Size(334, 26);
+            // 13. Dynamic: Double pass
+            pnlDouble = MakeFlowBlock(26);
             chkDouble = new CheckBox();
             chkDouble.Text = "Двойной проход X->Y->X->Y (круглые)";
             chkDouble.Checked = true;
-            chkDouble.Location = new Point(2, 2);
+            chkDouble.Location = new Point(4, 2);
             chkDouble.Size = new Size(326, 22);
             chkDouble.CheckedChanged += OnParamChanged;
             pnlDouble.Controls.Add(chkDouble);
-            midPanel.Controls.Add(pnlDouble);
+            settingsFlow.Controls.Add(pnlDouble);
 
-            // Dynamic: No Zero (for Edge / Surface Z alignment)
-            pnlNoZero = new Panel();
-            pnlNoZero.Location = new Point(10, py + 120);
-            pnlNoZero.Size = new Size(334, 28);
+            // 14. Dynamic: No Zero
+            pnlNoZero = MakeFlowBlock(28);
             chkNoZero = new CheckBox();
             chkNoZero.Text = "Не обнулять координаты (для выравнивания)";
             chkNoZero.Checked = false;
-            chkNoZero.Location = new Point(2, 2);
+            chkNoZero.Location = new Point(4, 2);
             chkNoZero.Size = new Size(326, 24);
             chkNoZero.CheckedChanged += OnParamChanged;
             pnlNoZero.Controls.Add(chkNoZero);
-            midPanel.Controls.Add(pnlNoZero);
+            settingsFlow.Controls.Add(pnlNoZero);
 
             // RIGHT PANEL: Output & Save
             rightPanel = new Panel();
@@ -702,12 +744,39 @@ namespace NcStudioProbeGen
 
         private void AddFieldPairText(Panel p, string l1, string v1, out TextBox tb1, string l2, string v2, out TextBox tb2, int y)
         {
-            p.Controls.Add(MakeLabel(l1, 12, y, 164));
-            tb1 = MakeTextBox(v1, 12, y + 18, 164);
+            p.Controls.Add(MakeLabel(l1, 4, y, 158));
+            tb1 = MakeTextBox(v1, 4, y + 18, 158);
             p.Controls.Add(tb1);
-            p.Controls.Add(MakeLabel(l2, 184, y, 158));
-            tb2 = MakeTextBox(v2, 184, y + 18, 158);
+            p.Controls.Add(MakeLabel(l2, 172, y, 158));
+            tb2 = MakeTextBox(v2, 172, y + 18, 158);
             p.Controls.Add(tb2);
+        }
+
+        private bool ModeUsesBall(string m)
+        {
+            return m.StartsWith("edge_") || m.StartsWith("oc_") || m.StartsWith("ic_") || m.StartsWith("meas_");
+        }
+
+        private bool ModeUsesXYProbe(string m)
+        {
+            return m != "surf_z" && m != "align_zx" && m != "align_zy";
+        }
+
+        private bool ModeUsesXYMove(string m)
+        {
+            return m != "surf_z";
+        }
+
+        private bool ModeUsesZProbe(string m, bool zFirst)
+        {
+            if (m == "surf_z" || m == "align_zx" || m == "align_zy") return true;
+            if (zFirst && (m.StartsWith("edge_") || m.StartsWith("oc_") || m.StartsWith("out_"))) return true;
+            return false;
+        }
+
+        private bool ModeUsesZMove(string m, bool zFirst)
+        {
+            return ModeUsesZProbe(m, zFirst) || m.StartsWith("out_");
         }
 
         private void UpdateDynamicVisibility()
@@ -716,6 +785,13 @@ namespace NcStudioProbeGen
             bool isOc   = currentMode.StartsWith("oc_");
             bool isOuter = (currentMode == "out_x" || currentMode == "out_y" || currentMode == "out_xy");
             bool zFirst = chkProbeZFirst.Checked;
+
+            settingsFlow.SuspendLayout();
+            pnlBall.Visible = ModeUsesBall(currentMode);
+            pnlXYProbeSpeeds.Visible = ModeUsesXYProbe(currentMode);
+            pnlXYMoveSpeed.Visible = ModeUsesXYMove(currentMode);
+            pnlZProbeSpeeds.Visible = ModeUsesZProbe(currentMode, zFirst);
+            pnlZMoveSpeed.Visible = ModeUsesZMove(currentMode, zFirst);
 
             pnlProbeZFirst.Visible = (isEdge || isOc || isOuter);
             pnlZDrop.Visible = (isOuter || ((isEdge || isOc) && zFirst));
@@ -730,6 +806,7 @@ namespace NcStudioProbeGen
             }
             pnlDouble.Visible = (currentMode == "in_xy" || currentMode == "out_xy");
             pnlNoZero.Visible = (isEdge || currentMode == "surf_z");
+            settingsFlow.ResumeLayout();
         }
 
         private void SelectMode(string mode)
@@ -783,8 +860,9 @@ namespace NcStudioProbeGen
             string port = (axis == "X") ? "I" : ((axis == "Y") ? "J" : "K");
             string pol  = (axis == "X") ? "P" : ((axis == "Y") ? "Q" : "H");
             string coorVar = (axis == "X") ? "#SSCURWORKCOOR0" : ((axis == "Y") ? "#SSCURWORKCOOR1" : "#SSCURWORKCOOR2");
-            string fastVar = (axis == "Z") ? "#13" : "#3";
-            string slowVar = (axis == "Z") ? "#14" : "#4";
+            string fastVar  = (axis == "Z") ? "#13" : "#3";
+            string slowVar  = (axis == "Z") ? "#14" : "#4";
+            string retFeed  = (axis == "Z") ? "#17" : "#5";
             string relFinal = (axis == "Z") ? "10" : "15";
             string hit = hitIsOne ? "1" : "0";
             string rel = hitIsOne ? "0" : "1";
@@ -805,7 +883,7 @@ namespace NcStudioProbeGen
             sb.AppendLine("G04 P10");
             sb.AppendLine("M802 P196608");
             sb.AppendLine("G04 P10");
-            sb.AppendLine("G91 G01 " + axis + "=" + o + "#6 F=#5");
+            sb.AppendLine("G91 G01 " + axis + "=" + o + "#6 F=" + retFeed);
             sb.AppendLine("G04 P10");
             sb.AppendLine("M802 P196609");
             sb.AppendLine("G04 P10");
@@ -832,22 +910,39 @@ namespace NcStudioProbeGen
             double maxDist = ParseD(tbMaxDist, 30.0);
             bool zFirst = chkProbeZFirst.Checked;
 
+            bool usesBall    = ModeUsesBall(currentMode);
+            bool usesXYProbe = ModeUsesXYProbe(currentMode);
+            bool usesXYMove  = ModeUsesXYMove(currentMode);
+            bool usesZProbe  = ModeUsesZProbe(currentMode, zFirst);
+            bool usesZMove   = ModeUsesZMove(currentMode, zFirst);
+
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("' ============================================================");
-            sb.AppendLine("' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)");
+            sb.AppendLine("' NcStudio 5.5.60 - Probe Macro");
             sb.AppendLine("' Mode: " + modes[currentMode].EnName);
             sb.AppendLine("' Signal: Port " + portNum + ", Hit=" + (hitIsOne ? "1" : "0") + ", Release=" + (hitIsOne ? "0" : "1"));
             sb.AppendLine("' ============================================================");
-            sb.AppendLine("#1=" + Fmt(ParseD(tbBall, 2.0)) + "   ' Stylus ball diameter (mm)");
-            sb.AppendLine("#2=#1/2  ' Ball radius (mm)");
-            sb.AppendLine("#3=" + Fmt(ParseD(tbFast, 150)) + "   ' XY fast probe speed (mm/min)");
-            sb.AppendLine("#4=" + Fmt(ParseD(tbSlow, 25)) + "    ' XY slow probe speed (mm/min)");
-            sb.AppendLine("#5=" + Fmt(ParseD(tbMove, 500)) + "   ' XY travel feedrate (mm/min)");
+            if (usesBall)
+            {
+                sb.AppendLine("#1=" + Fmt(ParseD(tbBall, 2.0)) + "   ' Stylus ball diameter (mm)");
+                sb.AppendLine("#2=#1/2  ' Ball radius (mm)");
+            }
+            if (usesXYProbe)
+            {
+                sb.AppendLine("#3=" + Fmt(ParseD(tbFast, 150)) + "   ' XY fast probe speed (mm/min)");
+                sb.AppendLine("#4=" + Fmt(ParseD(tbSlow, 25)) + "    ' XY slow probe speed (mm/min)");
+            }
+            if (usesXYMove)
+                sb.AppendLine("#5=" + Fmt(ParseD(tbMove, 500)) + "   ' XY travel feedrate (mm/min)");
             sb.AppendLine("#6=" + Fmt(ParseD(tbRet, 2.0)) + "   ' Retract distance after touch (mm)");
-            sb.AppendLine("#13=" + Fmt(ParseD(tbZFast, 80)) + "  ' Z fast probe speed (mm/min, safe for 1.5mm stroke)");
-            sb.AppendLine("#14=" + Fmt(ParseD(tbZSlow, 15)) + "  ' Z slow probe speed (mm/min)");
-            sb.AppendLine("#16=" + Fmt(ParseD(tbZSafe, 5.0)) + " ' Safe Z height above surface (mm)");
-            sb.AppendLine("#17=" + Fmt(ParseD(tbZf, 200)) + "  ' Z travel feedrate (mm/min)");
+            if (usesZProbe)
+            {
+                sb.AppendLine("#13=" + Fmt(ParseD(tbZFast, 80)) + "  ' Z fast probe speed (mm/min, safe for 1.5mm stroke)");
+                sb.AppendLine("#14=" + Fmt(ParseD(tbZSlow, 15)) + "  ' Z slow probe speed (mm/min)");
+                sb.AppendLine("#16=" + Fmt(ParseD(tbZSafe, 5.0)) + " ' Safe Z height above surface (mm)");
+            }
+            if (usesZMove)
+                sb.AppendLine("#17=" + Fmt(ParseD(tbZf, 200)) + "  ' Z travel feedrate (mm/min)");
             if (maxDist > 0.0)
                 sb.AppendLine("#41=" + Fmt(maxDist) + "  ' Max allowed probe stroke before M00 alarm (mm)");
             sb.AppendLine("");
@@ -1217,7 +1312,6 @@ namespace NcStudioProbeGen
             IntPtr hThread = IntPtr.Zero;
             try
             {
-                // PROCESS_CREATE_THREAD|PROCESS_VM_OPERATION|PROCESS_VM_WRITE|PROCESS_VM_READ|PROCESS_QUERY_INFORMATION = 0x043A
                 hProc = OpenProcess(0x043Au, false, procs[0].Id);
                 if (hProc == IntPtr.Zero)
                 {
@@ -1312,27 +1406,57 @@ namespace NcStudioProbeGen
             }
         }
 
+        private IntPtr FindOpenFileDialogForPid(int pid)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                if (!IsWindowVisible(hWnd)) return true;
+                int wPid = 0;
+                GetWindowThreadProcessId(hWnd, out wPid);
+                if (wPid != pid) return true;
+                StringBuilder cls = new StringBuilder(64);
+                GetClassNameA(hWnd, cls, cls.Capacity);
+                if (cls.ToString() == "#32770")
+                {
+                    found = hWnd;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        private IntPtr FindFileNameEditInDialog(IntPtr hDlg)
+        {
+            IntPtr foundEdit = IntPtr.Zero;
+            EnumChildWindows(hDlg, delegate(IntPtr hChild, IntPtr lParam) {
+                if (!IsWindowVisible(hChild)) return true;
+                StringBuilder cls = new StringBuilder(64);
+                GetClassNameA(hChild, cls, cls.Capacity);
+                if (cls.ToString().Equals("Edit", StringComparison.OrdinalIgnoreCase))
+                {
+                    foundEdit = hChild;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return foundEdit;
+        }
+
         private void BtnLoadNc_Click(object sender, EventArgs e)
         {
             try
             {
                 string fullPath = SaveProbeFile();
 
-                // 1) Try direct LoadFile via NcProbeBridge if connected
-                string bridgeResp = SendPipeCmd("LOAD " + fullPath);
-                if (bridgeResp != null && bridgeResp.StartsWith("OK LOADED"))
+                // Check busy via DLL bridge if connected (do NOT call LOAD silently since it bypasses UI document view)
+                string ping = SendPipeCmd("PING");
+                if (ping != null && ping.StartsWith("OK PONG") && ping.Contains("IDLE=0"))
                 {
-                    lblStatus.Text = "Загружено в NcStudio через DLL-мост!";
-                    RefreshBridgeStatusQuiet();
-                    return;
-                }
-                if (bridgeResp != null && bridgeResp.StartsWith("ERR BUSY"))
-                {
-                    MessageBox.Show("NcStudio сейчас выполняет задачу (BUSY). Дождитесь остановки.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("NcStudio сейчас выполняет задачу. Дождитесь остановки.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
-                // 2) Fallback: MFC WM_COMMAND ID_FILE_OPEN (0xE101)
                 Process[] procs = Process.GetProcessesByName("NcStudio");
                 if (procs == null || procs.Length == 0)
                 {
@@ -1341,6 +1465,7 @@ namespace NcStudioProbeGen
                     return;
                 }
 
+                int ncPid = procs[0].Id;
                 IntPtr hwnd = procs[0].MainWindowHandle;
                 if (hwnd == IntPtr.Zero)
                 {
@@ -1352,13 +1477,37 @@ namespace NcStudioProbeGen
                 SetForegroundWindow(hwnd);
                 Thread.Sleep(150);
 
-                Clipboard.SetText(fullPath);
+                // Trigger standard MFC ID_FILE_OPEN (0xE101) so NcStudio UI loads CNcDoc & displays the code!
                 PostMessage(hwnd, 0x0111, (IntPtr)0xE101, IntPtr.Zero);
-                Thread.Sleep(500);
+
+                IntPtr hDlg = IntPtr.Zero;
+                for (int i = 0; i < 15; i++)
+                {
+                    Thread.Sleep(100);
+                    hDlg = FindOpenFileDialogForPid(ncPid);
+                    if (hDlg != IntPtr.Zero) break;
+                }
+
+                if (hDlg != IntPtr.Zero)
+                {
+                    IntPtr hEdit = FindFileNameEditInDialog(hDlg);
+                    if (hEdit != IntPtr.Zero)
+                    {
+                        SendMessageA(hEdit, 0x000Cu, IntPtr.Zero, fullPath); // WM_SETTEXT
+                        Thread.Sleep(80);
+                        PostMessage(hDlg, 0x0111, (IntPtr)1, IntPtr.Zero); // IDOK
+                        lblStatus.Text = "Открыто в NcStudio (проверьте и жмите Start)";
+                        return;
+                    }
+                }
+
+                // Fallback if dialog control wasn't found directly
+                Clipboard.SetText(fullPath);
+                Thread.Sleep(250);
                 SendKeys.SendWait("^v");
                 Thread.Sleep(150);
                 SendKeys.SendWait("{ENTER}");
-                lblStatus.Text = "Отправлено в NcStudio (проверьте и жмите Start)";
+                lblStatus.Text = "Отправлено в диалог NcStudio";
             }
             catch (Exception ex)
             {
@@ -1441,68 +1590,68 @@ namespace NcStudioProbeGen
             dashPen.DashStyle = DashStyle.Dash;
             Pen zeroPen = new Pen(Color.FromArgb(88, 166, 255), 2);
 
-            int cx = 165, cy = 70;
+            int cx = 169, cy = 68;
             string m = currentMode;
 
             if (m == "surf_z")
             {
-                g.FillRectangle(partBrush, cx - 80, 74, 160, 42);
-                g.DrawRectangle(partPen, cx - 80, 74, 160, 42);
-                g.DrawLine(dashPen, cx, 32, cx, 70);
-                DrawProbe(g, cx, 28);
-                DrawZero(g, zeroPen, cx, 74);
-                g.DrawString("Вид сбоку: Z- вниз до Z0", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx - 72, 8);
+                g.FillRectangle(partBrush, cx - 80, 72, 160, 42);
+                g.DrawRectangle(partPen, cx - 80, 72, 160, 42);
+                g.DrawLine(dashPen, cx, 30, cx, 68);
+                DrawProbe(g, cx, 26);
+                DrawZero(g, zeroPen, cx, 72);
+                g.DrawString("Вид сбоку: Z- вниз до Z0", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx - 72, 6);
             }
             else if (m == "align_zx" || m == "align_zy")
             {
-                g.FillRectangle(partBrush, cx - 90, 76, 180, 38);
-                g.DrawRectangle(partPen, cx - 90, 76, 180, 38);
-                g.DrawLine(dashPen, cx - 55, 34, cx - 55, 72);
-                g.DrawLine(dashPen, cx - 55, 34, cx + 55, 34);
-                g.DrawLine(dashPen, cx + 55, 34, cx + 55, 72);
-                DrawProbe(g, cx - 55, 34);
-                g.DrawString("1 (Z=0)", new Font("Segoe UI", 7.8F, FontStyle.Bold), Brushes.White, cx - 84, 16);
-                g.DrawString("2 (Перепад Z)", new Font("Segoe UI", 7.8F, FontStyle.Bold), Brushes.Gold, cx + 18, 16);
+                g.FillRectangle(partBrush, cx - 90, 74, 180, 38);
+                g.DrawRectangle(partPen, cx - 90, 74, 180, 38);
+                g.DrawLine(dashPen, cx - 55, 32, cx - 55, 70);
+                g.DrawLine(dashPen, cx - 55, 32, cx + 55, 32);
+                g.DrawLine(dashPen, cx + 55, 32, cx + 55, 70);
+                DrawProbe(g, cx - 55, 32);
+                g.DrawString("1 (Z=0)", new Font("Segoe UI", 7.8F, FontStyle.Bold), Brushes.White, cx - 84, 14);
+                g.DrawString("2 (Перепад Z)", new Font("Segoe UI", 7.8F, FontStyle.Bold), Brushes.Gold, cx + 18, 14);
             }
-            else if (m == "edge_xp") { g.FillRectangle(partBrush, cx, 20, 100, 98); g.DrawRectangle(partPen, cx, 20, 100, 98); g.DrawLine(dashPen, cx - 55, cy, cx - 6, cy); DrawProbe(g, cx - 55, cy); DrawZero(g, zeroPen, cx, cy); }
-            else if (m == "edge_xm") { g.FillRectangle(partBrush, cx - 100, 20, 100, 98); g.DrawRectangle(partPen, cx - 100, 20, 100, 98); g.DrawLine(dashPen, cx + 55, cy, cx + 6, cy); DrawProbe(g, cx + 55, cy); DrawZero(g, zeroPen, cx, cy); }
-            else if (m == "edge_yp") { g.FillRectangle(partBrush, cx - 60, 14, 120, 56); g.DrawRectangle(partPen, cx - 60, 14, 120, 56); g.DrawLine(dashPen, cx, cy + 48, cx, cy + 6); DrawProbe(g, cx, cy + 48); DrawZero(g, zeroPen, cx, cy); }
+            else if (m == "edge_xp") { g.FillRectangle(partBrush, cx, 18, 100, 96); g.DrawRectangle(partPen, cx, 18, 100, 96); g.DrawLine(dashPen, cx - 55, cy, cx - 6, cy); DrawProbe(g, cx - 55, cy); DrawZero(g, zeroPen, cx, cy); }
+            else if (m == "edge_xm") { g.FillRectangle(partBrush, cx - 100, 18, 100, 96); g.DrawRectangle(partPen, cx - 100, 18, 100, 96); g.DrawLine(dashPen, cx + 55, cy, cx + 6, cy); DrawProbe(g, cx + 55, cy); DrawZero(g, zeroPen, cx, cy); }
+            else if (m == "edge_yp") { g.FillRectangle(partBrush, cx - 60, 12, 120, 56); g.DrawRectangle(partPen, cx - 60, 12, 120, 56); g.DrawLine(dashPen, cx, cy + 48, cx, cy + 6); DrawProbe(g, cx, cy + 48); DrawZero(g, zeroPen, cx, cy); }
             else if (m == "edge_ym") { g.FillRectangle(partBrush, cx - 60, cy, 120, 56); g.DrawRectangle(partPen, cx - 60, cy, 120, 56); g.DrawLine(dashPen, cx, cy - 48, cx, cy - 6); DrawProbe(g, cx, cy - 48); DrawZero(g, zeroPen, cx, cy); }
             else if (m.StartsWith("oc_"))
             {
                 g.FillRectangle(partBrush, cx - 55, cy - 38, 110, 76); g.DrawRectangle(partPen, cx - 55, cy - 38, 110, 76);
-                if (m == "oc_xm_ym") { DrawProbe(g, cx - 80, cy + 50); DrawZero(g, zeroPen, cx - 55, cy + 38); }
-                if (m == "oc_xm_yp") { DrawProbe(g, cx - 80, cy - 50); DrawZero(g, zeroPen, cx - 55, cy - 38); }
-                if (m == "oc_xp_ym") { DrawProbe(g, cx + 80, cy + 50); DrawZero(g, zeroPen, cx + 55, cy + 38); }
-                if (m == "oc_xp_yp") { DrawProbe(g, cx + 80, cy - 50); DrawZero(g, zeroPen, cx + 55, cy - 38); }
+                if (m == "oc_xm_ym") { DrawProbe(g, cx - 80, cy + 48); DrawZero(g, zeroPen, cx - 55, cy + 38); }
+                if (m == "oc_xm_yp") { DrawProbe(g, cx - 80, cy - 48); DrawZero(g, zeroPen, cx - 55, cy - 38); }
+                if (m == "oc_xp_ym") { DrawProbe(g, cx + 80, cy + 48); DrawZero(g, zeroPen, cx + 55, cy + 38); }
+                if (m == "oc_xp_yp") { DrawProbe(g, cx + 80, cy - 48); DrawZero(g, zeroPen, cx + 55, cy - 38); }
             }
             else if (m.StartsWith("ic_"))
             {
-                g.FillRectangle(partBrush, cx - 80, 12, 160, 112); g.DrawRectangle(partPen, cx - 80, 12, 160, 112);
-                g.FillRectangle(bgBrush, cx - 58, 28, 116, 80); g.DrawRectangle(partPen, cx - 58, 28, 116, 80);
-                if (m == "ic_xm_ym") { DrawProbe(g, cx - 34, cy + 20); DrawZero(g, zeroPen, cx - 58, cy + 38); }
+                g.FillRectangle(partBrush, cx - 80, 10, 160, 110); g.DrawRectangle(partPen, cx - 80, 10, 160, 110);
+                g.FillRectangle(bgBrush, cx - 58, 26, 116, 78); g.DrawRectangle(partPen, cx - 58, 26, 116, 78);
+                if (m == "ic_xm_ym") { DrawProbe(g, cx - 34, cy + 18); DrawZero(g, zeroPen, cx - 58, cy + 36); }
                 if (m == "ic_xm_yp") { DrawProbe(g, cx - 34, cy - 20); DrawZero(g, zeroPen, cx - 58, cy - 42); }
-                if (m == "ic_xp_ym") { DrawProbe(g, cx + 34, cy + 20); DrawZero(g, zeroPen, cx + 58, cy + 38); }
+                if (m == "ic_xp_ym") { DrawProbe(g, cx + 34, cy + 18); DrawZero(g, zeroPen, cx + 58, cy + 36); }
                 if (m == "ic_xp_yp") { DrawProbe(g, cx + 34, cy - 20); DrawZero(g, zeroPen, cx + 58, cy - 42); }
             }
             else if (m == "in_xy")
             {
-                g.FillRectangle(partBrush, cx - 75, 14, 150, 110); g.DrawRectangle(partPen, cx - 75, 14, 150, 110);
+                g.FillRectangle(partBrush, cx - 75, 12, 150, 108); g.DrawRectangle(partPen, cx - 75, 12, 150, 108);
                 g.FillEllipse(bgBrush, cx - 40, cy - 40, 80, 80); g.DrawEllipse(partPen, cx - 40, cy - 40, 80, 80);
                 g.DrawLine(dashPen, cx - 36, cy, cx + 36, cy); g.DrawLine(dashPen, cx, cy - 36, cx, cy + 36);
                 DrawProbe(g, cx, cy); DrawZero(g, zeroPen, cx, cy);
             }
             else if (m == "in_x" || m == "meas_x")
             {
-                g.FillRectangle(partBrush, cx - 85, 18, 170, 100); g.DrawRectangle(partPen, cx - 85, 18, 170, 100);
-                g.FillRectangle(bgBrush, cx - 45, 18, 90, 100); g.DrawRectangle(partPen, cx - 45, 18, 90, 100);
+                g.FillRectangle(partBrush, cx - 85, 16, 170, 98); g.DrawRectangle(partPen, cx - 85, 16, 170, 98);
+                g.FillRectangle(bgBrush, cx - 45, 16, 90, 98); g.DrawRectangle(partPen, cx - 45, 16, 90, 98);
                 g.DrawLine(dashPen, cx - 40, cy, cx + 40, cy); DrawProbe(g, cx, cy);
                 if (m == "in_x") DrawZero(g, zeroPen, cx, cy);
                 else g.DrawString("<-- D / Width -->", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx - 44, cy - 24);
             }
             else if (m == "in_y" || m == "meas_y")
             {
-                g.FillRectangle(partBrush, cx - 85, 18, 170, 100); g.DrawRectangle(partPen, cx - 85, 18, 170, 100);
+                g.FillRectangle(partBrush, cx - 85, 16, 170, 98); g.DrawRectangle(partPen, cx - 85, 16, 170, 98);
                 g.FillRectangle(bgBrush, cx - 85, cy - 30, 170, 60); g.DrawRectangle(partPen, cx - 85, cy - 30, 170, 60);
                 g.DrawLine(dashPen, cx, cy - 26, cx, cy + 26); DrawProbe(g, cx, cy);
                 if (m == "in_y") DrawZero(g, zeroPen, cx, cy);
@@ -1510,7 +1659,7 @@ namespace NcStudioProbeGen
             }
             else if (m == "circ_3pt_yp" || m == "circ_3pt_ym")
             {
-                g.FillRectangle(partBrush, cx - 75, 12, 150, 112); g.DrawRectangle(partPen, cx - 75, 12, 150, 112);
+                g.FillRectangle(partBrush, cx - 75, 10, 150, 110); g.DrawRectangle(partPen, cx - 75, 10, 150, 110);
                 g.FillEllipse(bgBrush, cx - 44, cy - 44, 88, 88); g.DrawEllipse(partPen, cx - 44, cy - 44, 88, 88);
                 int py = (m == "circ_3pt_yp") ? cy + 14 : cy - 14;
                 int yEnd = (m == "circ_3pt_yp") ? cy - 42 : cy + 42;
@@ -1520,23 +1669,23 @@ namespace NcStudioProbeGen
             }
             else if (m == "align_yp")
             {
-                g.FillRectangle(partBrush, cx - 90, 16, 180, 46); g.DrawRectangle(partPen, cx - 90, 16, 180, 46);
-                g.DrawLine(dashPen, cx - 55, 100, cx - 55, 64);
-                g.DrawLine(dashPen, cx - 55, 100, cx + 55, 100);
-                g.DrawLine(dashPen, cx + 55, 100, cx + 55, 64);
-                DrawProbe(g, cx - 55, 100);
-                g.DrawString("1", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.White, cx - 68, 68);
-                g.DrawString("2", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx + 60, 68);
+                g.FillRectangle(partBrush, cx - 90, 14, 180, 46); g.DrawRectangle(partPen, cx - 90, 14, 180, 46);
+                g.DrawLine(dashPen, cx - 55, 98, cx - 55, 62);
+                g.DrawLine(dashPen, cx - 55, 98, cx + 55, 98);
+                g.DrawLine(dashPen, cx + 55, 98, cx + 55, 62);
+                DrawProbe(g, cx - 55, 98);
+                g.DrawString("1", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.White, cx - 68, 66);
+                g.DrawString("2", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx + 60, 66);
             }
             else if (m == "align_xp")
             {
-                g.FillRectangle(partBrush, cx + 10, 14, 80, 104); g.DrawRectangle(partPen, cx + 10, 14, 80, 104);
-                g.DrawLine(dashPen, cx - 40, 98, cx + 8, 98);
-                g.DrawLine(dashPen, cx - 40, 98, cx - 40, 34);
-                g.DrawLine(dashPen, cx - 40, 34, cx + 8, 34);
-                DrawProbe(g, cx - 40, 98);
-                g.DrawString("1", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.White, cx - 20, 100);
-                g.DrawString("2", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx - 20, 18);
+                g.FillRectangle(partBrush, cx + 10, 12, 80, 102); g.DrawRectangle(partPen, cx + 10, 12, 80, 102);
+                g.DrawLine(dashPen, cx - 40, 96, cx + 8, 96);
+                g.DrawLine(dashPen, cx - 40, 96, cx - 40, 32);
+                g.DrawLine(dashPen, cx - 40, 32, cx + 8, 32);
+                DrawProbe(g, cx - 40, 96);
+                g.DrawString("1", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.White, cx - 20, 98);
+                g.DrawString("2", new Font("Segoe UI", 8F, FontStyle.Bold), Brushes.Gold, cx - 20, 16);
             }
             else if (m == "out_xy")
             {
@@ -1547,7 +1696,7 @@ namespace NcStudioProbeGen
             }
             else if (m == "out_x")
             {
-                g.FillRectangle(partBrush, cx - 45, 20, 90, 96); g.DrawRectangle(partPen, cx - 45, 20, 90, 96);
+                g.FillRectangle(partBrush, cx - 45, 18, 90, 96); g.DrawRectangle(partPen, cx - 45, 18, 90, 96);
                 g.DrawLine(dashPen, cx - 78, cy, cx - 48, cy); g.DrawLine(dashPen, cx + 78, cy, cx + 48, cy);
                 DrawProbe(g, cx, cy); DrawZero(g, zeroPen, cx, cy);
             }
@@ -1558,7 +1707,7 @@ namespace NcStudioProbeGen
                 DrawProbe(g, cx, cy); DrawZero(g, zeroPen, cx, cy);
             }
 
-            g.DrawString("Красный = старт щупа, Синий крест = ноль", new Font("Segoe UI", 7.5F), Brushes.LightSlateGray, 6, 124);
+            g.DrawString("Красный = старт щупа, Синий крест = ноль", new Font("Segoe UI", 7.5F), Brushes.LightSlateGray, 6, 122);
             partBrush.Dispose(); partPen.Dispose(); bgBrush.Dispose(); dashPen.Dispose(); zeroPen.Dispose();
         }
 

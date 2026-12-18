@@ -1,5 +1,5 @@
 ' ============================================================
-' NcStudio 5.5.60 - 3D Probe Macro (XY + Z, 1.5mm Z travel safe)
+' NcStudio 5.5.60 - Probe Macro
 ' Mode: Outer Corner Back-Left (X- Y+)
 ' Signal: Port 0, Hit=1, Release=0 (Inverted input in NcStudio)
 ' ============================================================
@@ -9,10 +9,6 @@
 #4=25    ' XY slow probe speed (mm/min)
 #5=500   ' XY travel feedrate (mm/min)
 #6=2.0   ' Retract distance after touch (mm)
-#13=80   ' Z fast probe speed (mm/min, safe for 1.5mm stroke)
-#14=15   ' Z slow probe speed (mm/min)
-#16=5.0  ' Safe Z height above surface (mm)
-#17=200  ' Z travel feedrate (mm/min)
 #41=30   ' Max allowed probe stroke before M00 alarm (mm)
 
 ' Safety: stop spindle if running

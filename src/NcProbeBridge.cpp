@@ -9,30 +9,65 @@ typedef bool  (__thiscall *FnIsNcKernelIdle)(void* self);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
 typedef bool  (__thiscall *FnRunGCode)(void* self, const char* gcode, int msnType);
 typedef void  (__thiscall *FnStop)(void* self);
+typedef void  (__thiscall *FnSimulateInport)(void* self, unsigned __int64 clearMask, unsigned __int64 setMask);
+typedef bool  (__thiscall *FnIsSimulating)(void* self);
+typedef bool  (__thiscall *FnIsSimulationVersion)(void* self);
 
-static FnGetNcKernel    g_GetNcKernel    = NULL;
-static FnIsNcKernelIdle g_IsNcKernelIdle = NULL;
-static FnLoadFile       g_LoadFile       = NULL;
-static FnRunGCode       g_RunGCode       = NULL;
-static FnStop           g_Stop           = NULL;
-static volatile LONG    g_StopServer     = 0;
+static FnGetNcKernel         g_GetNcKernel         = NULL;
+static FnIsNcKernelIdle      g_IsNcKernelIdle      = NULL;
+static FnLoadFile            g_LoadFile            = NULL;
+static FnRunGCode            g_RunGCode            = NULL;
+static FnStop                g_Stop                = NULL;
+static FnSimulateInport      g_SimulateInport      = NULL;
+static FnIsSimulating        g_IsSimulating        = NULL;
+static FnIsSimulationVersion g_IsSimulationVersion = NULL;
+static volatile LONG         g_StopServer          = 0;
+
+// Track current simulated port masks (initialized from kernel polarity at first use)
+static bool             g_SimMasksInit = false;
+static unsigned __int64 g_SimClearMask = 0;
+static unsigned __int64 g_SimSetMask   = 0;
+static CRITICAL_SECTION g_SimLock;
+
+struct PulseArgs {
+    int port;
+    int hitVal;
+    int holdMs;
+    int gapMs;
+    int count;
+};
 
 static bool InitNcCoreExports()
 {
     HMODULE hCore = GetModuleHandleA("NcCore.dll");
     if (!hCore) return false;
-    g_GetNcKernel    = (FnGetNcKernel)GetProcAddress(hCore, "?GetNcKernel@@YAPAVCNcKernel@@XZ");
-    g_IsNcKernelIdle = (FnIsNcKernelIdle)GetProcAddress(hCore, "?IsNcKernelIdle@CNcKernel@@QAE_NXZ");
-    g_LoadFile       = (FnLoadFile)GetProcAddress(hCore, "?LoadFile@CNcKernel@@UAE_NPBD@Z");
-    g_RunGCode       = (FnRunGCode)GetProcAddress(hCore, "?RunGCode@CNcKernel@@QAE_NPBDW4msn_t@@@Z");
-    g_Stop           = (FnStop)GetProcAddress(hCore, "?Stop@CNcKernel@@UAEXXZ");
+    g_GetNcKernel         = (FnGetNcKernel)GetProcAddress(hCore, "?GetNcKernel@@YAPAVCNcKernel@@XZ");
+    g_IsNcKernelIdle      = (FnIsNcKernelIdle)GetProcAddress(hCore, "?IsNcKernelIdle@CNcKernel@@QAE_NXZ");
+    g_LoadFile            = (FnLoadFile)GetProcAddress(hCore, "?LoadFile@CNcKernel@@UAE_NPBD@Z");
+    g_RunGCode            = (FnRunGCode)GetProcAddress(hCore, "?RunGCode@CNcKernel@@QAE_NPBDW4msn_t@@@Z");
+    g_Stop                = (FnStop)GetProcAddress(hCore, "?Stop@CNcKernel@@UAEXXZ");
+    g_SimulateInport      = (FnSimulateInport)GetProcAddress(hCore, "?SimulateInport@CNcKernel@@QAEX_K0@Z");
+    g_IsSimulating        = (FnIsSimulating)GetProcAddress(hCore, "?IsSimulating@CNcKernel@@QAE_NXZ");
+    g_IsSimulationVersion = (FnIsSimulationVersion)GetProcAddress(hCore, "?IsSimulationVersion@CNcKernel@@QAE_NXZ");
     return (g_GetNcKernel != NULL && g_IsNcKernelIdle != NULL && g_LoadFile != NULL && g_RunGCode != NULL);
 }
 
-static int SehPing(int* outHasKernel, int* outIdle)
+static unsigned __int64 SehReadPolarity(void* k)
+{
+    __try {
+        if (!k) return 0ULL;
+        return *(const unsigned __int64*)((const unsigned char*)k + 0xAA0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0ULL;
+    }
+}
+
+static int SehPing(int* outHasKernel, int* outIdle, int* outSimu, int* outSimVer)
 {
     *outHasKernel = 0;
     *outIdle = 0;
+    *outSimu = 0;
+    *outSimVer = 0;
     __try {
         if (!g_GetNcKernel) return -1;
         void* k = g_GetNcKernel();
@@ -41,10 +76,103 @@ static int SehPing(int* outHasKernel, int* outIdle)
         if (g_IsNcKernelIdle) {
             *outIdle = g_IsNcKernelIdle(k) ? 1 : 0;
         }
+        if (g_IsSimulating) {
+            *outSimu = g_IsSimulating(k) ? 1 : 0;
+        }
+        if (g_IsSimulationVersion) {
+            *outSimVer = g_IsSimulationVersion(k) ? 1 : 0;
+        }
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -2;
     }
+}
+
+static int SehSetSimPort(int port, int val)
+{
+    if (port < 0 || port > 63) return -5;
+    __try {
+        if (!g_GetNcKernel || !g_SimulateInport) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+
+        EnterCriticalSection(&g_SimLock);
+        if (!g_SimMasksInit) {
+            unsigned __int64 pol = SehReadPolarity(k);
+            // Match Ncui.dll 10007360 initialization so other ports stay idle
+            g_SimClearMask = ~pol;
+            g_SimSetMask   = pol;
+            g_SimMasksInit = true;
+        }
+        unsigned __int64 bit = (1ULL << port);
+        if (val) {
+            g_SimClearMask &= ~bit;
+            g_SimSetMask   |= bit;
+        } else {
+            g_SimSetMask   &= ~bit;
+            g_SimClearMask |= bit;
+        }
+        g_SimulateInport(k, g_SimClearMask, g_SimSetMask);
+        LeaveCriticalSection(&g_SimLock);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        LeaveCriticalSection(&g_SimLock);
+        return -4;
+    }
+}
+
+static int SehResetSimPorts(bool toPolarity)
+{
+    __try {
+        if (!g_GetNcKernel || !g_SimulateInport) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+
+        EnterCriticalSection(&g_SimLock);
+        if (toPolarity) {
+            unsigned __int64 pol = SehReadPolarity(k);
+            g_SimClearMask = ~pol;
+            g_SimSetMask   = pol;
+        } else {
+            g_SimClearMask = 0ULL;
+            g_SimSetMask   = 0ULL;
+        }
+        g_SimMasksInit = toPolarity;
+        g_SimulateInport(k, g_SimClearMask, g_SimSetMask);
+        LeaveCriticalSection(&g_SimLock);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        LeaveCriticalSection(&g_SimLock);
+        return -4;
+    }
+}
+
+static DWORD WINAPI PulseThread(LPVOID param)
+{
+    PulseArgs* args = (PulseArgs*)param;
+    if (!args) return 0;
+    int port   = args->port;
+    int hitVal = args->hitVal ? 1 : 0;
+    int relVal = hitVal ? 0 : 1;
+    int holdMs = args->holdMs;
+    int gapMs  = args->gapMs;
+    int count  = args->count;
+    HeapFree(GetProcessHeap(), 0, args);
+
+    if (holdMs < 20) holdMs = 20;
+    if (holdMs > 10000) holdMs = 10000;
+    if (gapMs < 50) gapMs = 50;
+    if (gapMs > 10000) gapMs = 10000;
+    if (count < 1) count = 1;
+    if (count > 5) count = 5;
+
+    for (int i = 0; i < count && !g_StopServer; i++) {
+        SehSetSimPort(port, hitVal);
+        Sleep(holdMs);
+        SehSetSimPort(port, relVal);
+        if (i + 1 < count) Sleep(gapMs);
+    }
+    return 0;
 }
 
 static int SehLoadFile(const char* path)
@@ -111,13 +239,68 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
     }
 
     if (strcmp(cmd, "PING") == 0) {
-        int hk = 0, idle = 0;
-        int rc = SehPing(&hk, &idle);
+        int hk = 0, idle = 0, simu = 0, simVer = 0;
+        int rc = SehPing(&hk, &idle, &simu, &simVer);
         if (rc >= 0) {
-            _snprintf_s(resp, respSize, _TRUNCATE, "OK PONG KERNEL=%d IDLE=%d\n", hk, idle);
+            _snprintf_s(resp, respSize, _TRUNCATE, "OK PONG KERNEL=%d IDLE=%d SIMU=%d SIMVER=%d SIMIO=%d\n",
+                hk, idle, simu, simVer, (g_SimulateInport != NULL ? 1 : 0));
         } else {
             _snprintf_s(resp, respSize, _TRUNCATE, "ERR NO_NCCORE (%d)\n", rc);
         }
+        return;
+    }
+
+    if (strncmp(cmd, "SIMIO ", 6) == 0) {
+        int port = 0, val = 0;
+        if (sscanf_s(cmd + 6, "%d %d", &port, &val) != 2) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR BAD_ARGS\n");
+            return;
+        }
+        int rc = SehSetSimPort(port, val ? 1 : 0);
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK SIMIO PORT=%d VAL=%d\n", port, val ? 1 : 0);
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR SIMIO_FAIL (%d)\n", rc);
+        return;
+    }
+
+    if (strncmp(cmd, "SIMPULSE ", 9) == 0) {
+        int port = 0, hitVal = 1, holdMs = 300, count = 1, gapMs = 800;
+        int n = sscanf_s(cmd + 9, "%d %d %d %d %d", &port, &hitVal, &holdMs, &count, &gapMs);
+        if (n < 3) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR BAD_ARGS\n");
+            return;
+        }
+        PulseArgs* args = (PulseArgs*)HeapAlloc(GetProcessHeap(), 0, sizeof(PulseArgs));
+        if (!args) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR OOM\n");
+            return;
+        }
+        args->port = port;
+        args->hitVal = hitVal ? 1 : 0;
+        args->holdMs = holdMs;
+        args->count = (n >= 4) ? count : 1;
+        args->gapMs = (n >= 5) ? gapMs : 800;
+        HANDLE hTh = CreateThread(NULL, 0, PulseThread, args, 0, NULL);
+        if (hTh) {
+            CloseHandle(hTh);
+            _snprintf_s(resp, respSize, _TRUNCATE, "OK SIMPULSE\n");
+        } else {
+            HeapFree(GetProcessHeap(), 0, args);
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR THREAD_FAIL\n");
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "SIMRESET") == 0) {
+        int rc = SehResetSimPorts(true);
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK SIMRESET\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR SIMRESET_FAIL (%d)\n", rc);
+        return;
+    }
+
+    if (strcmp(cmd, "SIMOFF") == 0) {
+        int rc = SehResetSimPorts(false);
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK SIMOFF\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR SIMOFF_FAIL (%d)\n", rc);
         return;
     }
 
@@ -209,11 +392,13 @@ static DWORD WINAPI BridgeThread(LPVOID)
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID)
 {
     if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
+        InitializeCriticalSection(&g_SimLock);
         DisableThreadLibraryCalls(hModule);
         HANDLE hTh = CreateThread(NULL, 0, BridgeThread, NULL, 0, NULL);
         if (hTh) CloseHandle(hTh);
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         InterlockedExchange(&g_StopServer, 1);
+        DeleteCriticalSection(&g_SimLock);
     }
     return TRUE;
 }

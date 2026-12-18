@@ -114,9 +114,12 @@ namespace NcStudioProbeGen
         private Dictionary<string, ModeInfo> modes = new Dictionary<string, ModeInfo>();
         private Dictionary<string, Button> modeButtons = new Dictionary<string, Button>();
 
-        private Panel topBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
+        private Panel topBar, simBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
         private FlowLayoutPanel settingsFlow;
         private Button btnMiniToggle, btnBridgeConnect, btnScanOpen, btnMillOpen;
+        private Button btnSimPulse, btnSimDblPulse, btnSimHold, btnSimToggle, btnSimReset;
+        private Label lblSimState;
+        private bool simToggleActive = false;
         private CheckBox chkTopMost;
         private Label lblBridgeStatus, lblDro;
         private System.Windows.Forms.Timer droTimer;
@@ -129,7 +132,7 @@ namespace NcStudioProbeGen
         private List<ScanPoint> lastScanPoints = new List<ScanPoint>();
         private List<MeasuredFeature> lastFeatures = new List<MeasuredFeature>();
         private bool isMiniMode = false;
-        private Size fullSize = new Size(1096, 795);
+        private Size fullSize = new Size(1096, 825);
 
         private PictureBox picDiagram;
         private Label lblNote;
@@ -211,7 +214,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -297,10 +300,92 @@ namespace NcStudioProbeGen
             lblDro.Font = new Font("Consolas", 8.6F, FontStyle.Bold);
             topBar.Controls.Add(lblDro);
 
+            // DEMO SENSOR SIMULATION BAR (SimulateInport via NcProbeBridge.dll)
+            simBar = new Panel();
+            simBar.Location = new Point(10, 41);
+            simBar.Size = new Size(1062, 30);
+            simBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            simBar.BackColor = Color.FromArgb(44, 38, 28);
+            this.Controls.Add(simBar);
+
+            Label lblSimTitle = new Label();
+            lblSimTitle.Text = "ДЕМО-ЩУП (симуляция):";
+            lblSimTitle.Location = new Point(8, 7);
+            lblSimTitle.Size = new Size(156, 16);
+            lblSimTitle.ForeColor = Color.FromArgb(255, 209, 102);
+            lblSimTitle.Font = new Font("Segoe UI", 8.1F, FontStyle.Bold);
+            simBar.Controls.Add(lblSimTitle);
+
+            btnSimPulse = new Button();
+            btnSimPulse.Text = "Тык (300 мс)";
+            btnSimPulse.Location = new Point(168, 3);
+            btnSimPulse.Size = new Size(102, 24);
+            btnSimPulse.BackColor = Color.FromArgb(148, 86, 24);
+            btnSimPulse.ForeColor = Color.White;
+            btnSimPulse.FlatStyle = FlatStyle.Flat;
+            btnSimPulse.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSimPulse.Click += delegate { TriggerDemoPulse(1); };
+            simBar.Controls.Add(btnSimPulse);
+
+            btnSimDblPulse = new Button();
+            btnSimDblPulse.Text = "2-ступ. тык (G904)";
+            btnSimDblPulse.Location = new Point(276, 3);
+            btnSimDblPulse.Size = new Size(128, 24);
+            btnSimDblPulse.BackColor = Color.FromArgb(31, 92, 168);
+            btnSimDblPulse.ForeColor = Color.White;
+            btnSimDblPulse.FlatStyle = FlatStyle.Flat;
+            btnSimDblPulse.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSimDblPulse.Click += delegate { TriggerDemoPulse(2); };
+            simBar.Controls.Add(btnSimDblPulse);
+
+            btnSimHold = new Button();
+            btnSimHold.Text = "Зажать (удерж.)";
+            btnSimHold.Location = new Point(410, 3);
+            btnSimHold.Size = new Size(116, 24);
+            btnSimHold.BackColor = Color.FromArgb(106, 62, 140);
+            btnSimHold.ForeColor = Color.White;
+            btnSimHold.FlatStyle = FlatStyle.Flat;
+            btnSimHold.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSimHold.MouseDown += delegate { SetDemoSensorHold(true); };
+            btnSimHold.MouseUp += delegate { SetDemoSensorHold(false); };
+            btnSimHold.MouseLeave += delegate { if (MouseButtons == MouseButtons.Left) SetDemoSensorHold(false); };
+            simBar.Controls.Add(btnSimHold);
+
+            btnSimToggle = new Button();
+            btnSimToggle.Text = "Залип: ВЫКЛ";
+            btnSimToggle.Location = new Point(532, 3);
+            btnSimToggle.Size = new Size(118, 24);
+            btnSimToggle.BackColor = Color.FromArgb(52, 60, 76);
+            btnSimToggle.ForeColor = Color.White;
+            btnSimToggle.FlatStyle = FlatStyle.Flat;
+            btnSimToggle.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSimToggle.Click += delegate { ToggleDemoSensor(); };
+            simBar.Controls.Add(btnSimToggle);
+
+            btnSimReset = new Button();
+            btnSimReset.Text = "Сброс";
+            btnSimReset.Location = new Point(656, 3);
+            btnSimReset.Size = new Size(64, 24);
+            btnSimReset.BackColor = Color.FromArgb(75, 50, 56);
+            btnSimReset.ForeColor = Color.White;
+            btnSimReset.FlatStyle = FlatStyle.Flat;
+            btnSimReset.Font = new Font("Segoe UI", 8.0F);
+            btnSimReset.Click += delegate { ResetDemoSensor(); };
+            simBar.Controls.Add(btnSimReset);
+
+            lblSimState = new Label();
+            lblSimState.Text = "Готов (нужен DLL-мост)";
+            lblSimState.Location = new Point(728, 7);
+            lblSimState.Size = new Size(326, 16);
+            lblSimState.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblSimState.ForeColor = Color.FromArgb(200, 190, 160);
+            lblSimState.Font = new Font("Segoe UI", 8.0F);
+            simBar.Controls.Add(lblSimState);
+
             // LEFT PANEL: Mode buttons
             leftPanel = new Panel();
-            leftPanel.Location = new Point(10, 44);
-            leftPanel.Size = new Size(344, 704);
+            leftPanel.Location = new Point(10, 76);
+            leftPanel.Size = new Size(344, 702);
             leftPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             leftPanel.BackColor = Color.FromArgb(38, 43, 54);
             leftPanel.AutoScroll = true;
@@ -385,8 +470,8 @@ namespace NcStudioProbeGen
 
             // MIDDLE PANEL: Diagram + Flow Settings
             midPanel = new Panel();
-            midPanel.Location = new Point(364, 44);
-            midPanel.Size = new Size(362, 704);
+            midPanel.Location = new Point(364, 76);
+            midPanel.Size = new Size(362, 702);
             midPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             midPanel.BackColor = Color.FromArgb(38, 43, 54);
             this.Controls.Add(midPanel);
@@ -562,8 +647,8 @@ namespace NcStudioProbeGen
 
             // RIGHT PANEL: Output & Save
             rightPanel = new Panel();
-            rightPanel.Location = new Point(736, 44);
-            rightPanel.Size = new Size(336, 704);
+            rightPanel.Location = new Point(736, 76);
+            rightPanel.Size = new Size(336, 702);
             rightPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             rightPanel.BackColor = Color.FromArgb(38, 43, 54);
             this.Controls.Add(rightPanel);
@@ -660,6 +745,13 @@ namespace NcStudioProbeGen
                 btnScanOpen.Visible = false;
                 btnMillOpen.Visible = false;
                 lblBridgeStatus.Visible = false;
+                btnSimDblPulse.Visible = false;
+                btnSimHold.Visible = false;
+                btnSimToggle.Visible = false;
+                btnSimReset.Visible = false;
+                lblSimState.Visible = false;
+                btnSimPulse.Location = new Point(168, 3);
+                btnSimPulse.Size = new Size(168, 24);
                 this.Size = new Size(372, this.Height);
             }
             else
@@ -671,6 +763,13 @@ namespace NcStudioProbeGen
                 btnScanOpen.Visible = true;
                 btnMillOpen.Visible = true;
                 lblBridgeStatus.Visible = true;
+                btnSimDblPulse.Visible = true;
+                btnSimHold.Visible = true;
+                btnSimToggle.Visible = true;
+                btnSimReset.Visible = true;
+                lblSimState.Visible = true;
+                btnSimPulse.Location = new Point(168, 3);
+                btnSimPulse.Size = new Size(102, 24);
                 btnMiniToggle.Text = "Мини-панель";
                 this.Size = fullSize;
             }
@@ -1352,13 +1451,125 @@ namespace NcStudioProbeGen
             if (resp != null && resp.StartsWith("OK PONG"))
             {
                 bool idle = resp.Contains("IDLE=1");
-                lblBridgeStatus.Text = "Мост: подключен (" + (idle ? "Свободен" : "Занят") + ")";
+                bool hasSim = resp.Contains("SIMIO=1");
+                bool isSimu = resp.Contains("SIMU=1") || resp.Contains("SIMVER=1");
+                lblBridgeStatus.Text = "Мост: ОК (" + (idle ? "Своб." : "Занят") + (isSimu ? ", SIMU" : "") + ")";
                 lblBridgeStatus.ForeColor = Color.FromArgb(126, 231, 135);
+                if (!hasSim && lblSimState != null)
+                {
+                    lblSimState.Text = "Перезапустите NcStudio (старая DLL)";
+                    lblSimState.ForeColor = Color.FromArgb(255, 160, 120);
+                }
             }
             else
             {
-                lblBridgeStatus.Text = "Мост: не подключен (работает WM_COMMAND)";
+                lblBridgeStatus.Text = "Мост: не подключен";
                 lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
+            }
+        }
+
+        public int GetProbePort() { return ParsePort(); }
+        public int GetHitLogicValue() { return (cbPol.SelectedIndex == 0) ? 1 : 0; }
+
+        private bool CheckSimBridgeReady(out string errMsg)
+        {
+            errMsg = "";
+            string ping = SendPipeCmd("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                errMsg = "DLL-мост не подключен (нажмите «DLL-мост к NcStudio»)";
+                return false;
+            }
+            if (!ping.Contains("SIMIO=1"))
+            {
+                errMsg = "Перезапустите NcStudio, чтобы загрузить новую NcProbeBridge.dll!";
+                return false;
+            }
+            return true;
+        }
+
+        public void TriggerDemoPulse(int count)
+        {
+            string err;
+            if (!CheckSimBridgeReady(out err))
+            {
+                lblSimState.Text = err;
+                lblSimState.ForeColor = Color.FromArgb(255, 140, 140);
+                MessageBox.Show(err, "Демо-датчик", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            int port = ParsePort();
+            int hit = GetHitLogicValue();
+            string resp = SendPipeCmd("SIMPULSE " + port + " " + hit + " 300 " + count + " 900");
+            if (resp != null && resp.StartsWith("OK"))
+            {
+                lblSimState.Text = (count == 2)
+                    ? ("Порт " + port + ": 2-ступ. импульс (Hit=" + hit + ")")
+                    : ("Порт " + port + ": импульс 300 мс (Hit=" + hit + ")");
+                lblSimState.ForeColor = Color.FromArgb(255, 215, 110);
+            }
+            else
+            {
+                lblSimState.Text = "Ошибка: " + (resp ?? "нет ответа");
+                lblSimState.ForeColor = Color.FromArgb(255, 120, 120);
+            }
+        }
+
+        public void SetDemoSensorHold(bool hit)
+        {
+            string ping = SendPipeCmd("PING");
+            if (ping == null || !ping.Contains("SIMIO=1"))
+            {
+                if (hit)
+                {
+                    lblSimState.Text = "Нужен DLL-мост v2.1 (перезапустите NcStudio)";
+                    lblSimState.ForeColor = Color.FromArgb(255, 140, 140);
+                }
+                return;
+            }
+            int port = ParsePort();
+            int hitVal = GetHitLogicValue();
+            int val = hit ? hitVal : (hitVal == 1 ? 0 : 1);
+            SendPipeCmd("SIMIO " + port + " " + val);
+            lblSimState.Text = "Порт " + port + " = " + val + (hit ? " (КАСАНИЕ!)" : " (отпущен)");
+            lblSimState.ForeColor = hit ? Color.FromArgb(255, 110, 110) : Color.FromArgb(126, 231, 135);
+        }
+
+        private void ToggleDemoSensor()
+        {
+            string err;
+            if (!CheckSimBridgeReady(out err))
+            {
+                lblSimState.Text = err;
+                MessageBox.Show(err, "Демо-датчик", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            simToggleActive = !simToggleActive;
+            int port = ParsePort();
+            int hitVal = GetHitLogicValue();
+            int val = simToggleActive ? hitVal : (hitVal == 1 ? 0 : 1);
+            SendPipeCmd("SIMIO " + port + " " + val);
+            btnSimToggle.Text = simToggleActive ? "Залип: КАСАНИЕ!" : "Залип: ВЫКЛ";
+            btnSimToggle.BackColor = simToggleActive ? Color.FromArgb(175, 42, 42) : Color.FromArgb(52, 60, 76);
+            lblSimState.Text = "Порт " + port + " = " + val + (simToggleActive ? " (ЗАЛИП КАСАНИЕ)" : " (отпущен)");
+            lblSimState.ForeColor = simToggleActive ? Color.FromArgb(255, 110, 110) : Color.FromArgb(126, 231, 135);
+        }
+
+        public void ResetDemoSensor()
+        {
+            simToggleActive = false;
+            btnSimToggle.Text = "Залип: ВЫКЛ";
+            btnSimToggle.BackColor = Color.FromArgb(52, 60, 76);
+            string resp = SendPipeCmd("SIMRESET");
+            if (resp != null && resp.StartsWith("OK"))
+            {
+                lblSimState.Text = "Входы сброшены к полярности";
+                lblSimState.ForeColor = Color.FromArgb(126, 231, 135);
+            }
+            else
+            {
+                lblSimState.Text = "Сброс: нет ответа DLL-моста";
+                lblSimState.ForeColor = Color.FromArgb(255, 160, 120);
             }
         }
 
@@ -2616,10 +2827,48 @@ namespace NcStudioProbeGen
 
             gbGrid.Controls.AddRange(new Control[] { btnGridStart, btnGridStop, lblProgress });
 
+            // === Demo Sensor Bar in ScanForm ===
+            Panel pnlScanSim = new Panel();
+            pnlScanSim.Location = new Point(12, 252);
+            pnlScanSim.Size = new Size(750, 28);
+            pnlScanSim.BackColor = Color.FromArgb(44, 38, 28);
+            this.Controls.Add(pnlScanSim);
+
+            Label lScanSim = new Label();
+            lScanSim.Text = "ДЕМО-ЩУП (симуляция):";
+            lScanSim.Location = new Point(8, 6);
+            lScanSim.Size = new Size(158, 16);
+            lScanSim.ForeColor = Color.FromArgb(255, 209, 102);
+            lScanSim.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            pnlScanSim.Controls.Add(lScanSim);
+
+            Button bSim1 = MakeCompassBtn("Тык (300 мс)", 170, 2, 108, 24, Color.FromArgb(148, 86, 24));
+            bSim1.Click += delegate { main.TriggerDemoPulse(1); };
+
+            Button bSim2 = MakeCompassBtn("2-ступ. тык (G904)", 284, 2, 138, 24, Color.FromArgb(31, 92, 168));
+            bSim2.Click += delegate { main.TriggerDemoPulse(2); };
+
+            Button bSimH = MakeCompassBtn("Зажать (удерж.)", 428, 2, 126, 24, Color.FromArgb(106, 62, 140));
+            bSimH.MouseDown += delegate { main.SetDemoSensorHold(true); };
+            bSimH.MouseUp += delegate { main.SetDemoSensorHold(false); };
+            bSimH.MouseLeave += delegate { if (MouseButtons == MouseButtons.Left) main.SetDemoSensorHold(false); };
+
+            Button bSimR = MakeCompassBtn("Сброс", 560, 2, 74, 24, Color.FromArgb(75, 50, 56));
+            bSimR.Click += delegate { main.ResetDemoSensor(); };
+
+            Label lSimHint = new Label();
+            lSimHint.Text = "жми во время движения";
+            lSimHint.Location = new Point(640, 6);
+            lSimHint.Size = new Size(106, 16);
+            lSimHint.ForeColor = Color.FromArgb(180, 175, 155);
+            lSimHint.Font = new Font("Segoe UI", 7.4F);
+
+            pnlScanSim.Controls.AddRange(new Control[] { bSim1, bSim2, bSimH, bSimR, lSimHint });
+
             // === Points Table (ListView) ===
             lvPoints = new ListView();
-            lvPoints.Location = new Point(12, 254);
-            lvPoints.Size = new Size(750, 296);
+            lvPoints.Location = new Point(12, 285);
+            lvPoints.Size = new Size(750, 265);
             lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             lvPoints.View = View.Details;
             lvPoints.FullRowSelect = true;

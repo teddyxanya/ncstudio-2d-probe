@@ -215,7 +215,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2.3";
             this.Size = fullSize;
             this.MinimumSize = new Size(365, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1744,6 +1744,23 @@ namespace NcStudioProbeGen
             }
         }
 
+        public string ExplainRunError(string resp)
+        {
+            if (resp == null || resp.Length == 0) return "нет связи с DLL-мостом";
+            if (resp.Contains("ERR BUSY"))
+            {
+                if (resp.Contains("PARSE=0")) return "парсер G-кода ещё занят (повторите через секунду)";
+                return "станок занят или на паузе (проверьте/Reset в NcStudio)";
+            }
+            if (resp.Contains("RUN_FAIL (0)"))
+            {
+                if (resp.Contains("PARSE=0")) return "парсер G-кода NcStudio занят";
+                if (resp.Contains("MS=03")) return "запрещённый режим NcStudio (выключите Симуляцию/Home)";
+                return "NcStudio отклонила старт (нажмите Reset / выйдите из паузы/Симуляции) [" + resp + "]";
+            }
+            return resp;
+        }
+
         private void BtnRunDll_Click(object sender, EventArgs e)
         {
             SaveSettings();
@@ -1758,7 +1775,7 @@ namespace NcStudioProbeGen
 
             string escaped = tbCode.Text.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = SendPipeCmd("RUN " + escaped);
-            lblStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: поиск запущен!" : ("DLL ошибка: " + (resp ?? "нет ответа"));
+            lblStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: поиск запущен!" : ("DLL ошибка: " + ExplainRunError(resp));
             RefreshBridgeStatusQuiet();
         }
 
@@ -3398,16 +3415,21 @@ namespace NcStudioProbeGen
             errMsg = "";
             string escaped = gcode.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = null;
-            for (int r = 0; r < 6; r++)
+            for (int r = 0; r < 8; r++)
             {
                 if (scanStopRequested) { errMsg = "Остановлено"; return false; }
                 resp = main.SendPipe("RUN " + escaped);
                 if (resp != null && resp.StartsWith("OK")) break;
+                if (resp != null && (resp.Contains("ERR BUSY") || resp.Contains("PARSE=0") || resp.Contains("RUN_FAIL (0)")))
+                {
+                    Thread.Sleep(200);
+                    continue;
+                }
                 Thread.Sleep(150);
             }
             if (resp == null || !resp.StartsWith("OK"))
             {
-                errMsg = "Ошибка RUN: " + (resp ?? "нет связи с DLL-мостом");
+                errMsg = "Ошибка RUN: " + main.ExplainRunError(resp);
                 return false;
             }
 
@@ -5530,7 +5552,7 @@ namespace NcStudioProbeGen
 
             string escaped = tbMillCode.Text.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = main.SendPipe("RUN " + escaped);
-            lblMillStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: фрезеровка запущена!" : ("DLL ошибка: " + (resp ?? "нет ответа"));
+            lblMillStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: фрезеровка запущена!" : ("DLL ошибка: " + main.ExplainRunError(resp));
         }
     }
 }

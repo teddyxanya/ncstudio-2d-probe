@@ -14,6 +14,8 @@ typedef bool  (__cdecl *FnKernelHook)(void* ctx, void* kernel, int eventType, lo
 
 typedef void* (__cdecl *FnGetNcKernel)();
 typedef bool  (__thiscall *FnIsNcKernelIdle)(void* self);
+typedef bool  (__thiscall *FnIsParseEngineIdle)(void* self);
+typedef unsigned int (__thiscall *FnGetModestate)(void* self);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
 typedef bool  (__thiscall *FnRunGCode)(void* self, const char* gcode, int msnType);
 typedef void  (__thiscall *FnStop)(void* self);
@@ -27,6 +29,8 @@ typedef bool  (__thiscall *FnReleaseNcKernelHook)(void* self, FnKernelHook fn);
 
 static FnGetNcKernel         g_GetNcKernel         = NULL;
 static FnIsNcKernelIdle      g_IsNcKernelIdle      = NULL;
+static FnIsParseEngineIdle   g_IsParseEngineIdle   = NULL;
+static FnGetModestate        g_GetModestate        = NULL;
 static FnLoadFile            g_LoadFile            = NULL;
 static FnRunGCode            g_RunGCode            = NULL;
 static FnStop                g_Stop                = NULL;
@@ -71,6 +75,8 @@ static bool InitNcCoreExports()
     if (!hCore) return false;
     g_GetNcKernel         = (FnGetNcKernel)GetProcAddress(hCore, "?GetNcKernel@@YAPAVCNcKernel@@XZ");
     g_IsNcKernelIdle      = (FnIsNcKernelIdle)GetProcAddress(hCore, "?IsNcKernelIdle@CNcKernel@@QAE_NXZ");
+    g_IsParseEngineIdle   = (FnIsParseEngineIdle)GetProcAddress(hCore, "?IsParseEngineIdle@CNcKernel@@QAE_NXZ");
+    g_GetModestate        = (FnGetModestate)GetProcAddress(hCore, "?GetModestate@CNcKernel@@QAE?AW4ms_t@@XZ");
     g_LoadFile            = (FnLoadFile)GetProcAddress(hCore, "?LoadFile@CNcKernel@@UAE_NPBD@Z");
     g_RunGCode            = (FnRunGCode)GetProcAddress(hCore, "?RunGCode@CNcKernel@@QAE_NPBDW4msn_t@@@Z");
     g_Stop                = (FnStop)GetProcAddress(hCore, "?Stop@CNcKernel@@UAEXXZ");
@@ -160,19 +166,31 @@ static unsigned __int64 SehReadPolarity(void* k)
     }
 }
 
-static int SehPing(int* outHasKernel, int* outIdle, int* outSimu, int* outSimVer)
+static int SehPing(int* outHasKernel, int* outIdle, int* outSimu, int* outSimVer, unsigned int* outMs, int* outParseIdle)
 {
     *outHasKernel = 0;
     *outIdle = 0;
     *outSimu = 0;
     *outSimVer = 0;
+    *outMs = 0;
+    *outParseIdle = 1;
     __try {
         if (!g_GetNcKernel) return -1;
         void* k = g_GetNcKernel();
         if (!k) return 0;
         *outHasKernel = 1;
+        int kIdle = 1;
         if (g_IsNcKernelIdle) {
-            *outIdle = g_IsNcKernelIdle(k) ? 1 : 0;
+            kIdle = g_IsNcKernelIdle(k) ? 1 : 0;
+        }
+        int pIdle = 1;
+        if (g_IsParseEngineIdle) {
+            pIdle = g_IsParseEngineIdle(k) ? 1 : 0;
+        }
+        *outParseIdle = pIdle;
+        *outIdle = (kIdle && pIdle) ? 1 : 0;
+        if (g_GetModestate) {
+            *outMs = g_GetModestate(k);
         }
         if (g_IsSimulating) {
             *outSimu = g_IsSimulating(k) ? 1 : 0;
@@ -286,13 +304,27 @@ static int SehLoadFile(const char* path)
     }
 }
 
-static int SehRunGCode(const char* gcode)
+static int SehRunGCode(const char* gcode, unsigned int* outMs, int* outParseIdle)
 {
+    *outMs = 0;
+    *outParseIdle = 1;
     __try {
         if (!g_GetNcKernel || !g_RunGCode) return -1;
         void* k = g_GetNcKernel();
         if (!k) return -2;
+
+        // Wait up to 400ms if kernel or parse engine is still finishing previous move
+        for (int i = 0; i < 10; i++) {
+            bool kIdle = (!g_IsNcKernelIdle) || g_IsNcKernelIdle(k);
+            bool pIdle = (!g_IsParseEngineIdle) || g_IsParseEngineIdle(k);
+            *outParseIdle = pIdle ? 1 : 0;
+            if (kIdle && pIdle) break;
+            Sleep(40);
+        }
+
+        if (g_GetModestate) *outMs = g_GetModestate(k);
         if (g_IsNcKernelIdle && !g_IsNcKernelIdle(k)) return -3; // BUSY
+        if (g_IsParseEngineIdle && !g_IsParseEngineIdle(k)) { *outParseIdle = 0; return -3; } // PARSE BUSY
         return g_RunGCode(k, gcode, 0) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -4;
@@ -338,17 +370,19 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
 
     if (strcmp(cmd, "PING") == 0) {
         SehTryInstallHook();
-        int hk = 0, idle = 0, simu = 0, simVer = 0;
-        int rc = SehPing(&hk, &idle, &simu, &simVer);
+        int hk = 0, idle = 0, simu = 0, simVer = 0, parseIdle = 1;
+        unsigned int ms = 0;
+        int rc = SehPing(&hk, &idle, &simu, &simVer, &ms, &parseIdle);
         if (rc >= 0) {
             _snprintf_s(resp, respSize, _TRUNCATE,
-                "OK PONG KERNEL=%d IDLE=%d SIMU=%d SIMVER=%d SIMIO=%d HOOK=%d EVT=%ld LAST=%ld WCS=%d\n",
+                "OK PONG KERNEL=%d IDLE=%d SIMU=%d SIMVER=%d SIMIO=%d HOOK=%d EVT=%ld LAST=%ld WCS=%d MS=%04X PARSE=%d\n",
                 hk, idle, simu, simVer,
                 (g_SimulateInport != NULL ? 1 : 0),
                 (g_HookInstalled ? 1 : 0),
                 g_HookEvents,
                 g_LastHookEvent,
-                (g_SetWorkcoor != NULL ? 1 : 0));
+                (g_SetWorkcoor != NULL ? 1 : 0),
+                ms, parseIdle);
         } else {
             _snprintf_s(resp, respSize, _TRUNCATE, "ERR NO_NCCORE (%d)\n", rc);
         }
@@ -448,11 +482,13 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
             return;
         }
         DecodeEscaped(cmd + 4, gcodeBuf, 65536);
-        int rc = SehRunGCode(gcodeBuf);
+        unsigned int ms = 0;
+        int parseIdle = 1;
+        int rc = SehRunGCode(gcodeBuf, &ms, &parseIdle);
         HeapFree(GetProcessHeap(), 0, gcodeBuf);
         if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK STARTED\n");
-        else if (rc == -3) _snprintf_s(resp, respSize, _TRUNCATE, "ERR BUSY\n");
-        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR RUN_FAIL (%d)\n", rc);
+        else if (rc == -3) _snprintf_s(resp, respSize, _TRUNCATE, "ERR BUSY MS=%04X PARSE=%d\n", ms, parseIdle);
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR RUN_FAIL (%d) MS=%04X PARSE=%d\n", rc, ms, parseIdle);
         return;
     }
 

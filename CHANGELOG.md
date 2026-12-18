@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.2.3 — 2026-12-18
+- **Диагностика и исправление `ERR RUN_FAIL (0)`:** по дизассемблеру `NcCore.dll::CNcKernel::RunGCode` (`0x100071F0`) установлено, что `false (0)` возвращается в 3 случаях: станок не в состоянии Idle (`state != 1`), парсер G-кода ещё занят (`IsParseEngineIdle() == false`) или запрещённый режим (`modestate & 0xFF00 == 0x300`).
+- В `src/NcProbeBridge.cpp` добавлены проверки `IsParseEngineIdle` и `GetModestate`, ожидание освобождения до `400 мс` перед `RunGCode` и возврат `MS=%04X PARSE=%d` в `PING` / ошибках `RUN` (сама `NcProbeBridge.dll` сейчас занята запущенной `NcStudio.exe`, пересоберётся после её закрытия).
+- В `src/ProbeGenerator.cs` добавлена расшифровка `ExplainRunError` на русский язык и авто-повторы при `ERR BUSY` / `PARSE=0` / `RUN_FAIL (0)` в `ScanForm.RunAndWaitIdle`. Пересобран `NcStudio_Probe_Generator.exe` (`x86`, `163 840` байт).
+
 ## v2.2.2 — 2026-12-18
 - Пересобрана `NcProbeBridge.dll` (`x86 /MT`, `139 776` байт) с переиспользованием канала Named Pipe (`hPipe`) из v2.2.1 (устраняет гонку подключений на стороне DLL).
 - Проверено сквозное соблюдение настройки полярности сигнала (`cbPol`: `Касание=1/Отпуск=0` или `Касание=0/Отпуск=1`) во всех путях: генератор G-кода, `BuildSingleTouchAxisCode`, `BuildSingleTouchZCode`, демо-кнопки (`Тык`, `2-ступ.`, `Зажать`, `Залип`) и `Авто-тык` в `ScanForm`.

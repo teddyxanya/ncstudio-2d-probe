@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.1.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.2.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -3808,6 +3808,7 @@ namespace NcStudioProbeGen
 
             RefreshFeatureSummary();
             RefreshTable();
+            main.UpdateLastScanData(points, features);
         }
 
         private void RefreshFeatureSummary()
@@ -4280,6 +4281,7 @@ namespace NcStudioProbeGen
                             int curIdx = done;
                             this.BeginInvoke((MethodInvoker)delegate {
                                 lblProgress.Text = "Точка " + curIdx + " / " + total;
+                                main.SetLiveActivity("▶ КИМ: Сетка Z " + curIdx + "/" + total + " (жду датчик!)", Color.FromArgb(255, 209, 102));
                             });
 
                             string gProbe = main.BuildSingleTouchZCode(tx, ty, true);
@@ -4310,9 +4312,21 @@ namespace NcStudioProbeGen
                     this.BeginInvoke((MethodInvoker)delegate {
                         isScanning = false;
                         SetCompassEnabled(true);
-                        if (scanStopRequested) lblProgress.Text = "Остановлено (" + done + "/" + total + ")";
-                        else if (finErr.Length > 0) lblProgress.Text = "Сбой на " + done + "/" + total + ": " + finErr;
-                        else lblProgress.Text = "Готово (" + done + " т.)";
+                        if (scanStopRequested)
+                        {
+                            lblProgress.Text = "Остановлено (" + done + "/" + total + ")";
+                            main.SetLiveActivity("■ КИМ: Сетка Z остановлена (" + done + "/" + total + ")", Color.FromArgb(255, 110, 110));
+                        }
+                        else if (finErr.Length > 0)
+                        {
+                            lblProgress.Text = "Сбой на " + done + "/" + total + ": " + finErr;
+                            main.SetLiveActivity("⚠ КИМ: Сетка Z сбой — " + finErr, Color.FromArgb(255, 110, 110));
+                        }
+                        else
+                        {
+                            lblProgress.Text = "Готово (" + done + " т.)";
+                            main.SetLiveActivity("● КИМ: Сетка Z готова (" + done + " т.)", Color.FromArgb(126, 231, 135));
+                        }
                     });
                 }
             });
@@ -6161,6 +6175,7 @@ namespace NcStudioProbeGen
                 sb.AppendLine("G04 P2500");
             }
             sb.AppendLine("G00 Z" + FmtM(safeZ));
+            trackZ = safeZ;
 
             int op = cbOp.SelectedIndex;
             if (op == 0) GenerateChamfer(sb, baseX, baseY, zTop, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, safeZ, appZ);
@@ -6252,7 +6267,21 @@ namespace NcStudioProbeGen
             }
         }
 
-        private void EmitPartCirclePreview(double cx0, double cy0, double r, int steps)
+        private void EmitRapidZ(StringBuilder sb, double cx, double cy, double tz)
+        {
+            sb.AppendLine("G00 Z" + FmtM(tz));
+            previewSegs.Add(new ToolpathSeg(cx, cy, trackZ, cx, cy, tz, 0));
+            trackZ = tz;
+        }
+
+        private void EmitCutZ(StringBuilder sb, double cx, double cy, double tz, double feed, int visKind)
+        {
+            sb.AppendLine("G01 Z" + FmtM(tz) + " F" + FmtM(feed));
+            previewSegs.Add(new ToolpathSeg(cx, cy, trackZ, cx, cy, tz, visKind));
+            trackZ = tz;
+        }
+
+        private void EmitPartCirclePreview(double cx0, double cy0, double r, int steps, double zLevel)
         {
             double px = cx0 + r, py = cy0;
             for (int i = 1; i <= steps; i++)
@@ -6260,15 +6289,15 @@ namespace NcStudioProbeGen
                 double a = (2.0 * Math.PI * i) / steps;
                 double nx = cx0 + r * Math.Cos(a);
                 double ny = cy0 + r * Math.Sin(a);
-                previewSegs.Add(new ToolpathSeg(px, py, nx, ny, 2));
+                previewSegs.Add(new ToolpathSeg(px, py, zLevel, nx, ny, zLevel, 2));
                 px = nx; py = ny;
             }
         }
 
-        private void ExecuteClosedPolyWithStrategy(StringBuilder sb, List<PointF> poly, double zTop, double zCut, double appZ, double feedXY, double feedZ, double feedEntry, double leadSize, double rampDeg, double overlap, int entryZ, int leadType, bool ccwDir, ref double curX, ref double curY)
+        private void ExecuteClosedPolyWithStrategy(StringBuilder sb, List<PointF> poly, double zTop, double zCut, double appZ, double feedXY, double feedZ, double feedEntry, double leadSize, double rampDeg, double overlap, int entryZ, int leadType, bool ccwDir, bool isInternal, ref double curX, ref double curY)
         {
             if (poly.Count < 3) return;
-            // Ensure poly signed area matches desired ccwDir
+            // Ensure poly signed area matches desired ccwDir while KEEPING poly[0] fixed (e.g. pocket edge midpoint!)
             double area2 = 0.0;
             for (int i = 0; i < poly.Count; i++)
             {
@@ -6277,7 +6306,7 @@ namespace NcStudioProbeGen
             }
             if ((ccwDir && area2 < 0) || (!ccwDir && area2 > 0))
             {
-                poly.Reverse();
+                poly.Reverse(1, poly.Count - 1);
             }
 
             PointF p0 = poly[0];
@@ -6285,10 +6314,11 @@ namespace NcStudioProbeGen
             double dx = p1.X - p0.X, dy = p1.Y - p0.Y;
             double segLen = Math.Max(1e-6, Math.Sqrt(dx * dx + dy * dy));
             double tx = dx / segLen, ty = dy / segLen;
-            // Outward normal for lead-in depends on internal vs external; wait - let's use straight back-extension if leadType==1, or perpendicular arc
-            // Perpendicular away from cut direction: if CCW, right normal = (ty, -tx)
-            double outNx = ccwDir ? ty : -ty;
-            double outNy = ccwDir ? -tx : tx;
+            // Free-space normal: ALWAYS points INTO pocket when isInternal, and AWAY from part when external!
+            double inNx = ccwDir ? -ty : ty;
+            double inNy = ccwDir ? tx : -tx;
+            double freeNx = isInternal ? inNx : -inNx;
+            double freeNy = isInternal ? inNy : -inNy;
 
             if (leadType == 2)
             {
@@ -6296,40 +6326,45 @@ namespace NcStudioProbeGen
             }
             else
             {
-                double sx = p0.X - tx * leadSize + (leadType == 0 ? outNx * (leadSize * 0.5) : 0.0);
-                double sy = p0.Y - ty * leadSize + (leadType == 0 ? outNy * (leadSize * 0.5) : 0.0);
+                double sx = p0.X - tx * leadSize + (leadType == 0 ? freeNx * (leadSize * 0.5) : freeNx * (leadSize * 0.35));
+                double sy = p0.Y - ty * leadSize + (leadType == 0 ? freeNy * (leadSize * 0.5) : freeNy * (leadSize * 0.35));
                 EmitRapidXY(sb, ref curX, ref curY, sx, sy);
             }
 
-            sb.AppendLine("G00 Z" + FmtM(appZ));
+            EmitRapidZ(sb, curX, curY, appZ);
             if (entryZ == 0)
             {
-                sb.AppendLine("G01 Z" + FmtM(zCut) + " F" + FmtM(feedZ));
+                EmitCutZ(sb, curX, curY, zCut, feedZ, 3);
                 if (leadType != 2) EmitCutXY(sb, ref curX, ref curY, p0.X, p0.Y, feedEntry, 3);
             }
             else if (entryZ == 1)
             {
-                // Ramp down into p0 -> p1 -> poly
+                // Ramp down into p0 -> p1 (then continue full pass + overlap + safe lead-out)
                 if (leadType != 2)
                 {
                     double zMid = (appZ + zCut) * 0.5;
                     EmitCutXYZ(sb, ref curX, ref curY, p0.X, p0.Y, zMid, feedEntry, 3);
                     EmitCutXYZ(sb, ref curX, ref curY, p1.X, p1.Y, zCut, feedEntry, 3);
-                    // Continue from p1 around remaining edges so entire contour is at zCut
-                    for (int i = 2; i < poly.Count; i++) EmitCutXY(sb, ref curX, ref curY, poly[i].X, poly[i].Y, feedXY, 1);
-                    EmitCutXY(sb, ref curX, ref curY, p0.X, p0.Y, feedXY, 1);
-                    EmitCutXY(sb, ref curX, ref curY, p1.X, p1.Y, feedXY, 1);
-                    return;
                 }
                 else
                 {
-                    sb.AppendLine("G01 Z" + FmtM(appZ) + " F" + FmtM(feedZ));
+                    EmitCutZ(sb, curX, curY, appZ, feedZ, 3);
                     EmitCutXYZ(sb, ref curX, ref curY, p1.X, p1.Y, zCut, feedEntry, 3);
-                    for (int i = 2; i < poly.Count; i++) EmitCutXY(sb, ref curX, ref curY, poly[i].X, poly[i].Y, feedXY, 1);
-                    EmitCutXY(sb, ref curX, ref curY, p0.X, p0.Y, feedXY, 1);
-                    EmitCutXY(sb, ref curX, ref curY, p1.X, p1.Y, feedXY, 1);
-                    return;
                 }
+                for (int i = 2; i < poly.Count; i++) EmitCutXY(sb, ref curX, ref curY, poly[i].X, poly[i].Y, feedXY, 1);
+                EmitCutXY(sb, ref curX, ref curY, p0.X, p0.Y, feedXY, 1);
+                if (overlap > 0.05)
+                {
+                    double ov = Math.Min(overlap, segLen * 0.5);
+                    EmitCutXY(sb, ref curX, ref curY, p0.X + tx * ov, p0.Y + ty * ov, feedXY, 1);
+                }
+                if (leadType != 2)
+                {
+                    double ex = curX + freeNx * Math.Max(0.5, leadSize * 0.5);
+                    double ey = curY + freeNy * Math.Max(0.5, leadSize * 0.5);
+                    EmitCutXY(sb, ref curX, ref curY, ex, ey, feedEntry, 3);
+                }
+                return;
             }
             else
             {
@@ -6344,7 +6379,7 @@ namespace NcStudioProbeGen
                 double dzPerLoop = Math.Max(0.3, perim * Math.Tan(rampDeg * Math.PI / 180.0));
                 int loops = Math.Max(1, (int)Math.Ceiling(dropTotal / dzPerLoop - 1e-6));
                 if (leadType != 2) EmitCutXY(sb, ref curX, ref curY, p0.X, p0.Y, feedEntry, 3);
-                sb.AppendLine("G01 Z" + FmtM(appZ) + " F" + FmtM(feedZ));
+                EmitCutZ(sb, curX, curY, appZ, feedZ, 3);
                 for (int lp = 1; lp <= loops; lp++)
                 {
                     double zStartL = appZ - (dropTotal * (lp - 1)) / loops;
@@ -6371,8 +6406,8 @@ namespace NcStudioProbeGen
             }
             if (leadType != 2)
             {
-                double ex = curX - tx * leadSize * 0.5 + (leadType == 0 ? outNx * (leadSize * 0.6) : 0.0);
-                double ey = curY - ty * leadSize * 0.5 + (leadType == 0 ? outNy * (leadSize * 0.6) : 0.0);
+                double ex = curX + freeNx * Math.Max(0.5, leadSize * 0.5);
+                double ey = curY + freeNy * Math.Max(0.5, leadSize * 0.5);
                 EmitCutXY(sb, ref curX, ref curY, ex, ey, feedEntry, 3);
             }
         }
@@ -6460,14 +6495,14 @@ namespace NcStudioProbeGen
                 }
                 // Climb outside = CW (false), Climb inside = CCW (true)
                 bool ccw = (geom == 1) ? climb : !climb;
-                ExecuteClosedPolyWithStrategy(sb, poly, zTop, zCut, appZ, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, ref curX, ref curY);
+                ExecuteClosedPolyWithStrategy(sb, poly, zTop, zCut, appZ, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, (geom == 1), ref curX, ref curY);
             }
             else if (geom == 2 || geom == 3)
             {
                 bool isHole = (geom == 2);
                 double diam = Math.Max(1.0, ParseM(tbChDimX, 30.0));
                 double rPart = diam * 0.5;
-                EmitPartCirclePreview(baseX, baseY, rPart, 64);
+                EmitPartCirclePreview(baseX, baseY, rPart, 64, zTop);
                 double rPath = isHole ? (rPart - offset) : (rPart + offset);
                 if (rPath <= 0.1)
                 {
@@ -6629,7 +6664,7 @@ namespace NcStudioProbeGen
                 if (closed)
                 {
                     bool ccw = (cbChScanSide.SelectedIndex == 1) ? climb : !climb;
-                    ExecuteClosedPolyWithStrategy(sb, path, zTop, zCut, appZ, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, ref curX, ref curY);
+                    ExecuteClosedPolyWithStrategy(sb, path, zTop, zCut, appZ, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, (cbChScanSide.SelectedIndex == 1), ref curX, ref curY);
                 }
                 else
                 {
@@ -6667,7 +6702,7 @@ namespace NcStudioProbeGen
                         double rPath = hf.IsInternal ? (rPart - offset) : (rPart + offset);
                         if (rPath <= 0.1) continue;
                         doneCount++;
-                        EmitPartCirclePreview(hf.CenterX, hf.CenterY, rPart, 48);
+                        EmitPartCirclePreview(hf.CenterX, hf.CenterY, rPart, 48, hzTop);
                         sb.AppendLine("' CIRCLE #" + hf.Id + " D=" + FmtM(hf.Diameter));
                         sb.AppendLine("G00 Z" + FmtM(safeZ));
                         previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
@@ -6739,7 +6774,7 @@ namespace NcStudioProbeGen
                             poly.Add(new PointF((float)rx0, (float)ry1));
                         }
                         bool ccw = hf.IsInternal ? climb : !climb;
-                        ExecuteClosedPolyWithStrategy(sb, poly, hzTop, hzCut, hzApp, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, ref curX, ref curY);
+                        ExecuteClosedPolyWithStrategy(sb, poly, hzTop, hzCut, hzApp, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, hf.IsInternal, ref curX, ref curY);
                         sb.AppendLine("G00 Z" + FmtM(safeZ));
                         previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
                         trackZ = safeZ;
@@ -6943,7 +6978,7 @@ namespace NcStudioProbeGen
             bool climb = (cbCutDir.SelectedIndex == 0);
             bool useG02 = chkUseG02G03.Checked;
 
-            EmitPartCirclePreview(baseX, baseY, holeD * 0.5, 64);
+            EmitPartCirclePreview(baseX, baseY, holeD * 0.5, 64, zTop);
 
             if (holeD <= toolD + 0.1)
             {

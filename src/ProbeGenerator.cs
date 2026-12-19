@@ -266,7 +266,11 @@ namespace NcStudioProbeGen
             indTabMill.Visible = (tabIdx == 2);
 
             if (tabIdx == 1 && scanForm == null) EnsureEmbeddedScanForm();
-            if (tabIdx == 2 && millForm == null) EnsureEmbeddedMillForm();
+            if (tabIdx == 2)
+            {
+                if (millForm == null) EnsureEmbeddedMillForm();
+                else millForm.RefreshSourcesQuiet();
+            }
         }
 
         private void EnsureEmbeddedScanForm()
@@ -293,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0.2";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.1.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -863,8 +867,20 @@ namespace NcStudioProbeGen
             btnStopDll.Click += BtnStopDll_Click;
 
             Label lfn = MakeLabel("Файл:", 12, 98, 42);
-            tbFileName = MakeTextBox("probe.nc", 56, 95, 152);
+            tbFileName = MakeTextBox("probe.nc", 56, 95, 92);
             tbFileName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Button btnSendMill = new Button();
+            btnSendMill.Text = "→ Фрез.";
+            btnSendMill.Location = new Point(152, 94);
+            btnSendMill.Size = new Size(58, 24);
+            btnSendMill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSendMill.BackColor = Color.FromArgb(46, 98, 72);
+            btnSendMill.ForeColor = Color.White;
+            btnSendMill.FlatStyle = FlatStyle.Flat;
+            btnSendMill.FlatAppearance.BorderSize = 0;
+            btnSendMill.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSendMill.Click += delegate { RecordProbeFeatureFromCurrentMode(true); };
 
             Button btnSave = new Button();
             btnSave.Text = "Сохранить";
@@ -909,7 +925,7 @@ namespace NcStudioProbeGen
             tbCode.ForeColor = Color.FromArgb(166, 227, 161);
             tbCode.BorderStyle = BorderStyle.FixedSingle;
 
-            rightPanel.Controls.AddRange(new Control[] { btnLoadNc, btnRunDll, btnStopDll, lfn, tbFileName, btnSave, btnCopy, lblStatus, tbCode });
+            rightPanel.Controls.AddRange(new Control[] { btnLoadNc, btnRunDll, btnStopDll, lfn, tbFileName, btnSendMill, btnSave, btnCopy, lblStatus, tbCode });
         }
 
         private void BtnMiniToggle_Click(object sender, EventArgs e)
@@ -1965,7 +1981,15 @@ namespace NcStudioProbeGen
 
             string escaped = tbCode.Text.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = SendPipeCmd("RUN " + escaped);
-            lblStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: поиск запущен!" : ("DLL ошибка: " + ExplainRunError(resp));
+            if (resp != null && resp.StartsWith("OK"))
+            {
+                RecordProbeFeatureFromCurrentMode(false);
+                lblStatus.Text = "DLL: поиск запущен! (передано в Фрез.)";
+            }
+            else
+            {
+                lblStatus.Text = "DLL ошибка: " + ExplainRunError(resp);
+            }
             RefreshBridgeStatusQuiet();
         }
 
@@ -2597,6 +2621,131 @@ namespace NcStudioProbeGen
             return copy;
         }
 
+        public bool TryGetLiveDro(out double dx, out double dy, out double dz)
+        {
+            return TryReadWorkCoords(out dx, out dy, out dz);
+        }
+
+        private void RecordProbeFeatureFromCurrentMode(bool openInMill)
+        {
+            double dx = 0, dy = 0, dz = 0;
+            bool hasDro = TryReadWorkCoords(out dx, out dy, out dz);
+            double wx = Math.Abs(ParseD(tbWx, 20.0));
+            double wy = Math.Abs(ParseD(tbWy, wx));
+            if (wx < 0.1) wx = 20.0;
+            if (wy < 0.1) wy = wx;
+
+            bool noZeroEdge = (currentMode.StartsWith("edge_") && chkNoZero != null && chkNoZero.Checked);
+            double baseX = noZeroEdge ? (hasDro ? dx : 0.0) : 0.0;
+            double baseY = noZeroEdge ? (hasDro ? dy : 0.0) : 0.0;
+            double baseZ = (currentMode == "surf_z" || (chkProbeZFirst != null && chkProbeZFirst.Checked)) ? 0.0 : (hasDro ? dz : 0.0);
+
+            int kind = 0;
+            bool isInt = true;
+            string name = "3D-Щуп: " + currentMode;
+            double cx = baseX, cy = baseY, diam = 0;
+            double minX = baseX, maxX = baseX, minY = baseY, maxY = baseY;
+
+            if (currentMode == "in_xy" || currentMode == "in_x" || currentMode == "in_y")
+            {
+                isInt = true;
+                if (currentMode == "in_xy" && Math.Abs(wx - wy) > 0.05)
+                {
+                    kind = 1;
+                    name = "Карман " + Fmt(wx) + "x" + Fmt(wy);
+                    minX = baseX - wx * 0.5; maxX = baseX + wx * 0.5;
+                    minY = baseY - wy * 0.5; maxY = baseY + wy * 0.5;
+                }
+                else
+                {
+                    kind = 0;
+                    diam = (currentMode == "in_y") ? wy : wx;
+                    name = "Отверстие Ø" + Fmt(diam);
+                    minX = baseX - diam * 0.5; maxX = baseX + diam * 0.5;
+                    minY = baseY - diam * 0.5; maxY = baseY + diam * 0.5;
+                }
+            }
+            else if (currentMode == "out_xy" || currentMode == "out_x" || currentMode == "out_y")
+            {
+                isInt = false;
+                if (currentMode == "out_xy" && Math.Abs(wx - wy) > 0.05)
+                {
+                    kind = 1;
+                    name = "Заготовка " + Fmt(wx) + "x" + Fmt(wy);
+                    minX = baseX - wx * 0.5; maxX = baseX + wx * 0.5;
+                    minY = baseY - wy * 0.5; maxY = baseY + wy * 0.5;
+                }
+                else
+                {
+                    kind = 0;
+                    diam = (currentMode == "out_y") ? wy : wx;
+                    name = "Вал/бобышка Ø" + Fmt(diam);
+                    minX = baseX - diam * 0.5; maxX = baseX + diam * 0.5;
+                    minY = baseY - diam * 0.5; maxY = baseY + diam * 0.5;
+                }
+            }
+            else if (currentMode == "oc_fl" || currentMode == "oc_fr" || currentMode == "oc_bl" || currentMode == "oc_br")
+            {
+                kind = 1;
+                isInt = false;
+                name = "Угол " + currentMode.Substring(3).ToUpper() + " " + Fmt(wx) + "x" + Fmt(wy);
+                if (currentMode == "oc_fl") { minX = 0; maxX = wx; minY = 0; maxY = wy; }
+                else if (currentMode == "oc_fr") { minX = -wx; maxX = 0; minY = 0; maxY = wy; }
+                else if (currentMode == "oc_bl") { minX = 0; maxX = wx; minY = -wy; maxY = 0; }
+                else { minX = -wx; maxX = 0; minY = -wy; maxY = 0; }
+                cx = (minX + maxX) * 0.5;
+                cy = (minY + maxY) * 0.5;
+            }
+            else
+            {
+                kind = 2;
+                isInt = false;
+                name = (currentMode == "surf_z") ? "Плоскость Z" : ("База " + currentMode);
+            }
+
+            int existingIdx = -1;
+            int targetId = 900;
+            for (int i = 0; i < lastFeatures.Count; i++)
+            {
+                if (lastFeatures[i].SourceTag == "3D-Щуп" && lastFeatures[i].Id >= 900)
+                {
+                    if (lastFeatures[i].Id >= targetId) targetId = lastFeatures[i].Id + 1;
+                    if (lastFeatures[i].Name == name && lastFeatures[i].Kind == kind)
+                    {
+                        existingIdx = i;
+                        targetId = lastFeatures[i].Id;
+                        break;
+                    }
+                }
+            }
+
+            MeasuredFeature f = new MeasuredFeature(targetId, name, kind, isInt);
+            f.SourceTag = "3D-Щуп";
+            f.Valid = true;
+            f.CenterX = cx;
+            f.CenterY = cy;
+            f.ZTop = baseZ;
+            f.ZBottom = baseZ;
+            f.MinX = minX; f.MaxX = maxX;
+            f.MinY = minY; f.MaxY = maxY;
+            f.WidthX = (kind == 1) ? (maxX - minX) : (kind == 0 ? diam : 0);
+            f.WidthY = (kind == 1) ? (maxY - minY) : (kind == 0 ? diam : 0);
+            f.Diameter = diam;
+            f.MaxErr = 0;
+            f.PointCount = (kind == 0) ? 4 : (kind == 1 ? 4 : 1);
+            if (kind == 0 && diam > 0.05)
+            {
+                f.Slices.Add(new CircleSlice(cx, cy, baseZ, diam, 0, 4));
+            }
+
+            if (existingIdx >= 0) lastFeatures[existingIdx] = f;
+            else lastFeatures.Add(f);
+
+            lblStatus.Text = "Передано в Фрезеровку: " + name;
+            if (openInMill) OpenMillFormWithFeature(f.Id);
+            else if (millForm != null && !millForm.IsDisposed) millForm.RefreshSourcesQuiet();
+        }
+
         public List<MeasuredFeature> GetLastFeatures()
         {
             List<MeasuredFeature> copy = new List<MeasuredFeature>();
@@ -2694,6 +2843,7 @@ namespace NcStudioProbeGen
         public double Diameter, WidthX, WidthY, MaxErr;
         public double MinX, MaxX, MinY, MaxY;
         public int PointCount;
+        public string SourceTag = "КИМ";
         public List<CircleSlice> Slices = new List<CircleSlice>();
 
         public MeasuredFeature(int id, string name, int kind, bool isInternal)
@@ -2709,6 +2859,7 @@ namespace NcStudioProbeGen
             f.WidthX = WidthX; f.WidthY = WidthY; f.MaxErr = MaxErr;
             f.MinX = MinX; f.MaxX = MaxX; f.MinY = MinY; f.MaxY = MaxY;
             f.PointCount = PointCount;
+            f.SourceTag = SourceTag;
             for (int i = 0; i < Slices.Count; i++) f.Slices.Add(Slices[i].Clone());
             return f;
         }
@@ -3148,6 +3299,9 @@ namespace NcStudioProbeGen
 
             btnDirYm = MakeCompassBtn("↓ Y-", 68, 134, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYm.Click += delegate { RunDirectionalTouch("Y", -1); };
+
+            Button btnAuto4 = MakeCompassBtn("Авто 4т.", 128, 134, 58, 26, Color.FromArgb(35, 118, 72));
+            btnAuto4.Click += BtnAuto4Touch_Click;
 
             chkJogMode = new CheckBox();
             chkJogMode.Text = "Ручн. переезд, мм:";
@@ -3719,6 +3873,127 @@ namespace NcStudioProbeGen
             }
             errMsg = "Таймаут ожидания IDLE=1";
             return false;
+        }
+
+        private void BtnAuto4Touch_Click(object sender, EventArgs e)
+        {
+            if (isScanning) return;
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключен. Нажмите «Podkl. DLL» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ping.Contains("IDLE=1"))
+            {
+                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            double startX, startY, startZ;
+            if (!main.TryGetLiveDro(out startX, out startY, out startZ))
+            {
+                MessageBox.Show("Не удалось прочитать стартовые координаты.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            MeasuredFeature feat = GetActiveFeature();
+            if (feat == null) return;
+            int fid = feat.Id;
+            bool compR = chkCompR.Checked;
+            double rBall = compR ? (main.GetBallDiameter() * 0.5) : 0.0;
+            double retDist = Math.Max(0.5, main.GetRetractDist());
+            double safeRaise = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
+            bool autoSim = (main.IsAutoSimTouchEnabled() && ping.Contains("SIMVER=1"));
+
+            if (MessageBox.Show(
+                "Запустить авто-обмер 4 точек (X-, X+, Y-, Y+) от центра (" +
+                startX.ToString("0.00", CultureInfo.InvariantCulture) + ", " +
+                startY.ToString("0.00", CultureInfo.InvariantCulture) + ")?\r\n" +
+                (autoSim ? "[РЕЖИМ СИМУЛЯЦИИ: авто-тык ВКЛ]\r\n" : "") +
+                "Убедитесь, что щуп находится ВНУТРИ отверстия/кармана на рабочей высоте Z!",
+                "Авто 4 точки", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            string[] axes = new string[] { "X", "X", "Y", "Y" };
+            int[] dirs = new int[] { -1, 1, -1, 1 };
+
+            isScanning = true;
+            scanStopRequested = false;
+            SetCompassEnabled(false);
+
+            Thread th = new Thread(delegate() {
+                try
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (scanStopRequested) break;
+                        string ax = axes[k];
+                        int dr = dirs[k];
+                        string dTag = ax + (dr > 0 ? "+" : "-");
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            lblDelta.Text = "Авто 4т.: " + (k + 1) + "/4 (" + dTag + ")...";
+                        });
+
+                        string gTouch = main.BuildSingleTouchAxisCode(ax, dr);
+                        string err;
+                        if (!RunAndWaitIdle(gTouch, autoSim, out err))
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate { lblDelta.Text = "Ошибка " + dTag + ": " + err; });
+                            break;
+                        }
+                        double wx, wy, wz;
+                        if (main.TryReadWorkCoords(out wx, out wy, out wz))
+                        {
+                            if (compR)
+                            {
+                                if (ax == "X") wx += dr * rBall;
+                                else if (ax == "Y") wy += dr * rBall;
+                            }
+                            string lbl = "A4-" + dTag;
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                points.Add(new ScanPoint(lbl, wx, wy, wz, fid, dTag));
+                                RefreshAllFeaturesAndUI();
+                                main.UpdateLastScanData(points, features);
+                            });
+                        }
+
+                        // Return to start XY before next touch
+                        if (k < 3 && !scanStopRequested)
+                        {
+                            string gRet = string.Format(CultureInfo.InvariantCulture,
+                                "G90 G01 X{0:0.000} Y{1:0.000} F600\r\nM30\r\n", startX, startY);
+                            string rErr;
+                            if (!RunAndWaitIdle(gRet, false, out rErr)) break;
+                        }
+                    }
+
+                    // Final return to start center
+                    if (!scanStopRequested)
+                    {
+                        string gHome = string.Format(CultureInfo.InvariantCulture,
+                            "G90 G01 X{0:0.000} Y{1:0.000} F600\r\nM30\r\n", startX, startY);
+                        string hErr;
+                        RunAndWaitIdle(gHome, false, out hErr);
+                    }
+
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        MeasuredFeature doneF = GetActiveFeature();
+                        if (doneF != null && doneF.Valid)
+                            lblDelta.Text = "Готово: " + doneF.SummaryText();
+                        else
+                            lblDelta.Text = scanStopRequested ? "Остановлено" : "Авто 4т. завершён";
+                    });
+                }
+                finally
+                {
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        isScanning = false;
+                        SetCompassEnabled(true);
+                    });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         private void RunDirectionalJog(string axis, int dir)
@@ -4548,7 +4823,7 @@ namespace NcStudioProbeGen
 
             // === 0. GEOMETRY SOURCE (FROM CMM / MANUAL) ===
             gbSource = new GroupBox();
-            gbSource.Text = "Источник размеров и нуля (КИМ / Вручную)";
+            gbSource.Text = "Источник (КИМ / 3D-Щуп / DRO)";
             gbSource.ForeColor = Color.FromArgb(126, 231, 135);
             gbSource.Location = new Point(10, 8);
             gbSource.Size = new Size(306, 94);
@@ -4558,7 +4833,7 @@ namespace NcStudioProbeGen
             cbGeomSource = new ComboBox();
             cbGeomSource.DropDownStyle = ComboBoxStyle.DropDownList;
             cbGeomSource.Location = new Point(8, 20);
-            cbGeomSource.Size = new Size(256, 22);
+            cbGeomSource.Size = new Size(212, 22);
             cbGeomSource.BackColor = Color.FromArgb(22, 25, 32);
             cbGeomSource.ForeColor = Color.White;
             cbGeomSource.SelectedIndexChanged += delegate {
@@ -4572,12 +4847,38 @@ namespace NcStudioProbeGen
 
             Button btnRefSrc = new Button();
             btnRefSrc.Text = "↻";
-            btnRefSrc.Location = new Point(268, 19);
-            btnRefSrc.Size = new Size(28, 24);
+            btnRefSrc.Location = new Point(224, 19);
+            btnRefSrc.Size = new Size(26, 24);
             btnRefSrc.BackColor = Color.FromArgb(46, 98, 72);
             btnRefSrc.ForeColor = Color.White;
             btnRefSrc.FlatStyle = FlatStyle.Flat;
             btnRefSrc.Click += delegate { RefreshMeasuredSources(-1); ApplySelectedFeatureToParams(); RegenerateMillCode(); };
+
+            Button btnGrabDro = new Button();
+            btnGrabDro.Text = "DRO";
+            btnGrabDro.Location = new Point(254, 19);
+            btnGrabDro.Size = new Size(44, 24);
+            btnGrabDro.BackColor = Color.FromArgb(38, 72, 118);
+            btnGrabDro.ForeColor = Color.White;
+            btnGrabDro.FlatStyle = FlatStyle.Flat;
+            btnGrabDro.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnGrabDro.Click += delegate {
+                double dx, dy, dz;
+                if (main.TryGetLiveDro(out dx, out dy, out dz))
+                {
+                    suppressMillRegen = true;
+                    cbGeomSource.SelectedIndex = 0;
+                    tbBaseX.Text = dx.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbBaseY.Text = dy.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbBaseZ.Text = dz.ToString("0.000", CultureInfo.InvariantCulture);
+                    suppressMillRegen = false;
+                    RegenerateMillCode();
+                }
+                else
+                {
+                    MessageBox.Show("DLL-мост не подключён — не удалось прочитать координаты DRO.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
 
             gbSource.Controls.Add(MakeLbl("Центр X:", 8, 48, 88));
             tbBaseX = MakeTb("0.000", 8, 65, 90);
@@ -4585,7 +4886,7 @@ namespace NcStudioProbeGen
             tbBaseY = MakeTb("0.000", 106, 65, 90);
             gbSource.Controls.Add(MakeLbl("Z верха:", 204, 48, 88));
             tbBaseZ = MakeTb("0.000", 204, 65, 92);
-            gbSource.Controls.AddRange(new Control[] { cbGeomSource, btnRefSrc, tbBaseX, tbBaseY, tbBaseZ });
+            gbSource.Controls.AddRange(new Control[] { cbGeomSource, btnRefSrc, btnGrabDro, tbBaseX, tbBaseY, tbBaseZ });
 
             Label lOp = MakeLbl("Операция фрезеровки:", 10, 108, 290);
             lOp.ForeColor = Color.FromArgb(122, 184, 255);
@@ -4896,6 +5197,13 @@ namespace NcStudioProbeGen
             this.Controls.Add(tbMillCode);
         }
 
+        public void RefreshSourcesQuiet()
+        {
+            MeasuredFeature cur = GetSelectedSourceFeature();
+            int keepId = (cur != null) ? cur.Id : -1;
+            RefreshMeasuredSources(keepId);
+        }
+
         private void RefreshMeasuredSources(int selectFeatureId)
         {
             cachedFeatures = main.GetLastFeatures();
@@ -4907,7 +5215,8 @@ namespace NcStudioProbeGen
             {
                 MeasuredFeature f = cachedFeatures[i];
                 if (!f.Valid) continue;
-                int itemIdx = cbGeomSource.Items.Add("[КИМ] " + f.SummaryText());
+                string tag = string.IsNullOrEmpty(f.SourceTag) ? "КИМ" : f.SourceTag;
+                int itemIdx = cbGeomSource.Items.Add("[" + tag + "] " + f.SummaryText());
                 if (f.Id == selectFeatureId) targetIdx = itemIdx;
             }
             cbGeomSource.SelectedIndex = targetIdx;

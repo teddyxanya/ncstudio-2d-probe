@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.2";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.3.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -4824,7 +4824,7 @@ namespace NcStudioProbeGen
             suppressMillRegen = true;
             RefreshMeasuredSources(featureId);
             suppressMillRegen = false;
-            ApplySelectedFeatureToParams();
+            ApplyFeatureToCurrentOp(GetSelectedSourceFeature(), true);
             UpdateOpVisibility();
             RegenerateMillCode();
         }
@@ -4847,81 +4847,15 @@ namespace NcStudioProbeGen
             pnlLeft.AutoScroll = true;
             this.Controls.Add(pnlLeft);
 
-            // === 0. GEOMETRY SOURCE (FROM CMM / MANUAL) ===
-            gbSource = new GroupBox();
-            gbSource.Text = "Источник (КИМ / 3D-Щуп / DRO)";
-            gbSource.ForeColor = Color.FromArgb(126, 231, 135);
-            gbSource.Location = new Point(10, 8);
-            gbSource.Size = new Size(306, 94);
-            gbSource.BackColor = Color.FromArgb(35, 41, 52);
-            pnlLeft.Controls.Add(gbSource);
-
-            cbGeomSource = new ComboBox();
-            cbGeomSource.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbGeomSource.Location = new Point(8, 20);
-            cbGeomSource.Size = new Size(212, 22);
-            cbGeomSource.BackColor = Color.FromArgb(22, 25, 32);
-            cbGeomSource.ForeColor = Color.White;
-            cbGeomSource.SelectedIndexChanged += delegate {
-                if (!suppressMillRegen)
-                {
-                    ApplySelectedFeatureToParams();
-                    UpdateOpVisibility();
-                    RegenerateMillCode();
-                }
-            };
-
-            Button btnRefSrc = new Button();
-            btnRefSrc.Text = "↻";
-            btnRefSrc.Location = new Point(224, 19);
-            btnRefSrc.Size = new Size(26, 24);
-            btnRefSrc.BackColor = Color.FromArgb(46, 98, 72);
-            btnRefSrc.ForeColor = Color.White;
-            btnRefSrc.FlatStyle = FlatStyle.Flat;
-            btnRefSrc.Click += delegate { RefreshMeasuredSources(-1); ApplySelectedFeatureToParams(); RegenerateMillCode(); };
-
-            Button btnGrabDro = new Button();
-            btnGrabDro.Text = "DRO";
-            btnGrabDro.Location = new Point(254, 19);
-            btnGrabDro.Size = new Size(44, 24);
-            btnGrabDro.BackColor = Color.FromArgb(38, 72, 118);
-            btnGrabDro.ForeColor = Color.White;
-            btnGrabDro.FlatStyle = FlatStyle.Flat;
-            btnGrabDro.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
-            btnGrabDro.Click += delegate {
-                double dx, dy, dz;
-                if (main.TryGetLiveDro(out dx, out dy, out dz))
-                {
-                    suppressMillRegen = true;
-                    cbGeomSource.SelectedIndex = 1;
-                    tbBaseX.Text = dx.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbBaseY.Text = dy.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbBaseZ.Text = dz.ToString("0.000", CultureInfo.InvariantCulture);
-                    suppressMillRegen = false;
-                    RegenerateMillCode();
-                }
-                else
-                {
-                    MessageBox.Show("DLL-мост не подключён — не удалось прочитать координаты DRO.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-            };
-
-            gbSource.Controls.Add(MakeLbl("Центр X:", 8, 48, 88));
-            tbBaseX = MakeTb("0.000", 8, 65, 90);
-            gbSource.Controls.Add(MakeLbl("Центр Y:", 106, 48, 88));
-            tbBaseY = MakeTb("0.000", 106, 65, 90);
-            gbSource.Controls.Add(MakeLbl("Z верха:", 204, 48, 88));
-            tbBaseZ = MakeTb("0.000", 204, 65, 92);
-            gbSource.Controls.AddRange(new Control[] { cbGeomSource, btnRefSrc, btnGrabDro, tbBaseX, tbBaseY, tbBaseZ });
-
-            Label lOp = MakeLbl("Операция фрезеровки:", 10, 108, 290);
+            // === 1. OPERATION FIRST (ShopMill / Manual Guide i style) ===
+            Label lOp = MakeLbl("Операция фрезеровки:", 10, 8, 290);
             lOp.ForeColor = Color.FromArgb(122, 184, 255);
             lOp.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
             pnlLeft.Controls.Add(lOp);
 
             cbOp = new ComboBox();
             cbOp.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbOp.Location = new Point(10, 128);
+            cbOp.Location = new Point(10, 26);
             cbOp.Size = new Size(306, 24);
             cbOp.BackColor = Color.FromArgb(22, 25, 32);
             cbOp.ForeColor = Color.White;
@@ -4934,38 +4868,105 @@ namespace NcStudioProbeGen
             cbOp.SelectedIndexChanged += delegate {
                 if (!suppressMillRegen)
                 {
-                    MeasuredFeature sf = GetSelectedSourceFeature();
-                    if (sf != null)
-                    {
-                        int op = cbOp.SelectedIndex;
-                        suppressMillRegen = true;
-                        if (op == 1 && (sf.Kind == 1 || sf.Kind == 0))
-                        {
-                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
-                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
-                            cbFaceOrigin.SelectedIndex = 1;
-                            if (dimX > 0.05) tbFaceX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
-                            if (dimY > 0.05) tbFaceY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
-                        }
-                        else if (op == 2 && (sf.Kind == 0 || sf.Kind == 1))
-                        {
-                            double dVal = (sf.Diameter > 0.05) ? sf.Diameter : sf.WidthX;
-                            if (dVal > 0.05) tbBoreHoleD.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
-                        }
-                        else if (op == 0 && (sf.Kind == 0 || sf.Kind == 1))
-                        {
-                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
-                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
-                            if (dimX > 0.05) tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
-                            if (dimY > 0.05) tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
-                        }
-                        suppressMillRegen = false;
-                    }
                     UpdateOpVisibility();
                     RegenerateMillCode();
                 }
             };
             pnlLeft.Controls.Add(cbOp);
+
+            // === 2. BASE & EXPLICIT TEACH-IN BUTTONS (no hidden auto-overwrites) ===
+            gbSource = new GroupBox();
+            gbSource.Text = "База и Teach-In (заполнение полей)";
+            gbSource.ForeColor = Color.FromArgb(126, 231, 135);
+            gbSource.Location = new Point(10, 56);
+            gbSource.Size = new Size(306, 96);
+            gbSource.BackColor = Color.FromArgb(35, 41, 52);
+            pnlLeft.Controls.Add(gbSource);
+
+            Button btnSetG54 = new Button();
+            btnSetG54.Text = "G54 (0,0,0)";
+            btnSetG54.Location = new Point(8, 18);
+            btnSetG54.Size = new Size(88, 24);
+            btnSetG54.BackColor = Color.FromArgb(46, 56, 74);
+            btnSetG54.ForeColor = Color.White;
+            btnSetG54.FlatStyle = FlatStyle.Flat;
+            btnSetG54.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnSetG54.Click += delegate {
+                suppressMillRegen = true;
+                tbBaseX.Text = "0.000";
+                tbBaseY.Text = "0.000";
+                tbBaseZ.Text = "0.000";
+                suppressMillRegen = false;
+                RegenerateMillCode();
+            };
+
+            Button btnGrabDro = new Button();
+            btnGrabDro.Text = "Взять DRO";
+            btnGrabDro.Location = new Point(100, 18);
+            btnGrabDro.Size = new Size(88, 24);
+            btnGrabDro.BackColor = Color.FromArgb(38, 72, 118);
+            btnGrabDro.ForeColor = Color.White;
+            btnGrabDro.FlatStyle = FlatStyle.Flat;
+            btnGrabDro.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnGrabDro.Click += delegate {
+                double dx, dy, dz;
+                if (main.TryGetLiveDro(out dx, out dy, out dz))
+                {
+                    suppressMillRegen = true;
+                    tbBaseX.Text = dx.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbBaseY.Text = dy.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbBaseZ.Text = dz.ToString("0.000", CultureInfo.InvariantCulture);
+                    suppressMillRegen = false;
+                    RegenerateMillCode();
+                }
+                else
+                {
+                    MessageBox.Show("DLL-мост не подключён — не удалось прочитать координаты DRO.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
+
+            Button btnApplySrc = new Button();
+            btnApplySrc.Text = "Подставить";
+            btnApplySrc.Location = new Point(192, 18);
+            btnApplySrc.Size = new Size(80, 24);
+            btnApplySrc.BackColor = Color.FromArgb(35, 118, 72);
+            btnApplySrc.ForeColor = Color.White;
+            btnApplySrc.FlatStyle = FlatStyle.Flat;
+            btnApplySrc.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnApplySrc.Click += delegate {
+                MeasuredFeature f = GetSelectedSourceFeature();
+                if (f == null)
+                {
+                    MessageBox.Show("Сначала выберите замер [КИМ] или [3D-Щуп] в списке ниже.", "Teach-In", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                ApplyFeatureToCurrentOp(f, false);
+                RegenerateMillCode();
+            };
+
+            Button btnRefSrc = new Button();
+            btnRefSrc.Text = "↻";
+            btnRefSrc.Location = new Point(275, 18);
+            btnRefSrc.Size = new Size(23, 24);
+            btnRefSrc.BackColor = Color.FromArgb(46, 56, 74);
+            btnRefSrc.ForeColor = Color.White;
+            btnRefSrc.FlatStyle = FlatStyle.Flat;
+            btnRefSrc.Click += delegate { RefreshSourcesQuiet(); };
+
+            cbGeomSource = new ComboBox();
+            cbGeomSource.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbGeomSource.Location = new Point(8, 46);
+            cbGeomSource.Size = new Size(290, 22);
+            cbGeomSource.BackColor = Color.FromArgb(22, 25, 32);
+            cbGeomSource.ForeColor = Color.White;
+
+            gbSource.Controls.Add(MakeLbl("X:", 8, 74, 18));
+            tbBaseX = MakeTb("0.000", 26, 71, 74);
+            gbSource.Controls.Add(MakeLbl("Y:", 108, 74, 18));
+            tbBaseY = MakeTb("0.000", 126, 71, 74);
+            gbSource.Controls.Add(MakeLbl("Z:", 208, 74, 18));
+            tbBaseZ = MakeTb("0.000", 226, 71, 72);
+            gbSource.Controls.AddRange(new Control[] { btnSetG54, btnGrabDro, btnApplySrc, btnRefSrc, cbGeomSource, tbBaseX, tbBaseY, tbBaseZ });
 
             // === PANEL 1: CHAMFER 45 ===
             pnlOpChamfer = new Panel();
@@ -4993,25 +4994,6 @@ namespace NcStudioProbeGen
             cbChGeom.SelectedIndexChanged += delegate {
                 if (!suppressMillRegen)
                 {
-                    MeasuredFeature sf = GetSelectedSourceFeature();
-                    if (sf != null)
-                    {
-                        int gIdx = cbChGeom.SelectedIndex;
-                        suppressMillRegen = true;
-                        if (gIdx == 0 || gIdx == 1)
-                        {
-                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
-                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
-                            if (dimX > 0.05) tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
-                            if (dimY > 0.05) tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
-                        }
-                        else if (gIdx == 2 || gIdx == 3)
-                        {
-                            double dVal = (sf.Diameter > 0.05) ? sf.Diameter : sf.WidthX;
-                            if (dVal > 0.05) tbChDimX.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
-                        }
-                        suppressMillRegen = false;
-                    }
                     UpdateChamferSubControls();
                     RegenerateMillCode();
                 }
@@ -5279,16 +5261,9 @@ namespace NcStudioProbeGen
 
         public void RefreshSourcesQuiet()
         {
-            int prevIdx = cbGeomSource.SelectedIndex;
             MeasuredFeature cur = GetSelectedSourceFeature();
             int keepId = (cur != null) ? cur.Id : -1;
             RefreshMeasuredSources(keepId);
-            if (cur == null && prevIdx == 1 && cbGeomSource.Items.Count > 1)
-            {
-                suppressMillRegen = true;
-                cbGeomSource.SelectedIndex = 1;
-                suppressMillRegen = false;
-            }
         }
 
         private void RefreshMeasuredSources(int selectFeatureId)
@@ -5296,9 +5271,8 @@ namespace NcStudioProbeGen
             cachedFeatures = main.GetLastFeatures();
             suppressMillRegen = true;
             cbGeomSource.Items.Clear();
-            cbGeomSource.Items.Add("Ноль детали (G54: X0 Y0 Z0) — от 3D-Щупа");
-            cbGeomSource.Items.Add("Вручную (свои X / Y / Z)");
             int targetIdx = 0;
+            int addedCount = 0;
             for (int i = 0; i < cachedFeatures.Count; i++)
             {
                 MeasuredFeature f = cachedFeatures[i];
@@ -5306,6 +5280,12 @@ namespace NcStudioProbeGen
                 string tag = string.IsNullOrEmpty(f.SourceTag) ? "КИМ" : f.SourceTag;
                 int itemIdx = cbGeomSource.Items.Add("[" + tag + "] " + f.SummaryText());
                 if (f.Id == selectFeatureId) targetIdx = itemIdx;
+                addedCount++;
+            }
+            if (addedCount == 0)
+            {
+                cbGeomSource.Items.Add("Нет замеров (используйте G54 или DRO)");
+                targetIdx = 0;
             }
             cbGeomSource.SelectedIndex = targetIdx;
             suppressMillRegen = false;
@@ -5314,8 +5294,8 @@ namespace NcStudioProbeGen
         private MeasuredFeature GetSelectedSourceFeature()
         {
             int idx = cbGeomSource.SelectedIndex;
-            if (idx <= 1) return null;
-            int validPos = 1;
+            if (idx < 0) return null;
+            int validPos = -1;
             for (int i = 0; i < cachedFeatures.Count; i++)
             {
                 if (!cachedFeatures[i].Valid) continue;
@@ -5325,71 +5305,74 @@ namespace NcStudioProbeGen
             return null;
         }
 
-        private void ApplySelectedFeatureToParams()
+        private void ApplyFeatureToCurrentOp(MeasuredFeature f, bool allowSwitchGeometry)
         {
-            int srcIdx = cbGeomSource.SelectedIndex;
+            if (f == null) return;
             suppressMillRegen = true;
-            if (srcIdx == 0)
-            {
-                tbBaseX.Text = "0.000";
-                tbBaseY.Text = "0.000";
-                tbBaseZ.Text = "0.000";
-                suppressMillRegen = false;
-                return;
-            }
-            MeasuredFeature f = GetSelectedSourceFeature();
-            if (f == null)
-            {
-                suppressMillRegen = false;
-                return;
-            }
             tbBaseX.Text = f.CenterX.ToString("0.000", CultureInfo.InvariantCulture);
             tbBaseY.Text = f.CenterY.ToString("0.000", CultureInfo.InvariantCulture);
             tbBaseZ.Text = f.ZTop.ToString("0.000", CultureInfo.InvariantCulture);
 
-            bool isFromProbe = (f.SourceTag == "3D-Щуп");
-            if (f.Kind == 0)
+            if (allowSwitchGeometry)
             {
-                selectedContourFeatureId = -1;
-                double dVal = (f.Diameter > 0.05) ? f.Diameter : f.WidthX;
-                double dimY = (f.WidthY > 0.05) ? f.WidthY : dVal;
-                if (cbOp.SelectedIndex == 2)
+                if (f.Kind == 0)
                 {
-                    tbBoreHoleD.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
+                    selectedContourFeatureId = -1;
+                    if (cbOp.SelectedIndex != 2)
+                    {
+                        cbOp.SelectedIndex = 0;
+                        cbChGeom.SelectedIndex = f.IsInternal ? 2 : 3;
+                    }
                 }
-                else if (cbOp.SelectedIndex == 0 || !isFromProbe)
+                else if (f.Kind == 1)
+                {
+                    selectedContourFeatureId = -1;
+                    if (cbOp.SelectedIndex == 1) cbFaceOrigin.SelectedIndex = 1;
+                    else
+                    {
+                        cbOp.SelectedIndex = 0;
+                        cbChGeom.SelectedIndex = f.IsInternal ? 1 : 0;
+                        cbChOrigin.SelectedIndex = 0;
+                    }
+                }
+                else if (f.Kind == 3)
                 {
                     cbOp.SelectedIndex = 0;
-                    cbChGeom.SelectedIndex = f.IsInternal ? 2 : 3;
-                    tbChDimX.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                    cbChGeom.SelectedIndex = 5;
+                    selectedContourFeatureId = f.Id;
                 }
             }
-            else if (f.Kind == 1)
+
+            // Fill dimensions strictly matching the active operation & geometry
+            double dimX = (f.WidthX > 0.05) ? f.WidthX : f.Diameter;
+            double dimY = (f.WidthY > 0.05) ? f.WidthY : dimX;
+            double dVal = (f.Diameter > 0.05) ? f.Diameter : f.WidthX;
+
+            if (cbOp.SelectedIndex == 0)
             {
-                selectedContourFeatureId = -1;
-                double dimX = (f.WidthX > 0.05) ? f.WidthX : f.Diameter;
-                double dimY = (f.WidthY > 0.05) ? f.WidthY : dimX;
-                if (cbOp.SelectedIndex == 1)
+                int gIdx = cbChGeom.SelectedIndex;
+                if (gIdx == 0 || gIdx == 1)
                 {
-                    cbFaceOrigin.SelectedIndex = 1;
-                    tbFaceX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbFaceY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (dimX > 0.05) tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (dimY > 0.05) tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
                 }
-                else if (cbOp.SelectedIndex == 0 || !isFromProbe)
+                else if (gIdx == 2 || gIdx == 3)
                 {
-                    cbOp.SelectedIndex = 0;
-                    cbChGeom.SelectedIndex = f.IsInternal ? 1 : 0;
-                    cbChOrigin.SelectedIndex = 0;
-                    tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (dVal > 0.05) tbChDimX.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
+                }
+                else if (gIdx == 5 && f.Kind == 3)
+                {
+                    selectedContourFeatureId = f.Id;
                 }
             }
-            else if (f.Kind == 3)
+            else if (cbOp.SelectedIndex == 1)
             {
-                cbOp.SelectedIndex = 0;
-                cbChGeom.SelectedIndex = 5;
-                selectedContourFeatureId = f.Id;
+                if (dimX > 0.05) tbFaceX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                if (dimY > 0.05) tbFaceY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+            }
+            else if (cbOp.SelectedIndex == 2)
+            {
+                if (dVal > 0.05) tbBoreHoleD.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
             }
             suppressMillRegen = false;
         }

@@ -302,7 +302,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -2466,16 +2466,25 @@ namespace NcStudioProbeGen
                         if (my > runMaxY) runMaxY = my;
                     }
 
-                    if (hasPrevDro)
+                    if (!hasPrevDro)
+                    {
+                        prevMx = mx; prevMy = my; prevMz = mz;
+                        prevDroTime = now;
+                        hasPrevDro = true;
+                    }
+                    else
                     {
                         double dt = (now - prevDroTime).TotalSeconds;
-                        if (dt >= 0.04)
+                        if (dt >= 0.30)
                         {
                             double dx = mx - prevMx, dy = my - prevMy, dz = mz - prevMz;
                             double dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                            if (dist > 0.002)
+                            prevMx = mx; prevMy = my; prevMz = mz;
+                            prevDroTime = now;
+                            if (dist > 0.01)
                             {
                                 double speed = (dist / dt) * 60.0;
+                                double speedDisp = Math.Round(speed / 5.0) * 5.0;
                                 string dir = "XY";
                                 double ax = Math.Abs(dx), ay = Math.Abs(dy), az = Math.Abs(dz);
                                 if (az >= ax && az >= ay) dir = (dz >= 0) ? "Z+" : "Z-";
@@ -2488,15 +2497,20 @@ namespace NcStudioProbeGen
                                              : (speed >= moveRef * 0.72) ? "переезд"
                                              : "быстрый поиск";
                                 Color col = (phase == "переезд") ? Color.FromArgb(140, 200, 255) : Color.FromArgb(255, 209, 102);
-                                SetLiveActivity(string.Format(CultureInfo.InvariantCulture,
-                                    "▶ 3D-Щуп: {0} {1} (~{2:0} мм/мин)", phase, dir, speed), col);
+                                string newTxt = string.Format(CultureInfo.InvariantCulture,
+                                    "▶ 3D-Щуп: {0} {1} (~{2:0} мм/мин)", phase, dir, speedDisp);
+                                if (lblLiveActivity != null && lblLiveActivity.Text != newTxt)
+                                    SetLiveActivity(newTxt, col);
                             }
                         }
                     }
                 }
-                prevMx = mx; prevMy = my; prevMz = mz;
-                prevDroTime = now;
-                hasPrevDro = true;
+                else
+                {
+                    prevMx = mx; prevMy = my; prevMz = mz;
+                    prevDroTime = now;
+                    hasPrevDro = true;
+                }
             }
             else
             {

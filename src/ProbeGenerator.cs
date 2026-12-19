@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -2600,6 +2600,12 @@ namespace NcStudioProbeGen
         public void UpdateLastScanData(List<ScanPoint> pts, List<MeasuredFeature> feats)
         {
             UpdateLastScanPoints(pts);
+            List<MeasuredFeature> probeFeats = new List<MeasuredFeature>();
+            for (int i = 0; i < lastFeatures.Count; i++)
+            {
+                if (lastFeatures[i].SourceTag == "3D-Щуп")
+                    probeFeats.Add(lastFeatures[i].Clone());
+            }
             lastFeatures.Clear();
             if (feats != null)
             {
@@ -2607,6 +2613,10 @@ namespace NcStudioProbeGen
                 {
                     lastFeatures.Add(feats[i].Clone());
                 }
+            }
+            for (int i = 0; i < probeFeats.Count; i++)
+            {
+                lastFeatures.Add(probeFeats[i]);
             }
         }
 
@@ -2648,22 +2658,13 @@ namespace NcStudioProbeGen
 
             if (currentMode == "in_xy" || currentMode == "in_x" || currentMode == "in_y")
             {
+                // For internal modes tbWx/tbWy are hidden — do NOT pass stale dimensions, only base XYZ
+                kind = 2;
                 isInt = true;
-                if (currentMode == "in_xy" && Math.Abs(wx - wy) > 0.05)
-                {
-                    kind = 1;
-                    name = "Карман " + Fmt(wx) + "x" + Fmt(wy);
-                    minX = baseX - wx * 0.5; maxX = baseX + wx * 0.5;
-                    minY = baseY - wy * 0.5; maxY = baseY + wy * 0.5;
-                }
-                else
-                {
-                    kind = 0;
-                    diam = (currentMode == "in_y") ? wy : wx;
-                    name = "Отверстие Ø" + Fmt(diam);
-                    minX = baseX - diam * 0.5; maxX = baseX + diam * 0.5;
-                    minY = baseY - diam * 0.5; maxY = baseY + diam * 0.5;
-                }
+                name = "Центр " + currentMode;
+                diam = 0;
+                minX = baseX; maxX = baseX;
+                minY = baseY; maxY = baseY;
             }
             else if (currentMode == "out_xy" || currentMode == "out_x" || currentMode == "out_y")
             {
@@ -3891,7 +3892,7 @@ namespace NcStudioProbeGen
             string ping = main.SendPipe("PING");
             if (ping == null || !ping.StartsWith("OK PONG"))
             {
-                MessageBox.Show("DLL-мост не подключен. Нажмите «Podkl. DLL» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("DLL-мост не подключен. Нажмите «Подкл. DLL» в главном окне.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (!ping.Contains("IDLE=1"))
@@ -3971,7 +3972,7 @@ namespace NcStudioProbeGen
                         if (k < 3 && !scanStopRequested)
                         {
                             string gRet = string.Format(CultureInfo.InvariantCulture,
-                                "G90 G01 X{0:0.000} Y{1:0.000} F600\r\nM30\r\n", startX, startY);
+                                "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", startX, startY, main.GetXYMoveFeed());
                             string rErr;
                             if (!RunAndWaitIdle(gRet, false, out rErr)) break;
                         }
@@ -3981,7 +3982,7 @@ namespace NcStudioProbeGen
                     if (!scanStopRequested)
                     {
                         string gHome = string.Format(CultureInfo.InvariantCulture,
-                            "G90 G01 X{0:0.000} Y{1:0.000} F600\r\nM30\r\n", startX, startY);
+                            "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", startX, startY, main.GetXYMoveFeed());
                         string hErr;
                         RunAndWaitIdle(gHome, false, out hErr);
                     }
@@ -4916,7 +4917,38 @@ namespace NcStudioProbeGen
             });
             cbOp.SelectedIndex = 0;
             cbOp.SelectedIndexChanged += delegate {
-                if (!suppressMillRegen) { UpdateOpVisibility(); RegenerateMillCode(); }
+                if (!suppressMillRegen)
+                {
+                    MeasuredFeature sf = GetSelectedSourceFeature();
+                    if (sf != null)
+                    {
+                        int op = cbOp.SelectedIndex;
+                        suppressMillRegen = true;
+                        if (op == 1 && (sf.Kind == 1 || sf.Kind == 0))
+                        {
+                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
+                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
+                            cbFaceOrigin.SelectedIndex = 1;
+                            if (dimX > 0.05) tbFaceX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                            if (dimY > 0.05) tbFaceY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                        }
+                        else if (op == 2 && (sf.Kind == 0 || sf.Kind == 1))
+                        {
+                            double dVal = (sf.Diameter > 0.05) ? sf.Diameter : sf.WidthX;
+                            if (dVal > 0.05) tbBoreHoleD.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
+                        }
+                        else if (op == 0 && (sf.Kind == 0 || sf.Kind == 1))
+                        {
+                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
+                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
+                            if (dimX > 0.05) tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                            if (dimY > 0.05) tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                        }
+                        suppressMillRegen = false;
+                    }
+                    UpdateOpVisibility();
+                    RegenerateMillCode();
+                }
             };
             pnlLeft.Controls.Add(cbOp);
 
@@ -5232,9 +5264,16 @@ namespace NcStudioProbeGen
 
         public void RefreshSourcesQuiet()
         {
+            int prevIdx = cbGeomSource.SelectedIndex;
             MeasuredFeature cur = GetSelectedSourceFeature();
             int keepId = (cur != null) ? cur.Id : -1;
             RefreshMeasuredSources(keepId);
+            if (cur == null && prevIdx == 1 && cbGeomSource.Items.Count > 1)
+            {
+                suppressMillRegen = true;
+                cbGeomSource.SelectedIndex = 1;
+                suppressMillRegen = false;
+            }
         }
 
         private void RefreshMeasuredSources(int selectFeatureId)

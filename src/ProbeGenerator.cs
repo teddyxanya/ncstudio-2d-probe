@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.2";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -3909,6 +3909,11 @@ namespace NcStudioProbeGen
 
             MeasuredFeature feat = GetActiveFeature();
             if (feat == null) return;
+            if (!feat.IsInternal)
+            {
+                MessageBox.Show("«Авто 4т.» работает только для ВНУТРЕННИХ элементов (отверстие / карман).\r\nДля наружного вала/заготовки используйте стрелки компаса с отъездом или вкладку «3D-Щуп».", "Защита щупа", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             int fid = feat.Id;
             bool compR = chkCompR.Checked;
             double rBall = compR ? (main.GetBallDiameter() * 0.5) : 0.0;
@@ -4796,9 +4801,19 @@ namespace NcStudioProbeGen
         {
             suppressMillRegen = true;
             RefreshMeasuredSources(-1);
+            int contourId = -1;
+            for (int i = cachedFeatures.Count - 1; i >= 0; i--)
+            {
+                if (cachedFeatures[i].Valid && cachedFeatures[i].Kind == 3)
+                {
+                    contourId = cachedFeatures[i].Id;
+                    break;
+                }
+            }
+            if (contourId >= 0) RefreshMeasuredSources(contourId);
             cbOp.SelectedIndex = 0;
             cbChGeom.SelectedIndex = 5;
-            selectedContourFeatureId = -1;
+            selectedContourFeatureId = contourId;
             suppressMillRegen = false;
             UpdateOpVisibility();
             RegenerateMillCode();

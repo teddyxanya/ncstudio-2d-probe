@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -5275,11 +5275,15 @@ namespace NcStudioProbeGen
             if (op == 2)
                 lblProbeHint.Text = "4 касания внутри → центр X/Y и Ø отверстия";
             else if (op == 1)
-                lblProbeHint.Text = "Касание Z- → запишет высоту Z верха";
+                lblProbeHint.Text = "Z- + 4 стенки снаружи → X, Y, Z и Wx×Wy";
+            else if (g == 0)
+                lblProbeHint.Text = "Z- + 4 стенки снаружи → X, Y, Z и Wx×Wy";
             else if (g == 1)
                 lblProbeHint.Text = "4 касания внутри → центр X/Y и размер X×Y";
             else if (g == 2)
                 lblProbeHint.Text = "4 касания внутри → центр X/Y и Ø отверстия";
+            else if (g == 3)
+                lblProbeHint.Text = "Z- + 4 стенки снаружи → X, Y, Z и Ø";
             else if (g == 5)
                 lblProbeHint.Text = "Контур берётся из вкладки «КИМ / 3D-Обмер»";
             else
@@ -5442,6 +5446,160 @@ namespace NcStudioProbeGen
                             lblProbeHint.Text = (op == 2 || gIdx == 2)
                                 ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00} @ X{1:0.00} Y{2:0.00}", dAvg, cx, cy)
                                 : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00} @ X{2:0.00} Y{3:0.00}", wxSize, wySize, cx, cy);
+                        });
+                    }
+                    finally
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            isMillProbing = false;
+                            btnQuickProbe.Enabled = true;
+                        });
+                    }
+                });
+                th.IsBackground = true;
+                th.Start();
+            }
+            else if ((op == 0 && (gIdx == 0 || gIdx == 3)) || op == 1)
+            {
+                double approxX = (op == 1) ? Math.Max(10.0, Math.Abs(ParseM(tbFaceX, 60.0))) : Math.Max(10.0, Math.Abs(ParseM(tbChDimX, 60.0)));
+                double approxY = (op == 1) ? Math.Max(10.0, Math.Abs(ParseM(tbFaceY, 60.0))) : ((gIdx == 3) ? approxX : Math.Max(10.0, Math.Abs(ParseM(tbChDimY, 60.0))));
+                double margin = 10.0;
+                double safeUp = 5.0;
+                double zDrop = 3.0;
+                double zFeed = main.GetZMoveFeed();
+
+                if (MessageBox.Show(string.Format(CultureInfo.InvariantCulture,
+                    "Полный наружный обмер (Z + 4 стенки X/Y)?\r\n" +
+                    "Щуп должен быть НАД ЦЕНТРОМ детали.\r\n" +
+                    "1) Касание Z- (верх)\r\n" +
+                    "2) Перепрыгивание на ±{0:0.#}×±{1:0.#} (габарит {2:0.#}×{3:0.#} + запас {4:0.#} мм)\r\n" +
+                    "3) Касание 4 стенок на глубине Z-{5:0.#} мм\r\n{6}",
+                    approxX * 0.5 + margin, approxY * 0.5 + margin, approxX, approxY, margin, zDrop,
+                    autoSim ? "[РЕЖИМ СИМУЛЯЦИИ: авто-тык ВКЛ]\r\n" : ""),
+                    "Наружный обмер 5 точек", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+
+                isMillProbing = true;
+                btnQuickProbe.Enabled = false;
+                Thread th = new Thread(delegate() {
+                    try
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            lblProbeHint.Text = "Замер 1/5 (Z- верх)...";
+                            lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                        });
+                        string err;
+                        string gZ = main.BuildSingleTouchZCode(startX, startY, false);
+                        if (!RunMillPipeWaitIdle(gZ, autoSim, out err))
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProbeHint.Text = "Ошибка Z: " + err;
+                                lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                            });
+                            return;
+                        }
+                        double wx, wy, zTop;
+                        if (!main.TryReadWorkCoords(out wx, out wy, out zTop)) return;
+
+                        double zSafe = zTop + safeUp;
+                        double zProbe = zTop - zDrop;
+                        double xMin = startX - approxX * 0.5;
+                        double xMax = startX + approxX * 0.5;
+                        double yMin = startY - approxY * 0.5;
+                        double yMax = startY + approxY * 0.5;
+
+                        string[] sAxes = new string[] { "X", "X", "Y", "Y" };
+                        int[] sDirs = new int[] { 1, -1, 1, -1 }; // X+ hits left wall, X- hits right wall, etc.
+                        string[] sLabels = new string[] { "2/5 (X левая)", "3/5 (X правая)", "4/5 (Y перед)", "5/5 (Y зад)" };
+
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int stepIdx = k;
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProbeHint.Text = "Замер " + sLabels[stepIdx] + "...";
+                                lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                            });
+
+                            double tx = (k == 0) ? (startX - approxX * 0.5 - margin)
+                                      : (k == 1) ? (startX + approxX * 0.5 + margin)
+                                      : ((xMin + xMax) * 0.5);
+                            double ty = (k == 2) ? (startY - approxY * 0.5 - margin)
+                                      : (k == 3) ? (startY + approxY * 0.5 + margin)
+                                      : startY;
+
+                            string gMove = string.Format(CultureInfo.InvariantCulture,
+                                "G90\r\nG01 Z{0:0.000} F{1:0}\r\nG01 X{2:0.000} Y{3:0.000} F{4:0}\r\nG01 Z{5:0.000} F{1:0}\r\nM30\r\n",
+                                zSafe, zFeed, tx, ty, xyFeed, zProbe);
+                            if (!RunMillPipeWaitIdle(gMove, false, out err))
+                            {
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    lblProbeHint.Text = "Ошибка переезда: " + err;
+                                    lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                                });
+                                return;
+                            }
+
+                            string gTouch = main.BuildSingleTouchAxisCode(sAxes[k], sDirs[k]);
+                            if (!RunMillPipeWaitIdle(gTouch, autoSim, out err))
+                            {
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    lblProbeHint.Text = "Ошибка " + sLabels[stepIdx] + ": " + err;
+                                    lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                                });
+                                return;
+                            }
+
+                            if (main.TryReadWorkCoords(out wx, out wy, out zProbe))
+                            {
+                                if (k == 0) xMin = wx + rBall;
+                                else if (k == 1) xMax = wx - rBall;
+                                else if (k == 2) yMin = wy + rBall;
+                                else if (k == 3) yMax = wy - rBall;
+                                zProbe = zTop - zDrop;
+                            }
+
+                            string gUp = string.Format(CultureInfo.InvariantCulture,
+                                "G90\r\nG01 Z{0:0.000} F{1:0}\r\nM30\r\n", zSafe, zFeed);
+                            RunMillPipeWaitIdle(gUp, false, out err);
+                        }
+
+                        double cx = (xMin + xMax) * 0.5;
+                        double cy = (yMin + yMax) * 0.5;
+                        double wxSize = Math.Abs(xMax - xMin);
+                        double wySize = Math.Abs(yMax - yMin);
+                        double dAvg = (wxSize + wySize) * 0.5;
+
+                        string gHome = string.Format(CultureInfo.InvariantCulture,
+                            "G90\r\nG01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
+                        RunMillPipeWaitIdle(gHome, false, out err);
+
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            suppressMillRegen = true;
+                            tbBaseX.Text = cx.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseY.Text = cy.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseZ.Text = zTop.ToString("0.000", CultureInfo.InvariantCulture);
+                            if (op == 1)
+                            {
+                                cbFaceOrigin.SelectedIndex = 1;
+                                tbFaceX.Text = wxSize.ToString("0.000", CultureInfo.InvariantCulture);
+                                tbFaceY.Text = wySize.ToString("0.000", CultureInfo.InvariantCulture);
+                            }
+                            else if (gIdx == 3)
+                            {
+                                tbChDimX.Text = dAvg.ToString("0.000", CultureInfo.InvariantCulture);
+                            }
+                            else
+                            {
+                                cbChOrigin.SelectedIndex = 0;
+                                tbChDimX.Text = wxSize.ToString("0.000", CultureInfo.InvariantCulture);
+                                tbChDimY.Text = wySize.ToString("0.000", CultureInfo.InvariantCulture);
+                            }
+                            suppressMillRegen = false;
+                            RegenerateMillCode();
+                            lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                            lblProbeHint.Text = (gIdx == 3)
+                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00} Z{1:0.00} @ X{2:0.00} Y{3:0.00}", dAvg, zTop, cx, cy)
+                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00} Z{2:0.00} @ X{3:0.00} Y{4:0.00}", wxSize, wySize, zTop, cx, cy);
                         });
                     }
                     finally

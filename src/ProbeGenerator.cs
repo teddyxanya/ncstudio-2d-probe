@@ -302,7 +302,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.2";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1625,6 +1625,7 @@ namespace NcStudioProbeGen
                 sb.AppendLine("G90");
             }
 
+            sb.AppendLine("G90");
             sb.AppendLine("M801 \"|M|Probe OK\"");
             sb.AppendLine("M30");
             tbCode.Text = sb.ToString();
@@ -2241,6 +2242,8 @@ namespace NcStudioProbeGen
                     "shift=" + tbShift.Text, "wx=" + tbWx.Text, "wy=" + tbWy.Text,
                     "clr=" + tbClr.Text, "zdown=" + tbZdown.Text, "zf=" + tbZf.Text,
                     "probezfirst=" + (chkProbeZFirst.Checked ? "1" : "0"),
+                    "double=" + (chkDouble.Checked ? "1" : "0"),
+                    "nozero=" + (chkNoZero.Checked ? "1" : "0"),
                     "alignstep=" + tbAlignStep.Text
                 };
                 File.WriteAllLines(iniPath, lines, Encoding.ASCII);
@@ -2277,6 +2280,8 @@ namespace NcStudioProbeGen
                     else if (k == "zdown") tbZdown.Text = v;
                     else if (k == "zf") tbZf.Text = v;
                     else if (k == "probezfirst") chkProbeZFirst.Checked = (v == "1");
+                    else if (k == "double") chkDouble.Checked = (v == "1");
+                    else if (k == "nozero") chkNoZero.Checked = (v == "1");
                     else if (k == "alignstep") tbAlignStep.Text = v;
                 }
             }
@@ -2411,7 +2416,8 @@ namespace NcStudioProbeGen
                 DrawProbe(g, cx, cy); DrawZero(g, zeroPen, cx, cy);
             }
 
-            g.DrawString("Красный = старт щупа, Синий крест = ноль", new Font("Segoe UI", 7.5F), Brushes.LightSlateGray, 6, 122);
+            using (Font fLeg = new Font("Segoe UI", 7.5F))
+                g.DrawString("Красный = старт щупа, Синий крест = ноль", fLeg, Brushes.LightSlateGray, 6, 122);
             partBrush.Dispose(); partPen.Dispose(); bgBrush.Dispose(); dashPen.Dispose(); zeroPen.Dispose();
         }
 

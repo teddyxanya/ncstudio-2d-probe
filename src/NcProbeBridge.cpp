@@ -16,6 +16,7 @@ typedef void* (__cdecl *FnGetNcKernel)();
 typedef bool  (__thiscall *FnIsNcKernelIdle)(void* self);
 typedef bool  (__thiscall *FnIsParseEngineIdle)(void* self);
 typedef unsigned int (__thiscall *FnGetModestate)(void* self);
+typedef void  (__thiscall *FnSetModestateMode)(void* self, unsigned int modeBits);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
 typedef bool  (__thiscall *FnRunGCode)(void* self, const char* gcode, int msnType);
 typedef void  (__thiscall *FnStop)(void* self);
@@ -31,6 +32,7 @@ static FnGetNcKernel         g_GetNcKernel         = NULL;
 static FnIsNcKernelIdle      g_IsNcKernelIdle      = NULL;
 static FnIsParseEngineIdle   g_IsParseEngineIdle   = NULL;
 static FnGetModestate        g_GetModestate        = NULL;
+static FnSetModestateMode    g_SetModestateMode    = NULL;
 static FnLoadFile            g_LoadFile            = NULL;
 static FnRunGCode            g_RunGCode            = NULL;
 static FnStop                g_Stop                = NULL;
@@ -77,6 +79,7 @@ static bool InitNcCoreExports()
     g_IsNcKernelIdle      = (FnIsNcKernelIdle)GetProcAddress(hCore, "?IsNcKernelIdle@CNcKernel@@QAE_NXZ");
     g_IsParseEngineIdle   = (FnIsParseEngineIdle)GetProcAddress(hCore, "?IsParseEngineIdle@CNcKernel@@QAE_NXZ");
     g_GetModestate        = (FnGetModestate)GetProcAddress(hCore, "?GetModestate@CNcKernel@@QAE?AW4ms_t@@XZ");
+    g_SetModestateMode    = (FnSetModestateMode)GetProcAddress(hCore, "?SetModestate_Mode@CNcKernel@@QAEXW4ms_t@@@Z");
     g_LoadFile            = (FnLoadFile)GetProcAddress(hCore, "?LoadFile@CNcKernel@@UAE_NPBD@Z");
     g_RunGCode            = (FnRunGCode)GetProcAddress(hCore, "?RunGCode@CNcKernel@@QAE_NPBDW4msn_t@@@Z");
     g_Stop                = (FnStop)GetProcAddress(hCore, "?Stop@CNcKernel@@UAEXXZ");
@@ -322,7 +325,15 @@ static int SehRunGCode(const char* gcode, unsigned int* outMs, int* outParseIdle
             Sleep(40);
         }
 
-        if (g_GetModestate) *outMs = g_GetModestate(k);
+        if (g_GetModestate) {
+            *outMs = g_GetModestate(k);
+            // Auto-exit BKREF/disallowed mode 0x0300 -> Auto mode 0x0200 (0x0201 = Auto+Idle)
+            if (((*outMs) & 0xFF00u) == 0x0300u && g_SetModestateMode) {
+                g_SetModestateMode(k, 0x0200u);
+                Sleep(80);
+                *outMs = g_GetModestate(k);
+            }
+        }
         if (g_IsNcKernelIdle && !g_IsNcKernelIdle(k)) return -3; // BUSY
         if (g_IsParseEngineIdle && !g_IsParseEngineIdle(k)) { *outParseIdle = 0; return -3; } // PARSE BUSY
         return g_RunGCode(k, gcode, 0) ? 1 : 0;

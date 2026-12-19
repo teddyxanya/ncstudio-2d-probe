@@ -20,7 +20,7 @@
 
 | Файл / папка | Назначение |
 |---|---|
-| `NcStudio_Probe_Generator.exe` + `.exe.config` | **Основная утилита** (156 КБ, x86, `.NET 2.0/3.5` + `.NET 4.x`). Мини-панель поверх NcStudio, **демо-кнопки датчика**, **перевод аварий портов**, живой DRO (50 мс), КИМ-компас с 2D/3D сборкой и **«0 в центр XY» (`SetWorkcoor`)**, «Быстрая фрезеровка» по замерам и DLL-мост. |
+| `NcStudio_Probe_Generator.exe` + `.exe.config` | **Основная утилита v3.0** (164 КБ, x86, `.NET 2.0/3.5` + `.NET 4.x`). **Единое окно Industrial Dark CNC** с 3 вкладками (**3D-Щуп**, **КИМ / 3D-Обмер**, **Фрезеровка**), цифровым DRO `X/Y/Z` (50 мс), кнопкой-пилюлей DLL, сворачиваемой панелью `SIM`, переводом аварий, `SetWorkcoor` и `Мини-панелью`. |
 | `NcProbeBridge.dll` + `src/NcProbeBridge.cpp` | **Нативный 32-битный C++ мост** к `NcCore.dll` (`GetNcKernel`, `LoadFile`, `RunGCode`, `Stop`, `SimulateInport`, `SetWorkcoor`, `SetNcKernelHook`, `GetPortAlarmMessage` CP936→UTF-8) через Named Pipe `\\.\pipe\NcStudioProbeBridge`. |
 | `Запустить_Генератор.cmd` + `NcStudio_Probe_Generator.hta` | **Запасной оконный вариант** через встроенный `mshta.exe` (если политика на станке запрещает запуск `.exe`). Совместим даже с IE8 на Windows 7. |
 | `NcStudio_Probe_Generator.html` | **Браузерный вариант** (офлайн, ES5, без зависимостей) — скачивает `.nc` файл или копирует G-код в буфер. |

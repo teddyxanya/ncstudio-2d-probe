@@ -115,14 +115,18 @@ namespace NcStudioProbeGen
         private Dictionary<string, ModeInfo> modes = new Dictionary<string, ModeInfo>();
         private Dictionary<string, Button> modeButtons = new Dictionary<string, Button>();
 
-        private Panel topBar, simBar, leftPanel, midPanel, rightPanel, pnlMiniActions;
+        private Panel headerBar, simBar, contentHost, pnlTabProbe, pnlTabCmm, pnlTabMill;
+        private Panel leftPanel, midPanel, rightPanel, pnlMiniActions;
+        private Panel indTabProbe, indTabCmm, indTabMill;
         private FlowLayoutPanel settingsFlow;
-        private Button btnMiniToggle, btnBridgeConnect, btnScanOpen, btnMillOpen;
+        private Button btnTabProbe, btnTabCmm, btnTabMill;
+        private Button btnMiniToggle, btnTopMostToggle, btnBridgePill, btnSimBarToggle;
         private Button btnSimPulse, btnSimDblPulse, btnSimHold, btnSimToggle, btnSimReset;
-        private Label lblSimState;
+        private Label lblSimState, lblDroX, lblDroY, lblDroZ, lblDroOffline;
+        private Panel pnlDroStrip;
         private bool simToggleActive = false;
+        private int activeTabIndex = 0;
         private CheckBox chkTopMost;
-        private Label lblBridgeStatus, lblDro;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
         private IntPtr cachedNcRoot = IntPtr.Zero;
@@ -133,7 +137,7 @@ namespace NcStudioProbeGen
         private List<ScanPoint> lastScanPoints = new List<ScanPoint>();
         private List<MeasuredFeature> lastFeatures = new List<MeasuredFeature>();
         private bool isMiniMode = false;
-        private Size fullSize = new Size(1096, 825);
+        private Size fullSize = new Size(1180, 760);
 
         private PictureBox picDiagram;
         private Label lblNote;
@@ -156,6 +160,7 @@ namespace NcStudioProbeGen
             InitUI();
             LoadSettings();
             SelectMode("in_xy");
+            SwitchTab(0);
             RefreshBridgeStatusQuiet();
             droTimer = new System.Windows.Forms.Timer();
             droTimer.Interval = 50;
@@ -213,139 +218,271 @@ namespace NcStudioProbeGen
             return p;
         }
 
+        private Button MakeTabBtn(string text, int x, int w)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Location = new Point(x, 0);
+            b.Size = new Size(w, 46);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = Color.FromArgb(17, 21, 28);
+            b.ForeColor = Color.FromArgb(175, 188, 210);
+            b.Font = new Font("Segoe UI", 9.3F, FontStyle.Bold);
+            b.Cursor = Cursors.Hand;
+            return b;
+        }
+
+        private Panel MakeTabIndicator(int x, int w)
+        {
+            Panel p = new Panel();
+            p.Location = new Point(x, 46);
+            p.Size = new Size(w, 4);
+            p.BackColor = Color.FromArgb(37, 99, 235);
+            return p;
+        }
+
+        private void SwitchTab(int tabIdx)
+        {
+            if (isMiniMode && tabIdx != 0) BtnMiniToggle_Click(this, EventArgs.Empty);
+            activeTabIndex = tabIdx;
+
+            pnlTabProbe.Visible = (tabIdx == 0);
+            pnlTabCmm.Visible = (tabIdx == 1);
+            pnlTabMill.Visible = (tabIdx == 2);
+
+            Color activeBg = Color.FromArgb(26, 33, 46);
+            Color idleBg = Color.FromArgb(17, 21, 28);
+            btnTabProbe.BackColor = (tabIdx == 0) ? activeBg : idleBg;
+            btnTabCmm.BackColor = (tabIdx == 1) ? activeBg : idleBg;
+            btnTabMill.BackColor = (tabIdx == 2) ? activeBg : idleBg;
+
+            btnTabProbe.ForeColor = (tabIdx == 0) ? Color.White : Color.FromArgb(160, 175, 200);
+            btnTabCmm.ForeColor = (tabIdx == 1) ? Color.White : Color.FromArgb(160, 175, 200);
+            btnTabMill.ForeColor = (tabIdx == 2) ? Color.White : Color.FromArgb(160, 175, 200);
+
+            indTabProbe.Visible = (tabIdx == 0);
+            indTabCmm.Visible = (tabIdx == 1);
+            indTabMill.Visible = (tabIdx == 2);
+
+            if (tabIdx == 1 && scanForm == null) EnsureEmbeddedScanForm();
+            if (tabIdx == 2 && millForm == null) EnsureEmbeddedMillForm();
+        }
+
+        private void EnsureEmbeddedScanForm()
+        {
+            if (scanForm != null && !scanForm.IsDisposed) return;
+            scanForm = new ScanForm(this);
+            scanForm.TopLevel = false;
+            scanForm.FormBorderStyle = FormBorderStyle.None;
+            scanForm.Dock = DockStyle.Fill;
+            pnlTabCmm.Controls.Add(scanForm);
+            scanForm.Show();
+        }
+
+        private void EnsureEmbeddedMillForm()
+        {
+            if (millForm != null && !millForm.IsDisposed) return;
+            millForm = new MillForm(this);
+            millForm.TopLevel = false;
+            millForm.FormBorderStyle = FormBorderStyle.None;
+            millForm.Dock = DockStyle.Fill;
+            pnlTabMill.Controls.Add(millForm);
+            millForm.Show();
+        }
+
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп + КИМ + Фрезеровка v2.2.3";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0";
             this.Size = fullSize;
-            this.MinimumSize = new Size(365, 620);
+            this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.Font = new Font("Segoe UI", 8.8F);
-            this.BackColor = Color.FromArgb(30, 34, 42);
+            this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 234, 240);
 
-            // TOP TOOLBAR
-            topBar = new Panel();
-            topBar.Location = new Point(10, 6);
-            topBar.Size = new Size(1062, 32);
-            topBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            topBar.BackColor = Color.FromArgb(35, 41, 52);
-            this.Controls.Add(topBar);
+            // Hidden compatibility checkbox kept for mini-mode TopMost sync
+            chkTopMost = new CheckBox();
+            chkTopMost.Checked = false;
+            chkTopMost.Visible = false;
+            chkTopMost.CheckedChanged += delegate {
+                this.TopMost = chkTopMost.Checked;
+                if (btnTopMostToggle != null)
+                {
+                    btnTopMostToggle.BackColor = chkTopMost.Checked ? Color.FromArgb(37, 99, 235) : Color.FromArgb(36, 44, 58);
+                    btnTopMostToggle.ForeColor = chkTopMost.Checked ? Color.White : Color.FromArgb(190, 202, 222);
+                }
+            };
+            this.Controls.Add(chkTopMost);
+
+            // === UNIFIED TOP HEADER (Tabs + Industrial DRO + System Pills) ===
+            headerBar = new Panel();
+            headerBar.Dock = DockStyle.Top;
+            headerBar.Height = 50;
+            headerBar.BackColor = Color.FromArgb(17, 21, 28);
+            this.Controls.Add(headerBar);
+
+            btnTabProbe = MakeTabBtn("1. 3D-Щуп", 0, 120);
+            btnTabProbe.Click += delegate { SwitchTab(0); };
+            indTabProbe = MakeTabIndicator(0, 120);
+
+            btnTabCmm = MakeTabBtn("2. КИМ / 3D-Обмер", 120, 160);
+            btnTabCmm.Click += delegate { SwitchTab(1); };
+            indTabCmm = MakeTabIndicator(120, 160);
+
+            btnTabMill = MakeTabBtn("3. Фрезеровка", 280, 134);
+            btnTabMill.Click += delegate { SwitchTab(2); };
+            indTabMill = MakeTabIndicator(280, 134);
+
+            headerBar.Controls.AddRange(new Control[] { btnTabProbe, indTabProbe, btnTabCmm, indTabCmm, btnTabMill, indTabMill });
+
+            // Center Industrial Digital DRO Strip
+            pnlDroStrip = new Panel();
+            pnlDroStrip.Location = new Point(426, 8);
+            pnlDroStrip.Size = new Size(390, 34);
+            pnlDroStrip.BackColor = Color.FromArgb(12, 15, 21);
+            pnlDroStrip.BorderStyle = BorderStyle.FixedSingle;
+            headerBar.Controls.Add(pnlDroStrip);
+
+            lblDroX = new Label();
+            lblDroX.Text = "X  ---.---";
+            lblDroX.Location = new Point(6, 6);
+            lblDroX.Size = new Size(124, 22);
+            lblDroX.ForeColor = Color.FromArgb(248, 113, 113);
+            lblDroX.Font = new Font("Consolas", 10.6F, FontStyle.Bold);
+            lblDroX.TextAlign = ContentAlignment.MiddleLeft;
+
+            lblDroY = new Label();
+            lblDroY.Text = "Y  ---.---";
+            lblDroY.Location = new Point(134, 6);
+            lblDroY.Size = new Size(124, 22);
+            lblDroY.ForeColor = Color.FromArgb(74, 222, 128);
+            lblDroY.Font = new Font("Consolas", 10.6F, FontStyle.Bold);
+            lblDroY.TextAlign = ContentAlignment.MiddleLeft;
+
+            lblDroZ = new Label();
+            lblDroZ.Text = "Z  ---.---";
+            lblDroZ.Location = new Point(262, 6);
+            lblDroZ.Size = new Size(122, 22);
+            lblDroZ.ForeColor = Color.FromArgb(96, 165, 250);
+            lblDroZ.Font = new Font("Consolas", 10.6F, FontStyle.Bold);
+            lblDroZ.TextAlign = ContentAlignment.MiddleLeft;
+
+            lblDroOffline = new Label();
+            lblDroOffline.Text = "NcStudio не запущена";
+            lblDroOffline.Location = new Point(0, 0);
+            lblDroOffline.Size = new Size(388, 32);
+            lblDroOffline.ForeColor = Color.FromArgb(130, 145, 170);
+            lblDroOffline.Font = new Font("Segoe UI", 8.6F);
+            lblDroOffline.TextAlign = ContentAlignment.MiddleCenter;
+            lblDroOffline.Visible = false;
+
+            pnlDroStrip.Controls.AddRange(new Control[] { lblDroX, lblDroY, lblDroZ, lblDroOffline });
+
+            // Right System Pill Controls (anchored Top|Right)
+            Panel pnlRightPills = new Panel();
+            pnlRightPills.Dock = DockStyle.Right;
+            pnlRightPills.Width = 340;
+            pnlRightPills.BackColor = Color.FromArgb(17, 21, 28);
+            headerBar.Controls.Add(pnlRightPills);
+
+            btnBridgePill = new Button();
+            btnBridgePill.Text = "○ Подкл. DLL";
+            btnBridgePill.Location = new Point(6, 10);
+            btnBridgePill.Size = new Size(146, 30);
+            btnBridgePill.BackColor = Color.FromArgb(36, 44, 58);
+            btnBridgePill.ForeColor = Color.FromArgb(200, 212, 232);
+            btnBridgePill.FlatStyle = FlatStyle.Flat;
+            btnBridgePill.FlatAppearance.BorderColor = Color.FromArgb(52, 64, 86);
+            btnBridgePill.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnBridgePill.Click += BtnBridgeConnect_Click;
+
+            btnSimBarToggle = new Button();
+            btnSimBarToggle.Text = "SIM";
+            btnSimBarToggle.Location = new Point(158, 10);
+            btnSimBarToggle.Size = new Size(52, 30);
+            btnSimBarToggle.BackColor = Color.FromArgb(36, 44, 58);
+            btnSimBarToggle.ForeColor = Color.FromArgb(255, 209, 102);
+            btnSimBarToggle.FlatStyle = FlatStyle.Flat;
+            btnSimBarToggle.FlatAppearance.BorderColor = Color.FromArgb(72, 60, 38);
+            btnSimBarToggle.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnSimBarToggle.Click += delegate {
+                simBar.Visible = !simBar.Visible;
+                btnSimBarToggle.BackColor = simBar.Visible ? Color.FromArgb(148, 86, 24) : Color.FromArgb(36, 44, 58);
+            };
 
             btnMiniToggle = new Button();
-            btnMiniToggle.Text = "Мини-панель";
-            btnMiniToggle.Location = new Point(6, 4);
-            btnMiniToggle.Size = new Size(102, 24);
-            btnMiniToggle.BackColor = Color.FromArgb(46, 74, 114);
-            btnMiniToggle.ForeColor = Color.White;
+            btnMiniToggle.Text = "Мини";
+            btnMiniToggle.Location = new Point(216, 10);
+            btnMiniToggle.Size = new Size(54, 30);
+            btnMiniToggle.BackColor = Color.FromArgb(36, 44, 58);
+            btnMiniToggle.ForeColor = Color.FromArgb(215, 226, 245);
             btnMiniToggle.FlatStyle = FlatStyle.Flat;
+            btnMiniToggle.FlatAppearance.BorderColor = Color.FromArgb(52, 64, 86);
             btnMiniToggle.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
             btnMiniToggle.Click += BtnMiniToggle_Click;
-            topBar.Controls.Add(btnMiniToggle);
 
-            chkTopMost = new CheckBox();
-            chkTopMost.Text = "Поверх окон";
-            chkTopMost.Location = new Point(116, 6);
-            chkTopMost.Size = new Size(102, 20);
-            chkTopMost.ForeColor = Color.FromArgb(215, 228, 248);
-            chkTopMost.CheckedChanged += delegate { this.TopMost = chkTopMost.Checked; };
-            topBar.Controls.Add(chkTopMost);
+            btnTopMostToggle = new Button();
+            btnTopMostToggle.Text = "Поверх";
+            btnTopMostToggle.Location = new Point(276, 10);
+            btnTopMostToggle.Size = new Size(58, 30);
+            btnTopMostToggle.BackColor = Color.FromArgb(36, 44, 58);
+            btnTopMostToggle.ForeColor = Color.FromArgb(190, 202, 222);
+            btnTopMostToggle.FlatStyle = FlatStyle.Flat;
+            btnTopMostToggle.FlatAppearance.BorderColor = Color.FromArgb(52, 64, 86);
+            btnTopMostToggle.Font = new Font("Segoe UI", 8.0F);
+            btnTopMostToggle.Click += delegate { chkTopMost.Checked = !chkTopMost.Checked; };
 
-            btnBridgeConnect = new Button();
-            btnBridgeConnect.Text = "DLL-мост к NcStudio";
-            btnBridgeConnect.Location = new Point(222, 4);
-            btnBridgeConnect.Size = new Size(134, 24);
-            btnBridgeConnect.BackColor = Color.FromArgb(52, 64, 84);
-            btnBridgeConnect.ForeColor = Color.White;
-            btnBridgeConnect.FlatStyle = FlatStyle.Flat;
-            btnBridgeConnect.Font = new Font("Segoe UI", 8F);
-            btnBridgeConnect.Click += BtnBridgeConnect_Click;
-            topBar.Controls.Add(btnBridgeConnect);
+            pnlRightPills.Controls.AddRange(new Control[] { btnBridgePill, btnSimBarToggle, btnMiniToggle, btnTopMostToggle });
 
-            btnScanOpen = new Button();
-            btnScanOpen.Text = "Обмер / Скан";
-            btnScanOpen.Location = new Point(362, 4);
-            btnScanOpen.Size = new Size(104, 24);
-            btnScanOpen.BackColor = Color.FromArgb(46, 98, 72);
-            btnScanOpen.ForeColor = Color.White;
-            btnScanOpen.FlatStyle = FlatStyle.Flat;
-            btnScanOpen.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
-            btnScanOpen.Click += BtnScanOpen_Click;
-            topBar.Controls.Add(btnScanOpen);
-
-            btnMillOpen = new Button();
-            btnMillOpen.Text = "Фрезеровка";
-            btnMillOpen.Location = new Point(472, 4);
-            btnMillOpen.Size = new Size(96, 24);
-            btnMillOpen.BackColor = Color.FromArgb(148, 86, 24);
-            btnMillOpen.ForeColor = Color.White;
-            btnMillOpen.FlatStyle = FlatStyle.Flat;
-            btnMillOpen.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
-            btnMillOpen.Click += BtnMillOpen_Click;
-            topBar.Controls.Add(btnMillOpen);
-
-            lblBridgeStatus = new Label();
-            lblBridgeStatus.Text = "Мост: не подключен";
-            lblBridgeStatus.Location = new Point(574, 7);
-            lblBridgeStatus.Size = new Size(188, 18);
-            lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
-            lblBridgeStatus.Font = new Font("Segoe UI", 8.0F);
-            topBar.Controls.Add(lblBridgeStatus);
-
-            lblDro = new Label();
-            lblDro.Text = "DRO: NcStudio не найдена";
-            lblDro.Location = new Point(766, 7);
-            lblDro.Size = new Size(290, 18);
-            lblDro.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblDro.TextAlign = ContentAlignment.MiddleRight;
-            lblDro.ForeColor = Color.FromArgb(160, 175, 198);
-            lblDro.Font = new Font("Consolas", 8.6F, FontStyle.Bold);
-            topBar.Controls.Add(lblDro);
-
-            // DEMO SENSOR SIMULATION BAR (SimulateInport via NcProbeBridge.dll)
+            // === COLLAPSIBLE BOTTOM DEMO SENSOR & ALARM BAR ===
             simBar = new Panel();
-            simBar.Location = new Point(10, 41);
-            simBar.Size = new Size(1062, 30);
-            simBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            simBar.BackColor = Color.FromArgb(44, 38, 28);
+            simBar.Dock = DockStyle.Bottom;
+            simBar.Height = 36;
+            simBar.BackColor = Color.FromArgb(36, 30, 22);
+            simBar.Visible = false;
             this.Controls.Add(simBar);
 
             Label lblSimTitle = new Label();
-            lblSimTitle.Text = "ДЕМО-ЩУП (симуляция):";
-            lblSimTitle.Location = new Point(8, 7);
-            lblSimTitle.Size = new Size(156, 16);
+            lblSimTitle.Text = "ДЕМО-ЩУП (SIM):";
+            lblSimTitle.Location = new Point(12, 10);
+            lblSimTitle.Size = new Size(118, 16);
             lblSimTitle.ForeColor = Color.FromArgb(255, 209, 102);
             lblSimTitle.Font = new Font("Segoe UI", 8.1F, FontStyle.Bold);
             simBar.Controls.Add(lblSimTitle);
 
             btnSimPulse = new Button();
             btnSimPulse.Text = "Тык (300 мс)";
-            btnSimPulse.Location = new Point(168, 3);
+            btnSimPulse.Location = new Point(136, 6);
             btnSimPulse.Size = new Size(102, 24);
-            btnSimPulse.BackColor = Color.FromArgb(148, 86, 24);
+            btnSimPulse.BackColor = Color.FromArgb(180, 96, 18);
             btnSimPulse.ForeColor = Color.White;
             btnSimPulse.FlatStyle = FlatStyle.Flat;
+            btnSimPulse.FlatAppearance.BorderSize = 0;
             btnSimPulse.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnSimPulse.Click += delegate { TriggerDemoPulse(1); };
             simBar.Controls.Add(btnSimPulse);
 
             btnSimDblPulse = new Button();
-            btnSimDblPulse.Text = "2-ступ. тык (G904)";
-            btnSimDblPulse.Location = new Point(276, 3);
-            btnSimDblPulse.Size = new Size(128, 24);
-            btnSimDblPulse.BackColor = Color.FromArgb(31, 92, 168);
+            btnSimDblPulse.Text = "2-ступ. (G904)";
+            btnSimDblPulse.Location = new Point(244, 6);
+            btnSimDblPulse.Size = new Size(116, 24);
+            btnSimDblPulse.BackColor = Color.FromArgb(37, 99, 235);
             btnSimDblPulse.ForeColor = Color.White;
             btnSimDblPulse.FlatStyle = FlatStyle.Flat;
+            btnSimDblPulse.FlatAppearance.BorderSize = 0;
             btnSimDblPulse.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnSimDblPulse.Click += delegate { TriggerDemoPulse(2); };
             simBar.Controls.Add(btnSimDblPulse);
 
             btnSimHold = new Button();
-            btnSimHold.Text = "Зажать (удерж.)";
-            btnSimHold.Location = new Point(410, 3);
-            btnSimHold.Size = new Size(116, 24);
+            btnSimHold.Text = "Зажать";
+            btnSimHold.Location = new Point(366, 6);
+            btnSimHold.Size = new Size(80, 24);
             btnSimHold.BackColor = Color.FromArgb(106, 62, 140);
             btnSimHold.ForeColor = Color.White;
             btnSimHold.FlatStyle = FlatStyle.Flat;
+            btnSimHold.FlatAppearance.BorderSize = 0;
             btnSimHold.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnSimHold.MouseDown += delegate { SetDemoSensorHold(true); };
             btnSimHold.MouseUp += delegate { SetDemoSensorHold(false); };
@@ -354,43 +491,69 @@ namespace NcStudioProbeGen
 
             btnSimToggle = new Button();
             btnSimToggle.Text = "Залип: ВЫКЛ";
-            btnSimToggle.Location = new Point(532, 3);
-            btnSimToggle.Size = new Size(118, 24);
+            btnSimToggle.Location = new Point(452, 6);
+            btnSimToggle.Size = new Size(116, 24);
             btnSimToggle.BackColor = Color.FromArgb(52, 60, 76);
             btnSimToggle.ForeColor = Color.White;
             btnSimToggle.FlatStyle = FlatStyle.Flat;
+            btnSimToggle.FlatAppearance.BorderSize = 0;
             btnSimToggle.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnSimToggle.Click += delegate { ToggleDemoSensor(); };
             simBar.Controls.Add(btnSimToggle);
 
             btnSimReset = new Button();
             btnSimReset.Text = "Сброс";
-            btnSimReset.Location = new Point(656, 3);
+            btnSimReset.Location = new Point(574, 6);
             btnSimReset.Size = new Size(64, 24);
-            btnSimReset.BackColor = Color.FromArgb(75, 50, 56);
+            btnSimReset.BackColor = Color.FromArgb(88, 48, 54);
             btnSimReset.ForeColor = Color.White;
             btnSimReset.FlatStyle = FlatStyle.Flat;
+            btnSimReset.FlatAppearance.BorderSize = 0;
             btnSimReset.Font = new Font("Segoe UI", 8.0F);
             btnSimReset.Click += delegate { ResetDemoSensor(); };
             simBar.Controls.Add(btnSimReset);
 
             lblSimState = new Label();
             lblSimState.Text = "Готов (нужен DLL-мост)";
-            lblSimState.Location = new Point(728, 7);
-            lblSimState.Size = new Size(326, 16);
+            lblSimState.Location = new Point(648, 10);
+            lblSimState.Size = new Size(510, 16);
             lblSimState.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblSimState.ForeColor = Color.FromArgb(200, 190, 160);
-            lblSimState.Font = new Font("Segoe UI", 8.0F);
+            lblSimState.ForeColor = Color.FromArgb(205, 195, 165);
+            lblSimState.Font = new Font("Segoe UI", 8.2F);
             simBar.Controls.Add(lblSimState);
 
-            // LEFT PANEL: Mode buttons
+            // === UNIFIED CONTENT HOST (3 Tabs) ===
+            contentHost = new Panel();
+            contentHost.Dock = DockStyle.Fill;
+            contentHost.BackColor = Color.FromArgb(22, 26, 34);
+            this.Controls.Add(contentHost);
+            contentHost.BringToFront();
+
+            pnlTabProbe = new Panel();
+            pnlTabProbe.Dock = DockStyle.Fill;
+            pnlTabProbe.BackColor = Color.FromArgb(22, 26, 34);
+            contentHost.Controls.Add(pnlTabProbe);
+
+            pnlTabCmm = new Panel();
+            pnlTabCmm.Dock = DockStyle.Fill;
+            pnlTabCmm.BackColor = Color.FromArgb(22, 26, 34);
+            pnlTabCmm.Visible = false;
+            contentHost.Controls.Add(pnlTabCmm);
+
+            pnlTabMill = new Panel();
+            pnlTabMill.Dock = DockStyle.Fill;
+            pnlTabMill.BackColor = Color.FromArgb(22, 26, 34);
+            pnlTabMill.Visible = false;
+            contentHost.Controls.Add(pnlTabMill);
+
+            // LEFT PANEL: Mode buttons (inside pnlTabProbe)
             leftPanel = new Panel();
-            leftPanel.Location = new Point(10, 76);
-            leftPanel.Size = new Size(344, 702);
+            leftPanel.Location = new Point(10, 10);
+            leftPanel.Size = new Size(344, 650);
             leftPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
-            leftPanel.BackColor = Color.FromArgb(38, 43, 54);
+            leftPanel.BackColor = Color.FromArgb(31, 37, 50);
             leftPanel.AutoScroll = true;
-            this.Controls.Add(leftPanel);
+            pnlTabProbe.Controls.Add(leftPanel);
 
             int y = 6;
             y = AddSectionTitle(leftPanel, "ПОИСК КРАЯ И ВЫСОТЫ Z", y);
@@ -471,11 +634,11 @@ namespace NcStudioProbeGen
 
             // MIDDLE PANEL: Diagram + Flow Settings
             midPanel = new Panel();
-            midPanel.Location = new Point(364, 76);
-            midPanel.Size = new Size(362, 702);
+            midPanel.Location = new Point(364, 10);
+            midPanel.Size = new Size(362, 650);
             midPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
-            midPanel.BackColor = Color.FromArgb(38, 43, 54);
-            this.Controls.Add(midPanel);
+            midPanel.BackColor = Color.FromArgb(31, 37, 50);
+            pnlTabProbe.Controls.Add(midPanel);
 
             picDiagram = new PictureBox();
             picDiagram.Location = new Point(12, 10);
@@ -648,86 +811,96 @@ namespace NcStudioProbeGen
 
             // RIGHT PANEL: Output & Save
             rightPanel = new Panel();
-            rightPanel.Location = new Point(736, 76);
-            rightPanel.Size = new Size(336, 702);
+            rightPanel.Location = new Point(736, 10);
+            rightPanel.Size = new Size(418, 650);
             rightPanel.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            rightPanel.BackColor = Color.FromArgb(38, 43, 54);
-            this.Controls.Add(rightPanel);
-
-            Label lfn = MakeLabel("Имя файла (сохраняется рядом с программой):", 12, 10, 310);
-            tbFileName = MakeTextBox("probe.nc", 12, 28, 310);
-            tbFileName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            Button btnSave = new Button();
-            btnSave.Text = "Сохранить в probe.nc";
-            btnSave.Location = new Point(12, 56);
-            btnSave.Size = new Size(310, 32);
-            btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            btnSave.BackColor = Color.FromArgb(35, 134, 54);
-            btnSave.ForeColor = Color.White;
-            btnSave.FlatStyle = FlatStyle.Flat;
-            btnSave.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
-            btnSave.Click += BtnSave_Click;
+            rightPanel.BackColor = Color.FromArgb(31, 37, 50);
+            pnlTabProbe.Controls.Add(rightPanel);
 
             Button btnLoadNc = new Button();
-            btnLoadNc.Text = "Сохранить и открыть в NcStudio";
-            btnLoadNc.Location = new Point(12, 93);
-            btnLoadNc.Size = new Size(310, 30);
+            btnLoadNc.Text = "Открыть в NcStudio";
+            btnLoadNc.Location = new Point(12, 12);
+            btnLoadNc.Size = new Size(394, 38);
             btnLoadNc.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            btnLoadNc.BackColor = Color.FromArgb(31, 92, 168);
+            btnLoadNc.BackColor = Color.FromArgb(37, 99, 235);
             btnLoadNc.ForeColor = Color.White;
             btnLoadNc.FlatStyle = FlatStyle.Flat;
-            btnLoadNc.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            btnLoadNc.FlatAppearance.BorderSize = 0;
+            btnLoadNc.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             btnLoadNc.Click += BtnLoadNc_Click;
 
             Button btnRunDll = new Button();
-            btnRunDll.Text = "Выполнить сразу (DLL-мост)";
-            btnRunDll.Location = new Point(12, 128);
-            btnRunDll.Size = new Size(196, 28);
-            btnRunDll.BackColor = Color.FromArgb(148, 86, 24);
+            btnRunDll.Text = "▶ Пуск (DLL)";
+            btnRunDll.Location = new Point(12, 56);
+            btnRunDll.Size = new Size(256, 32);
+            btnRunDll.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            btnRunDll.BackColor = Color.FromArgb(35, 134, 54);
             btnRunDll.ForeColor = Color.White;
             btnRunDll.FlatStyle = FlatStyle.Flat;
-            btnRunDll.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            btnRunDll.FlatAppearance.BorderSize = 0;
+            btnRunDll.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
             btnRunDll.Click += BtnRunDll_Click;
 
             Button btnStopDll = new Button();
-            btnStopDll.Text = "СТОП (DLL)";
-            btnStopDll.Location = new Point(214, 128);
-            btnStopDll.Size = new Size(108, 28);
+            btnStopDll.Text = "■ СТОП";
+            btnStopDll.Location = new Point(274, 56);
+            btnStopDll.Size = new Size(132, 32);
             btnStopDll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnStopDll.BackColor = Color.FromArgb(168, 42, 42);
+            btnStopDll.BackColor = Color.FromArgb(220, 38, 38);
             btnStopDll.ForeColor = Color.White;
             btnStopDll.FlatStyle = FlatStyle.Flat;
-            btnStopDll.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            btnStopDll.FlatAppearance.BorderSize = 0;
+            btnStopDll.Font = new Font("Segoe UI", 9.0F, FontStyle.Bold);
             btnStopDll.Click += BtnStopDll_Click;
 
+            Label lfn = MakeLabel("Файл:", 12, 98, 42);
+            tbFileName = MakeTextBox("probe.nc", 56, 95, 152);
+            tbFileName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Button btnSave = new Button();
+            btnSave.Text = "Сохранить";
+            btnSave.Location = new Point(214, 94);
+            btnSave.Size = new Size(92, 24);
+            btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSave.BackColor = Color.FromArgb(46, 56, 74);
+            btnSave.ForeColor = Color.White;
+            btnSave.FlatStyle = FlatStyle.Flat;
+            btnSave.FlatAppearance.BorderSize = 0;
+            btnSave.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnSave.Click += BtnSave_Click;
+
             Button btnCopy = new Button();
-            btnCopy.Text = "Скопировать G-код в буфер";
-            btnCopy.Location = new Point(12, 161);
-            btnCopy.Size = new Size(310, 26);
-            btnCopy.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            btnCopy.BackColor = Color.FromArgb(50, 58, 74);
+            btnCopy.Text = "Копировать";
+            btnCopy.Location = new Point(312, 94);
+            btnCopy.Size = new Size(94, 24);
+            btnCopy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnCopy.BackColor = Color.FromArgb(46, 56, 74);
             btnCopy.ForeColor = Color.White;
             btnCopy.FlatStyle = FlatStyle.Flat;
+            btnCopy.FlatAppearance.BorderSize = 0;
+            btnCopy.Font = new Font("Segoe UI", 8.2F);
             btnCopy.Click += BtnCopy_Click;
 
             lblStatus = new Label();
-            lblStatus.Location = new Point(12, 191);
-            lblStatus.Size = new Size(310, 20);
-            lblStatus.ForeColor = Color.FromArgb(126, 231, 135);
+            lblStatus.Location = new Point(12, 124);
+            lblStatus.Size = new Size(394, 18);
+            lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblStatus.ForeColor = Color.FromArgb(74, 222, 128);
+            lblStatus.Font = new Font("Segoe UI", 8.3F, FontStyle.Bold);
 
             tbCode = new TextBox();
-            tbCode.Location = new Point(12, 213);
-            tbCode.Size = new Size(310, 478);
+            tbCode.Location = new Point(12, 146);
+            tbCode.Size = new Size(394, 492);
             tbCode.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             tbCode.Multiline = true;
             tbCode.ReadOnly = true;
             tbCode.ScrollBars = ScrollBars.Vertical;
             tbCode.Font = new Font("Consolas", 8.8F);
-            tbCode.BackColor = Color.FromArgb(17, 20, 26);
+            tbCode.BackColor = Color.FromArgb(14, 18, 25);
             tbCode.ForeColor = Color.FromArgb(166, 227, 161);
+            tbCode.BorderStyle = BorderStyle.FixedSingle;
 
-            rightPanel.Controls.AddRange(new Control[] { lfn, tbFileName, btnSave, btnLoadNc, btnRunDll, btnStopDll, btnCopy, lblStatus, tbCode });
+            rightPanel.Controls.AddRange(new Control[] { btnLoadNc, btnRunDll, btnStopDll, lfn, tbFileName, btnSave, btnCopy, lblStatus, tbCode });
         }
 
         private void BtnMiniToggle_Click(object sender, EventArgs e)
@@ -735,43 +908,37 @@ namespace NcStudioProbeGen
             isMiniMode = !isMiniMode;
             if (isMiniMode)
             {
+                SwitchTab(0);
                 fullSize = this.Size;
                 midPanel.Visible = false;
                 rightPanel.Visible = false;
                 pnlMiniActions.Visible = true;
-                btnMiniToggle.Text = "Полный вид";
+                btnTabCmm.Visible = false;
+                indTabCmm.Visible = false;
+                btnTabMill.Visible = false;
+                indTabMill.Visible = false;
+                pnlDroStrip.Visible = false;
+                btnBridgePill.Visible = false;
+                btnSimBarToggle.Visible = false;
+                btnTopMostToggle.Visible = false;
+                btnMiniToggle.Text = "Полн.";
                 chkTopMost.Checked = true;
                 this.TopMost = true;
-                btnBridgeConnect.Visible = false;
-                btnScanOpen.Visible = false;
-                btnMillOpen.Visible = false;
-                lblBridgeStatus.Visible = false;
-                btnSimDblPulse.Visible = false;
-                btnSimHold.Visible = false;
-                btnSimToggle.Visible = false;
-                btnSimReset.Visible = false;
-                lblSimState.Visible = false;
-                btnSimPulse.Location = new Point(168, 3);
-                btnSimPulse.Size = new Size(168, 24);
-                this.Size = new Size(372, this.Height);
+                this.Size = new Size(378, Math.Max(680, this.Height));
             }
             else
             {
                 pnlMiniActions.Visible = false;
                 midPanel.Visible = true;
                 rightPanel.Visible = true;
-                btnBridgeConnect.Visible = true;
-                btnScanOpen.Visible = true;
-                btnMillOpen.Visible = true;
-                lblBridgeStatus.Visible = true;
-                btnSimDblPulse.Visible = true;
-                btnSimHold.Visible = true;
-                btnSimToggle.Visible = true;
-                btnSimReset.Visible = true;
-                lblSimState.Visible = true;
-                btnSimPulse.Location = new Point(168, 3);
-                btnSimPulse.Size = new Size(102, 24);
-                btnMiniToggle.Text = "Мини-панель";
+                btnTabCmm.Visible = true;
+                btnTabMill.Visible = true;
+                pnlDroStrip.Visible = true;
+                btnBridgePill.Visible = true;
+                btnSimBarToggle.Visible = true;
+                btnTopMostToggle.Visible = true;
+                btnMiniToggle.Text = "Мини";
+                SwitchTab(activeTabIndex);
                 this.Size = fullSize;
             }
         }
@@ -1495,8 +1662,10 @@ namespace NcStudioProbeGen
                 bool hasSim = resp.Contains("SIMIO=1");
                 bool isSimu = resp.Contains("SIMU=1") || resp.Contains("SIMVER=1");
                 bool hasHook = resp.Contains("HOOK=1");
-                lblBridgeStatus.Text = "Мост: ОК (" + (idle ? "Своб." : "Занят") + (isSimu ? ", SIMU" : "") + (hasHook ? ", H" : "") + ")";
-                lblBridgeStatus.ForeColor = Color.FromArgb(126, 231, 135);
+                btnBridgePill.Text = "● DLL: " + (idle ? "Своб." : "Занят") + (isSimu ? " SIM" : "") + (hasHook ? " H" : "");
+                btnBridgePill.ForeColor = Color.FromArgb(74, 222, 128);
+                btnBridgePill.BackColor = Color.FromArgb(20, 46, 32);
+                btnBridgePill.FlatAppearance.BorderColor = Color.FromArgb(46, 134, 72);
                 if (!hasSim && lblSimState != null)
                 {
                     lblSimState.Text = "Перезапустите NcStudio (старая DLL)";
@@ -1513,6 +1682,11 @@ namespace NcStudioProbeGen
                             lastAlarmShown = msg;
                             lblSimState.Text = "АВАРИЯ: " + msg;
                             lblSimState.ForeColor = Color.FromArgb(255, 105, 105);
+                            if (!simBar.Visible)
+                            {
+                                simBar.Visible = true;
+                                btnSimBarToggle.BackColor = Color.FromArgb(180, 42, 42);
+                            }
                         }
                     }
                     else if (alm != null && alm.StartsWith("OK NONE") && lastAlarmShown.Length > 0)
@@ -1520,16 +1694,18 @@ namespace NcStudioProbeGen
                         lastAlarmShown = "";
                         if (lblSimState != null)
                         {
-                            lblSimState.Text = "Аварий нет (DLL v2.2)";
-                            lblSimState.ForeColor = Color.FromArgb(126, 231, 135);
+                            lblSimState.Text = "Аварий нет (DLL v3.0)";
+                            lblSimState.ForeColor = Color.FromArgb(74, 222, 128);
                         }
                     }
                 }
             }
             else
             {
-                lblBridgeStatus.Text = "Мост: не подключен";
-                lblBridgeStatus.ForeColor = Color.FromArgb(160, 175, 198);
+                btnBridgePill.Text = "○ Подкл. DLL";
+                btnBridgePill.ForeColor = Color.FromArgb(200, 212, 232);
+                btnBridgePill.BackColor = Color.FromArgb(36, 44, 58);
+                btnBridgePill.FlatAppearance.BorderColor = Color.FromArgb(52, 64, 86);
             }
         }
 
@@ -2158,14 +2334,16 @@ namespace NcStudioProbeGen
             double wx, wy, wz, mx, my, mz;
             if (TryReadNcStudioCoords(out wx, out wy, out wz, out mx, out my, out mz))
             {
-                lblDro.Text = string.Format(CultureInfo.InvariantCulture,
-                    "DRO: X={0:0.000}  Y={1:0.000}  Z={2:0.000}", wx, wy, wz);
-                lblDro.ForeColor = Color.FromArgb(126, 231, 135);
+                lblDroOffline.Visible = false;
+                lblDroX.Visible = lblDroY.Visible = lblDroZ.Visible = true;
+                lblDroX.Text = string.Format(CultureInfo.InvariantCulture, "X {0,8:0.000}", wx);
+                lblDroY.Text = string.Format(CultureInfo.InvariantCulture, "Y {0,8:0.000}", wy);
+                lblDroZ.Text = string.Format(CultureInfo.InvariantCulture, "Z {0,8:0.000}", wz);
             }
             else
             {
-                lblDro.Text = "DRO: NcStudio не запущена";
-                lblDro.ForeColor = Color.FromArgb(160, 175, 198);
+                lblDroX.Visible = lblDroY.Visible = lblDroZ.Visible = false;
+                lblDroOffline.Visible = true;
             }
         }
 
@@ -2417,43 +2595,25 @@ namespace NcStudioProbeGen
 
         private void BtnScanOpen_Click(object sender, EventArgs e)
         {
-            if (scanForm == null || scanForm.IsDisposed)
-            {
-                scanForm = new ScanForm(this);
-            }
-            if (!scanForm.Visible) scanForm.Show(this);
-            else scanForm.BringToFront();
+            SwitchTab(1);
         }
 
         private void BtnMillOpen_Click(object sender, EventArgs e)
         {
-            if (millForm == null || millForm.IsDisposed)
-            {
-                millForm = new MillForm(this);
-            }
-            if (!millForm.Visible) millForm.Show(this);
-            else millForm.BringToFront();
+            SwitchTab(2);
         }
 
         public void OpenMillFormWithScanContour()
         {
-            if (millForm == null || millForm.IsDisposed)
-            {
-                millForm = new MillForm(this);
-            }
-            if (!millForm.Visible) millForm.Show(this);
-            else millForm.BringToFront();
+            EnsureEmbeddedMillForm();
+            SwitchTab(2);
             millForm.LoadContourFromScan();
         }
 
         public void OpenMillFormWithFeature(int featureId)
         {
-            if (millForm == null || millForm.IsDisposed)
-            {
-                millForm = new MillForm(this);
-            }
-            if (!millForm.Visible) millForm.Show(this);
-            else millForm.BringToFront();
+            EnsureEmbeddedMillForm();
+            SwitchTab(2);
             millForm.LoadFeatureFromScan(featureId);
         }
 
@@ -2754,29 +2914,29 @@ namespace NcStudioProbeGen
             this.Size = new Size(1160, 650);
             this.MinimumSize = new Size(1020, 580);
             this.StartPosition = FormStartPosition.CenterParent;
-            this.BackColor = Color.FromArgb(30, 34, 42);
+            this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 234, 240);
             this.Font = new Font("Segoe UI", 8.8F);
 
-            // Live DRO bar
+            // Live DRO bar hidden when embedded in unified MainForm (DRO lives in headerBar)
             lblLive = new Label();
-            lblLive.Location = new Point(12, 10);
-            lblLive.Size = new Size(1120, 24);
-            lblLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblLive.BackColor = Color.FromArgb(20, 24, 32);
+            lblLive.Location = new Point(12, 8);
+            lblLive.Size = new Size(750, 22);
+            lblLive.BackColor = Color.FromArgb(14, 18, 25);
             lblLive.ForeColor = Color.FromArgb(126, 231, 135);
-            lblLive.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
+            lblLive.Font = new Font("Consolas", 8.5F, FontStyle.Bold);
             lblLive.TextAlign = ContentAlignment.MiddleLeft;
             lblLive.Padding = new Padding(8, 0, 0, 0);
+            lblLive.Visible = false;
             this.Controls.Add(lblLive);
 
             // === Group 1: Feature-Based CMM + Compass Probe Pad ===
             GroupBox gbMan = new GroupBox();
             gbMan.Text = "КИМ-обмер элементов и компас-щуп (DLL)";
-            gbMan.ForeColor = Color.FromArgb(122, 184, 255);
-            gbMan.Location = new Point(12, 40);
+            gbMan.ForeColor = Color.FromArgb(96, 165, 250);
+            gbMan.Location = new Point(12, 10);
             gbMan.Size = new Size(402, 206);
-            gbMan.BackColor = Color.FromArgb(38, 43, 54);
+            gbMan.BackColor = Color.FromArgb(31, 37, 50);
             this.Controls.Add(gbMan);
 
             cbFeature = new ComboBox();
@@ -2909,11 +3069,11 @@ namespace NcStudioProbeGen
             // === Group 2: Auto Z Grid Scan ===
             GroupBox gbGrid = new GroupBox();
             gbGrid.Text = "Карта неровности плоскости Z (сетка DLL)";
-            gbGrid.ForeColor = Color.FromArgb(122, 184, 255);
-            gbGrid.Location = new Point(422, 40);
+            gbGrid.ForeColor = Color.FromArgb(96, 165, 250);
+            gbGrid.Location = new Point(422, 10);
             gbGrid.Size = new Size(340, 206);
             gbGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            gbGrid.BackColor = Color.FromArgb(38, 43, 54);
+            gbGrid.BackColor = Color.FromArgb(31, 37, 50);
             this.Controls.Add(gbGrid);
 
             Label lGridHint = new Label();
@@ -2969,9 +3129,9 @@ namespace NcStudioProbeGen
 
             // === Demo Sensor Bar in ScanForm ===
             Panel pnlScanSim = new Panel();
-            pnlScanSim.Location = new Point(12, 252);
+            pnlScanSim.Location = new Point(12, 222);
             pnlScanSim.Size = new Size(750, 28);
-            pnlScanSim.BackColor = Color.FromArgb(44, 38, 28);
+            pnlScanSim.BackColor = Color.FromArgb(38, 32, 24);
             this.Controls.Add(pnlScanSim);
 
             Label lScanSim = new Label();
@@ -3008,8 +3168,8 @@ namespace NcStudioProbeGen
 
             // === Points Table (ListView) ===
             lvPoints = new ListView();
-            lvPoints.Location = new Point(12, 285);
-            lvPoints.Size = new Size(750, 265);
+            lvPoints.Location = new Point(12, 255);
+            lvPoints.Size = new Size(750, 295);
             lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             lvPoints.View = View.Details;
             lvPoints.FullRowSelect = true;
@@ -3030,10 +3190,10 @@ namespace NcStudioProbeGen
 
             // === Right Visualization Panel ===
             Panel pnlVisHeader = new Panel();
-            pnlVisHeader.Location = new Point(772, 42);
+            pnlVisHeader.Location = new Point(772, 12);
             pnlVisHeader.Size = new Size(360, 28);
             pnlVisHeader.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            pnlVisHeader.BackColor = Color.FromArgb(35, 41, 52);
+            pnlVisHeader.BackColor = Color.FromArgb(26, 32, 44);
             this.Controls.Add(pnlVisHeader);
 
             cbViewMode = new ComboBox();
@@ -3065,8 +3225,8 @@ namespace NcStudioProbeGen
             pnlVisHeader.Controls.Add(chkZExag);
 
             pnlScanPlot = new BufferedPanel();
-            pnlScanPlot.Location = new Point(772, 74);
-            pnlScanPlot.Size = new Size(360, 522);
+            pnlScanPlot.Location = new Point(772, 44);
+            pnlScanPlot.Size = new Size(360, 552);
             pnlScanPlot.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             pnlScanPlot.BackColor = Color.FromArgb(16, 20, 27);
             pnlScanPlot.BorderStyle = BorderStyle.FixedSingle;
@@ -4167,7 +4327,7 @@ namespace NcStudioProbeGen
             this.Size = new Size(1120, 720);
             this.MinimumSize = new Size(980, 620);
             this.StartPosition = FormStartPosition.CenterParent;
-            this.BackColor = Color.FromArgb(30, 34, 42);
+            this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 234, 240);
             this.Font = new Font("Segoe UI", 8.8F);
 
@@ -4175,7 +4335,7 @@ namespace NcStudioProbeGen
             pnlLeft.Location = new Point(12, 10);
             pnlLeft.Size = new Size(346, 662);
             pnlLeft.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
-            pnlLeft.BackColor = Color.FromArgb(38, 43, 54);
+            pnlLeft.BackColor = Color.FromArgb(31, 37, 50);
             pnlLeft.AutoScroll = true;
             this.Controls.Add(pnlLeft);
 

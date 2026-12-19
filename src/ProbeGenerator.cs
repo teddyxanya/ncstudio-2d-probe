@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.1.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.2.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -2728,9 +2728,18 @@ namespace NcStudioProbeGen
             f.ZBottom = baseZ;
             f.MinX = minX; f.MaxX = maxX;
             f.MinY = minY; f.MaxY = maxY;
-            f.WidthX = (kind == 1) ? (maxX - minX) : (kind == 0 ? diam : 0);
-            f.WidthY = (kind == 1) ? (maxY - minY) : (kind == 0 ? diam : 0);
-            f.Diameter = diam;
+            if (currentMode == "in_xy" || currentMode == "out_xy")
+            {
+                f.WidthX = wx;
+                f.WidthY = wy;
+                f.Diameter = (diam > 0.05) ? diam : wx;
+            }
+            else
+            {
+                f.WidthX = (kind == 1) ? (maxX - minX) : (kind == 0 ? diam : 0);
+                f.WidthY = (kind == 1) ? (maxY - minY) : (kind == 0 ? diam : 0);
+                f.Diameter = diam;
+            }
             f.MaxErr = 0;
             f.PointCount = (kind == 0) ? 4 : (kind == 1 ? 4 : 1);
             if (kind == 0 && diam > 0.05)
@@ -3139,7 +3148,7 @@ namespace NcStudioProbeGen
         private ComboBox cbFeature, cbNewFeatKind, cbViewMode;
         private CheckBox chkFeatInternal, chkCompR, chkZExag, chkJogMode;
         private ListView lvPoints;
-        private Button btnDirYp, btnDirYm, btnDirXm, btnDirXp, btnDirZm, btnDirZp, btnCompStop, btnAddCur;
+        private Button btnDirYp, btnDirYm, btnDirXm, btnDirXp, btnDirZm, btnDirZp, btnCompStop, btnAddCur, btnAuto4;
         private Button btnGridStart, btnGridStop;
         private BufferedPanel pnlScanPlot;
 
@@ -3300,7 +3309,7 @@ namespace NcStudioProbeGen
             btnDirYm = MakeCompassBtn("↓ Y-", 68, 134, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYm.Click += delegate { RunDirectionalTouch("Y", -1); };
 
-            Button btnAuto4 = MakeCompassBtn("Авто 4т.", 128, 134, 58, 26, Color.FromArgb(35, 118, 72));
+            btnAuto4 = MakeCompassBtn("Авто 4т.", 128, 134, 58, 26, Color.FromArgb(35, 118, 72));
             btnAuto4.Click += BtnAuto4Touch_Click;
 
             chkJogMode = new CheckBox();
@@ -3354,7 +3363,7 @@ namespace NcStudioProbeGen
 
             gbMan.Controls.AddRange(new Control[] {
                 cbFeature, btnDelFeat, cbNewFeatKind, chkFeatInternal, btnNewFeat,
-                btnDirYp, btnDirZp, btnDirXm, btnDirZm, btnDirXp, btnCompStop, btnDirYm,
+                btnDirYp, btnDirZp, btnDirXm, btnDirZm, btnDirXp, btnCompStop, btnDirYm, btnAuto4,
                 chkJogMode, tbJogStep, chkCompR, btnAddCur, lblDelta, lblFeatSummary
             });
 
@@ -3806,6 +3815,7 @@ namespace NcStudioProbeGen
             btnDirXm.Enabled = en;
             btnDirXp.Enabled = en;
             btnDirZm.Enabled = en;
+            if (btnAuto4 != null) btnAuto4.Enabled = en;
             btnGridStart.Enabled = en;
         }
 
@@ -4867,7 +4877,7 @@ namespace NcStudioProbeGen
                 if (main.TryGetLiveDro(out dx, out dy, out dz))
                 {
                     suppressMillRegen = true;
-                    cbGeomSource.SelectedIndex = 0;
+                    cbGeomSource.SelectedIndex = 1;
                     tbBaseX.Text = dx.ToString("0.000", CultureInfo.InvariantCulture);
                     tbBaseY.Text = dy.ToString("0.000", CultureInfo.InvariantCulture);
                     tbBaseZ.Text = dz.ToString("0.000", CultureInfo.InvariantCulture);
@@ -4934,7 +4944,30 @@ namespace NcStudioProbeGen
             });
             cbChGeom.SelectedIndex = 0;
             cbChGeom.SelectedIndexChanged += delegate {
-                if (!suppressMillRegen) { UpdateChamferSubControls(); RegenerateMillCode(); }
+                if (!suppressMillRegen)
+                {
+                    MeasuredFeature sf = GetSelectedSourceFeature();
+                    if (sf != null)
+                    {
+                        int gIdx = cbChGeom.SelectedIndex;
+                        suppressMillRegen = true;
+                        if (gIdx == 0 || gIdx == 1)
+                        {
+                            double dimX = (sf.WidthX > 0.05) ? sf.WidthX : sf.Diameter;
+                            double dimY = (sf.WidthY > 0.05) ? sf.WidthY : dimX;
+                            if (dimX > 0.05) tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                            if (dimY > 0.05) tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
+                        }
+                        else if (gIdx == 2 || gIdx == 3)
+                        {
+                            double dVal = (sf.Diameter > 0.05) ? sf.Diameter : sf.WidthX;
+                            if (dVal > 0.05) tbChDimX.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
+                        }
+                        suppressMillRegen = false;
+                    }
+                    UpdateChamferSubControls();
+                    RegenerateMillCode();
+                }
             };
             pnlOpChamfer.Controls.Add(cbChGeom);
 
@@ -5209,7 +5242,8 @@ namespace NcStudioProbeGen
             cachedFeatures = main.GetLastFeatures();
             suppressMillRegen = true;
             cbGeomSource.Items.Clear();
-            cbGeomSource.Items.Add("Вручную (от введённых X/Y/Z)");
+            cbGeomSource.Items.Add("Ноль детали (G54: X0 Y0 Z0) — от 3D-Щупа");
+            cbGeomSource.Items.Add("Вручную (свои X / Y / Z)");
             int targetIdx = 0;
             for (int i = 0; i < cachedFeatures.Count; i++)
             {
@@ -5226,8 +5260,8 @@ namespace NcStudioProbeGen
         private MeasuredFeature GetSelectedSourceFeature()
         {
             int idx = cbGeomSource.SelectedIndex;
-            if (idx <= 0) return null;
-            int validPos = 0;
+            if (idx <= 1) return null;
+            int validPos = 1;
             for (int i = 0; i < cachedFeatures.Count; i++)
             {
                 if (!cachedFeatures[i].Valid) continue;
@@ -5239,8 +5273,17 @@ namespace NcStudioProbeGen
 
         private void ApplySelectedFeatureToParams()
         {
-            MeasuredFeature f = GetSelectedSourceFeature();
+            int srcIdx = cbGeomSource.SelectedIndex;
             suppressMillRegen = true;
+            if (srcIdx == 0)
+            {
+                tbBaseX.Text = "0.000";
+                tbBaseY.Text = "0.000";
+                tbBaseZ.Text = "0.000";
+                suppressMillRegen = false;
+                return;
+            }
+            MeasuredFeature f = GetSelectedSourceFeature();
             if (f == null)
             {
                 suppressMillRegen = false;
@@ -5250,36 +5293,42 @@ namespace NcStudioProbeGen
             tbBaseY.Text = f.CenterY.ToString("0.000", CultureInfo.InvariantCulture);
             tbBaseZ.Text = f.ZTop.ToString("0.000", CultureInfo.InvariantCulture);
 
+            bool isFromProbe = (f.SourceTag == "3D-Щуп");
             if (f.Kind == 0)
             {
                 selectedContourFeatureId = -1;
+                double dVal = (f.Diameter > 0.05) ? f.Diameter : f.WidthX;
+                double dimY = (f.WidthY > 0.05) ? f.WidthY : dVal;
                 if (cbOp.SelectedIndex == 2)
                 {
-                    tbBoreHoleD.Text = f.Diameter.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbBoreHoleD.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
                 }
-                else
+                else if (cbOp.SelectedIndex == 0 || !isFromProbe)
                 {
                     cbOp.SelectedIndex = 0;
                     cbChGeom.SelectedIndex = f.IsInternal ? 2 : 3;
-                    tbChDimX.Text = f.Diameter.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbChDimX.Text = dVal.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
                 }
             }
             else if (f.Kind == 1)
             {
                 selectedContourFeatureId = -1;
+                double dimX = (f.WidthX > 0.05) ? f.WidthX : f.Diameter;
+                double dimY = (f.WidthY > 0.05) ? f.WidthY : dimX;
                 if (cbOp.SelectedIndex == 1)
                 {
                     cbFaceOrigin.SelectedIndex = 1;
-                    tbFaceX.Text = f.WidthX.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbFaceY.Text = f.WidthY.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbFaceX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbFaceY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
                 }
-                else
+                else if (cbOp.SelectedIndex == 0 || !isFromProbe)
                 {
                     cbOp.SelectedIndex = 0;
                     cbChGeom.SelectedIndex = f.IsInternal ? 1 : 0;
                     cbChOrigin.SelectedIndex = 0;
-                    tbChDimX.Text = f.WidthX.ToString("0.000", CultureInfo.InvariantCulture);
-                    tbChDimY.Text = f.WidthY.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbChDimX.Text = dimX.ToString("0.000", CultureInfo.InvariantCulture);
+                    tbChDimY.Text = dimY.ToString("0.000", CultureInfo.InvariantCulture);
                 }
             }
             else if (f.Kind == 3)

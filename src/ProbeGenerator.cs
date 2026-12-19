@@ -126,7 +126,7 @@ namespace NcStudioProbeGen
         private Panel pnlDroStrip;
         private bool simToggleActive = false;
         private int activeTabIndex = 0;
-        private CheckBox chkTopMost;
+        private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
         private IntPtr cachedNcRoot = IntPtr.Zero;
@@ -293,7 +293,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -513,10 +513,19 @@ namespace NcStudioProbeGen
             btnSimReset.Click += delegate { ResetDemoSensor(); };
             simBar.Controls.Add(btnSimReset);
 
+            chkAutoSimTouch = new CheckBox();
+            chkAutoSimTouch.Text = "Авто-тык (симул.)";
+            chkAutoSimTouch.Checked = false;
+            chkAutoSimTouch.Location = new Point(644, 8);
+            chkAutoSimTouch.Size = new Size(128, 20);
+            chkAutoSimTouch.ForeColor = Color.FromArgb(126, 231, 135);
+            chkAutoSimTouch.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            simBar.Controls.Add(chkAutoSimTouch);
+
             lblSimState = new Label();
             lblSimState.Text = "Готов (нужен DLL-мост)";
-            lblSimState.Location = new Point(648, 10);
-            lblSimState.Size = new Size(510, 16);
+            lblSimState.Location = new Point(780, 10);
+            lblSimState.Size = new Size(378, 16);
             lblSimState.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblSimState.ForeColor = Color.FromArgb(205, 195, 165);
             lblSimState.Font = new Font("Segoe UI", 8.2F);
@@ -1845,6 +1854,11 @@ namespace NcStudioProbeGen
             }
         }
 
+        public bool IsAutoSimTouchEnabled()
+        {
+            return chkAutoSimTouch != null && chkAutoSimTouch.Checked;
+        }
+
         private void BtnBridgeConnect_Click(object sender, EventArgs e)
         {
             string ping = SendPipeCmd("PING");
@@ -2848,7 +2862,7 @@ namespace NcStudioProbeGen
         private Label lblLive, lblDelta, lblGridCount, lblProgress, lblFeatSummary;
         private TextBox tbSizeX, tbSizeY, tbStepX, tbStepY, tbSafeZ, tbJogStep;
         private ComboBox cbFeature, cbNewFeatKind, cbViewMode;
-        private CheckBox chkFeatInternal, chkCompR, chkZExag, chkJogMode, chkAutoSimTouch;
+        private CheckBox chkFeatInternal, chkCompR, chkZExag, chkJogMode;
         private ListView lvPoints;
         private Button btnDirYp, btnDirYm, btnDirXm, btnDirXp, btnDirZm, btnDirZp, btnCompStop, btnAddCur;
         private Button btnGridStart, btnGridStop;
@@ -3127,49 +3141,10 @@ namespace NcStudioProbeGen
 
             gbGrid.Controls.AddRange(new Control[] { btnGridStart, btnGridStop, lblProgress });
 
-            // === Demo Sensor Bar in ScanForm ===
-            Panel pnlScanSim = new Panel();
-            pnlScanSim.Location = new Point(12, 222);
-            pnlScanSim.Size = new Size(750, 28);
-            pnlScanSim.BackColor = Color.FromArgb(38, 32, 24);
-            this.Controls.Add(pnlScanSim);
-
-            Label lScanSim = new Label();
-            lScanSim.Text = "ДЕМО-ЩУП (симуляция):";
-            lScanSim.Location = new Point(8, 6);
-            lScanSim.Size = new Size(158, 16);
-            lScanSim.ForeColor = Color.FromArgb(255, 209, 102);
-            lScanSim.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
-            pnlScanSim.Controls.Add(lScanSim);
-
-            Button bSim1 = MakeCompassBtn("Тык (300 мс)", 170, 2, 108, 24, Color.FromArgb(148, 86, 24));
-            bSim1.Click += delegate { main.TriggerDemoPulse(1); };
-
-            Button bSim2 = MakeCompassBtn("2-ступ. тык (G904)", 284, 2, 138, 24, Color.FromArgb(31, 92, 168));
-            bSim2.Click += delegate { main.TriggerDemoPulse(2); };
-
-            Button bSimH = MakeCompassBtn("Зажать (удерж.)", 428, 2, 126, 24, Color.FromArgb(106, 62, 140));
-            bSimH.MouseDown += delegate { main.SetDemoSensorHold(true); };
-            bSimH.MouseUp += delegate { main.SetDemoSensorHold(false); };
-            bSimH.MouseLeave += delegate { if (MouseButtons == MouseButtons.Left) main.SetDemoSensorHold(false); };
-
-            Button bSimR = MakeCompassBtn("Сброс", 560, 2, 74, 24, Color.FromArgb(75, 50, 56));
-            bSimR.Click += delegate { main.ResetDemoSensor(); };
-
-            chkAutoSimTouch = new CheckBox();
-            chkAutoSimTouch.Text = "Авто-тык (симул.)";
-            chkAutoSimTouch.Checked = false;
-            chkAutoSimTouch.Location = new Point(638, 4);
-            chkAutoSimTouch.Size = new Size(110, 20);
-            chkAutoSimTouch.ForeColor = Color.FromArgb(126, 231, 135);
-            chkAutoSimTouch.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
-
-            pnlScanSim.Controls.AddRange(new Control[] { bSim1, bSim2, bSimH, bSimR, chkAutoSimTouch });
-
             // === Points Table (ListView) ===
             lvPoints = new ListView();
-            lvPoints.Location = new Point(12, 255);
-            lvPoints.Size = new Size(750, 295);
+            lvPoints.Location = new Point(12, 224);
+            lvPoints.Size = new Size(750, 326);
             lvPoints.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             lvPoints.View = View.Details;
             lvPoints.FullRowSelect = true;
@@ -3690,7 +3665,7 @@ namespace NcStudioProbeGen
             double rBall = compR ? (main.GetBallDiameter() * 0.5) : 0.0;
             double retDist = Math.Max(0.5, main.GetRetractDist());
             double safeRaise = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
-            bool autoSim = (chkAutoSimTouch != null && chkAutoSimTouch.Checked && ping.Contains("SIMVER=1"));
+            bool autoSim = (main.IsAutoSimTouchEnabled() && ping.Contains("SIMVER=1"));
             string dirTag = axis + ((axis == "Z") ? "-" : (dir > 0 ? "+" : "-"));
 
             isScanning = true;
@@ -3770,7 +3745,7 @@ namespace NcStudioProbeGen
             double stepX = Math.Max(0.2, Math.Abs(ParseVal(tbStepX, 10)));
             double stepY = Math.Max(0.2, Math.Abs(ParseVal(tbStepY, 10)));
             double safeClr = Math.Max(1.0, ParseVal(tbSafeZ, 5.0));
-            bool autoSim = (chkAutoSimTouch != null && chkAutoSimTouch.Checked && ping.Contains("SIMVER=1"));
+            bool autoSim = (main.IsAutoSimTouchEnabled() && ping.Contains("SIMVER=1"));
 
             int nx = (int)Math.Floor(sizeX / stepX + 1e-6) + 1;
             int ny = (int)Math.Floor(sizeY / stepY + 1e-6) + 1;

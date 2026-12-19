@@ -293,7 +293,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.0.2";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -2667,6 +2667,22 @@ namespace NcStudioProbeGen
         }
     }
 
+    public class CircleSlice
+    {
+        public double CenterX, CenterY, Z, Diameter, MaxErr;
+        public int PointCount;
+
+        public CircleSlice(double cx, double cy, double z, double diam, double maxErr, int pointCount)
+        {
+            CenterX = cx; CenterY = cy; Z = z; Diameter = diam; MaxErr = maxErr; PointCount = pointCount;
+        }
+
+        public CircleSlice Clone()
+        {
+            return new CircleSlice(CenterX, CenterY, Z, Diameter, MaxErr, PointCount);
+        }
+    }
+
     public class MeasuredFeature
     {
         public int Id;
@@ -2678,6 +2694,7 @@ namespace NcStudioProbeGen
         public double Diameter, WidthX, WidthY, MaxErr;
         public double MinX, MaxX, MinY, MaxY;
         public int PointCount;
+        public List<CircleSlice> Slices = new List<CircleSlice>();
 
         public MeasuredFeature(int id, string name, int kind, bool isInternal)
         {
@@ -2692,7 +2709,90 @@ namespace NcStudioProbeGen
             f.WidthX = WidthX; f.WidthY = WidthY; f.MaxErr = MaxErr;
             f.MinX = MinX; f.MaxX = MaxX; f.MinY = MinY; f.MaxY = MaxY;
             f.PointCount = PointCount;
+            for (int i = 0; i < Slices.Count; i++) f.Slices.Add(Slices[i].Clone());
             return f;
+        }
+
+        private static bool FitCircle2D(List<ScanPoint> pts, out double cx, out double cy, out double diam, out double maxErr)
+        {
+            cx = 0; cy = 0; diam = 0; maxErr = 0;
+            if (pts == null || pts.Count < 2) return false;
+
+            if (pts.Count == 2)
+            {
+                cx = (pts[0].X + pts[1].X) * 0.5;
+                cy = (pts[0].Y + pts[1].Y) * 0.5;
+                double dx = pts[1].X - pts[0].X;
+                double dy = pts[1].Y - pts[0].Y;
+                diam = Math.Sqrt(dx * dx + dy * dy);
+                return (diam > 0.05);
+            }
+
+            // Kasa least-squares circle fit shifted by centroid
+            double mx = 0, my = 0;
+            for (int i = 0; i < pts.Count; i++) { mx += pts[i].X; my += pts[i].Y; }
+            mx /= pts.Count; my /= pts.Count;
+
+            double Suu = 0, Svv = 0, Suv = 0, Suuu = 0, Svvv = 0, Suvv = 0, Svuu = 0;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                double u = pts[i].X - mx;
+                double v = pts[i].Y - my;
+                Suu += u * u; Svv += v * v; Suv += u * v;
+                Suuu += u * u * u; Svvv += v * v * v;
+                Suvv += u * v * v; Svuu += v * u * u;
+            }
+            double det = Suu * Svv - Suv * Suv;
+            if (Math.Abs(det) > 1e-9)
+            {
+                double b1 = 0.5 * (Suuu + Suvv);
+                double b2 = 0.5 * (Svvv + Svuu);
+                double uc = (b1 * Svv - b2 * Suv) / det;
+                double vc = (b2 * Suu - b1 * Suv) / det;
+                double r2 = uc * uc + vc * vc + (Suu + Svv) / pts.Count;
+                if (r2 > 0)
+                {
+                    double r = Math.Sqrt(r2);
+                    double candCx = mx + uc;
+                    double candCy = my + vc;
+                    double candDiam = 2.0 * r;
+                    if (candDiam > 0.05)
+                    {
+                        double maxE = 0;
+                        for (int i = 0; i < pts.Count; i++)
+                        {
+                            double ri = Math.Sqrt((pts[i].X - candCx) * (pts[i].X - candCx) + (pts[i].Y - candCy) * (pts[i].Y - candCy));
+                            double err = Math.Abs(ri - r);
+                            if (err > maxE) maxE = err;
+                        }
+                        cx = candCx; cy = candCy; diam = candDiam; maxErr = maxE;
+                        return true;
+                    }
+                }
+            }
+
+            // Fallback for collinear points: farthest pair defines diameter
+            double bestD2 = 0;
+            int bi = 0, bj = 1;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                for (int j = i + 1; j < pts.Count; j++)
+                {
+                    double dx = pts[j].X - pts[i].X;
+                    double dy = pts[j].Y - pts[i].Y;
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 > bestD2) { bestD2 = d2; bi = i; bj = j; }
+                }
+            }
+            if (bestD2 > 0.0025)
+            {
+                cx = (pts[bi].X + pts[bj].X) * 0.5;
+                cy = (pts[bi].Y + pts[bj].Y) * 0.5;
+                diam = Math.Sqrt(bestD2);
+                maxErr = 0;
+                return (diam > 0.05);
+            }
+            return false;
         }
 
         public void Recalculate(List<ScanPoint> allPts)
@@ -2708,6 +2808,7 @@ namespace NcStudioProbeGen
 
             PointCount = pts.Count;
             Valid = false;
+            Slices.Clear();
             CenterX = 0; CenterY = 0; ZTop = 0; ZBottom = 0;
             Diameter = 0; WidthX = 0; WidthY = 0; MaxErr = 0;
             MinX = 0; MaxX = 0; MinY = 0; MaxY = 0;
@@ -2730,7 +2831,6 @@ namespace NcStudioProbeGen
 
             if (Kind == 0)
             {
-                // Separate purely vertical Z points if both XY and Z points exist? Keep all XY points if DirTag != "Z-"
                 List<ScanPoint> xyPts = new List<ScanPoint>();
                 for (int i = 0; i < pts.Count; i++)
                 {
@@ -2738,53 +2838,71 @@ namespace NcStudioProbeGen
                 }
                 if (xyPts.Count == 0) xyPts = pts;
 
-                if (xyPts.Count == 2)
-                {
-                    CenterX = (xyPts[0].X + xyPts[1].X) * 0.5;
-                    CenterY = (xyPts[0].Y + xyPts[1].Y) * 0.5;
-                    double dx = xyPts[1].X - xyPts[0].X;
-                    double dy = xyPts[1].Y - xyPts[0].Y;
-                    Diameter = Math.Sqrt(dx * dx + dy * dy);
-                    Valid = (Diameter > 0.05);
-                }
-                else if (xyPts.Count >= 3)
-                {
-                    // Kasa least-squares circle fit shifted by centroid
-                    double mx = 0, my = 0;
-                    for (int i = 0; i < xyPts.Count; i++) { mx += xyPts[i].X; my += xyPts[i].Y; }
-                    mx /= xyPts.Count; my /= xyPts.Count;
+                // Cluster XY points by Z level (0.5 mm tolerance)
+                List<ScanPoint> sorted = new List<ScanPoint>(xyPts);
+                sorted.Sort(delegate(ScanPoint a, ScanPoint b) { return a.Z.CompareTo(b.Z); });
 
-                    double Suu = 0, Svv = 0, Suv = 0, Suuu = 0, Svvv = 0, Suvv = 0, Svuu = 0;
-                    for (int i = 0; i < xyPts.Count; i++)
+                List<ScanPoint> curLayer = new List<ScanPoint>();
+                double layerZSum = 0;
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    ScanPoint p = sorted[i];
+                    if (curLayer.Count == 0)
                     {
-                        double u = xyPts[i].X - mx;
-                        double v = xyPts[i].Y - my;
-                        Suu += u * u; Svv += v * v; Suv += u * v;
-                        Suuu += u * u * u; Svvv += v * v * v;
-                        Suvv += u * v * v; Svuu += v * u * u;
+                        curLayer.Add(p);
+                        layerZSum = p.Z;
                     }
-                    double det = Suu * Svv - Suv * Suv;
-                    if (Math.Abs(det) > 1e-9)
+                    else
                     {
-                        double b1 = 0.5 * (Suuu + Suvv);
-                        double b2 = 0.5 * (Svvv + Svuu);
-                        double uc = (b1 * Svv - b2 * Suv) / det;
-                        double vc = (b2 * Suu - b1 * Suv) / det;
-                        CenterX = mx + uc;
-                        CenterY = my + vc;
-                        double r2 = uc * uc + vc * vc + (Suu + Svv) / xyPts.Count;
-                        double r = (r2 > 0) ? Math.Sqrt(r2) : 0;
-                        Diameter = 2.0 * r;
-                        double maxE = 0;
-                        for (int i = 0; i < xyPts.Count; i++)
+                        double layerMeanZ = layerZSum / curLayer.Count;
+                        if (Math.Abs(p.Z - layerMeanZ) <= 0.5)
                         {
-                            double ri = Math.Sqrt((xyPts[i].X - CenterX) * (xyPts[i].X - CenterX) + (xyPts[i].Y - CenterY) * (xyPts[i].Y - CenterY));
-                            double err = Math.Abs(ri - r);
-                            if (err > maxE) maxE = err;
+                            curLayer.Add(p);
+                            layerZSum += p.Z;
                         }
-                        MaxErr = maxE;
-                        Valid = (Diameter > 0.05);
+                        else
+                        {
+                            if (curLayer.Count >= 2)
+                            {
+                                double scx, scy, sd, se;
+                                if (FitCircle2D(curLayer, out scx, out scy, out sd, out se))
+                                    Slices.Add(new CircleSlice(scx, scy, layerMeanZ, sd, se, curLayer.Count));
+                            }
+                            curLayer.Clear();
+                            curLayer.Add(p);
+                            layerZSum = p.Z;
+                        }
                     }
+                }
+                if (curLayer.Count >= 2)
+                {
+                    double layerMeanZ = layerZSum / curLayer.Count;
+                    double scx, scy, sd, se;
+                    if (FitCircle2D(curLayer, out scx, out scy, out sd, out se))
+                        Slices.Add(new CircleSlice(scx, scy, layerMeanZ, sd, se, curLayer.Count));
+                }
+
+                // Fallback: if no Z-layer had >= 2 valid points, fit all xyPts together
+                if (Slices.Count == 0)
+                {
+                    double scx, scy, sd, se;
+                    if (FitCircle2D(xyPts, out scx, out scy, out sd, out se))
+                    {
+                        double mz = 0;
+                        for (int i = 0; i < xyPts.Count; i++) mz += xyPts[i].Z;
+                        mz /= xyPts.Count;
+                        Slices.Add(new CircleSlice(scx, scy, mz, sd, se, xyPts.Count));
+                    }
+                }
+
+                if (Slices.Count > 0)
+                {
+                    CircleSlice top = Slices[Slices.Count - 1];
+                    CenterX = top.CenterX;
+                    CenterY = top.CenterY;
+                    Diameter = top.Diameter;
+                    MaxErr = top.MaxErr;
+                    Valid = true;
                 }
             }
             else if (Kind == 1)
@@ -2831,6 +2949,12 @@ namespace NcStudioProbeGen
             if (!Valid) return Name + ": нужно больше точек (" + PointCount + ")";
             if (Kind == 0)
             {
+                if (Slices.Count > 1)
+                {
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "{0} ур. Z: Ø{1:0.00}..Ø{2:0.00} @ X{3:0.00} Y{4:0.00}",
+                        Slices.Count, Slices[0].Diameter, Slices[Slices.Count - 1].Diameter, CenterX, CenterY);
+                }
                 return string.Format(CultureInfo.InvariantCulture,
                     "Ø{0:0.00} @ X{1:0.00} Y{2:0.00} Z{3:0.0}..{4:0.0} (e={5:0.00})",
                     Diameter, CenterX, CenterY, ZTop, ZBottom, MaxErr);
@@ -3857,11 +3981,28 @@ namespace NcStudioProbeGen
                 if (!f.Valid) continue;
                 if (f.Kind == 0)
                 {
-                    double r = f.Diameter * 0.5;
-                    if (f.CenterX - r < minX) minX = f.CenterX - r;
-                    if (f.CenterX + r > maxX) maxX = f.CenterX + r;
-                    if (f.CenterY - r < minY) minY = f.CenterY - r;
-                    if (f.CenterY + r > maxY) maxY = f.CenterY + r;
+                    if (f.Slices.Count > 0)
+                    {
+                        for (int si = 0; si < f.Slices.Count; si++)
+                        {
+                            CircleSlice sl = f.Slices[si];
+                            double sr = sl.Diameter * 0.5;
+                            if (sl.CenterX - sr < minX) minX = sl.CenterX - sr;
+                            if (sl.CenterX + sr > maxX) maxX = sl.CenterX + sr;
+                            if (sl.CenterY - sr < minY) minY = sl.CenterY - sr;
+                            if (sl.CenterY + sr > maxY) maxY = sl.CenterY + sr;
+                            if (sl.Z < minZ) minZ = sl.Z;
+                            if (sl.Z > maxZ) maxZ = sl.Z;
+                        }
+                    }
+                    else
+                    {
+                        double r = f.Diameter * 0.5;
+                        if (f.CenterX - r < minX) minX = f.CenterX - r;
+                        if (f.CenterX + r > maxX) maxX = f.CenterX + r;
+                        if (f.CenterY - r < minY) minY = f.CenterY - r;
+                        if (f.CenterY + r > maxY) maxY = f.CenterY + r;
+                    }
                 }
                 if (f.ZTop > maxZ) maxZ = f.ZTop;
                 if (f.ZBottom < minZ) minZ = f.ZBottom;
@@ -3913,7 +4054,9 @@ namespace NcStudioProbeGen
                     double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw);
                     double cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
 
-                    // Draw 3D features combined (cylinders, rectangles, contours)
+                    // Draw 3D features combined (real Z-sliced rings, tapered/stepped bushings, rectangles)
+                    int segs = 36;
+                    List<KeyValuePair<int, CircleSlice>> allSlices = new List<KeyValuePair<int, CircleSlice>>();
                     for (int fi = 0; fi < features.Count; fi++)
                     {
                         MeasuredFeature f = features[fi];
@@ -3921,36 +4064,59 @@ namespace NcStudioProbeGen
                         Color fc = FeatColors[fi % FeatColors.Length];
                         using (Pen fp = new Pen(fc, 1.8F))
                         using (Pen fpDim = new Pen(Color.FromArgb(130, fc.R, fc.G, fc.B), 1.1F))
+                        using (Brush fb = new SolidBrush(fc))
                         {
-                            double zTop = f.ZTop;
-                            double zBot = (Math.Abs(f.ZTop - f.ZBottom) > 0.2) ? f.ZBottom : (f.ZTop - Math.Max(4.0, maxDim * 0.15));
                             if (f.Kind == 0)
                             {
-                                double r = f.Diameter * 0.5;
-                                int segs = 36;
-                                PointF[] topRing = new PointF[segs];
-                                PointF[] botRing = new PointF[segs];
-                                for (int k = 0; k < segs; k++)
+                                List<CircleSlice> slList = f.Slices;
+                                if (slList.Count == 0)
                                 {
-                                    double a = (2.0 * Math.PI * k) / segs;
-                                    double px = f.CenterX + r * Math.Cos(a);
-                                    double py = f.CenterY + r * Math.Sin(a);
-                                    topRing[k] = Project3D(px, py, zTop, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
-                                    botRing[k] = Project3D(px, py, zBot, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
+                                    slList = new List<CircleSlice>();
+                                    slList.Add(new CircleSlice(f.CenterX, f.CenterY, f.ZTop, f.Diameter, f.MaxErr, f.PointCount));
                                 }
-                                for (int k = 0; k < segs; k++)
+
+                                PointF[][] rings = new PointF[slList.Count][];
+                                for (int si = 0; si < slList.Count; si++)
                                 {
-                                    int kn = (k + 1) % segs;
-                                    g.DrawLine(fp, topRing[k], topRing[kn]);
-                                    g.DrawLine(fpDim, botRing[k], botRing[kn]);
-                                    if (k % 4 == 0) g.DrawLine(fpDim, topRing[k], botRing[k]);
+                                    CircleSlice sl = slList[si];
+                                    allSlices.Add(new KeyValuePair<int, CircleSlice>(f.Id, sl));
+                                    double r = sl.Diameter * 0.5;
+                                    PointF[] ring = new PointF[segs];
+                                    for (int k = 0; k < segs; k++)
+                                    {
+                                        double a = (2.0 * Math.PI * k) / segs;
+                                        double px = sl.CenterX + r * Math.Cos(a);
+                                        double py = sl.CenterY + r * Math.Sin(a);
+                                        ring[k] = Project3D(px, py, sl.Z, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
+                                    }
+                                    rings[si] = ring;
+                                    for (int k = 0; k < segs; k++)
+                                    {
+                                        int kn = (k + 1) % segs;
+                                        g.DrawLine(fp, ring[k], ring[kn]);
+                                    }
+                                    PointF cLbl = Project3D(sl.CenterX, sl.CenterY, sl.Z, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
+                                    g.DrawLine(fpDim, cLbl.X - 5, cLbl.Y, cLbl.X + 5, cLbl.Y);
+                                    g.DrawLine(fpDim, cLbl.X, cLbl.Y - 5, cLbl.X, cLbl.Y + 5);
+                                    string lblTxt = (slList.Count == 1)
+                                        ? string.Format(CultureInfo.InvariantCulture, "Ø{0:0.00} Z{1:0.0}", sl.Diameter, sl.Z)
+                                        : string.Format(CultureInfo.InvariantCulture, "Ø{0:0.00}", sl.Diameter);
+                                    g.DrawString(lblTxt, fBold, fb, cLbl.X - 18, cLbl.Y - 12);
                                 }
-                                PointF cLbl = Project3D(f.CenterX, f.CenterY, zTop, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
-                                using (Brush fb = new SolidBrush(fc))
-                                    g.DrawString(string.Format(CultureInfo.InvariantCulture, "Ø{0:0.00}", f.Diameter), fBold, fb, cLbl.X - 18, cLbl.Y - 8);
+                                // Connect adjacent Z-slices inside the same feature (stepped/tapered cylinder)
+                                for (int si = 0; si < rings.Length - 1; si++)
+                                {
+                                    if (Math.Abs(slList[si + 1].Z - slList[si].Z) <= 0.05) continue;
+                                    for (int k = 0; k < segs; k += 4)
+                                    {
+                                        g.DrawLine(fpDim, rings[si][k], rings[si + 1][k]);
+                                    }
+                                }
                             }
                             else if (f.Kind == 1)
                             {
+                                double zTop = f.ZTop;
+                                double zBot = (Math.Abs(f.ZTop - f.ZBottom) > 0.2) ? f.ZBottom : (f.ZTop - Math.Max(4.0, maxDim * 0.15));
                                 double[] xs = new double[] { f.MinX, f.MaxX, f.MaxX, f.MinX };
                                 double[] ys = new double[] { f.MinY, f.MinY, f.MaxY, f.MaxY };
                                 PointF[] topR = new PointF[4];
@@ -3966,6 +4132,38 @@ namespace NcStudioProbeGen
                                     g.DrawLine(fp, topR[k], topR[kn]);
                                     g.DrawLine(fpDim, botR[k], botR[kn]);
                                     g.DrawLine(fpDim, topR[k], botR[k]);
+                                }
+                            }
+                        }
+                    }
+
+                    // Link concentric circle slices across DIFFERENT features in 3D (multi-element bushing)
+                    if (allSlices.Count >= 2)
+                    {
+                        allSlices.Sort(delegate(KeyValuePair<int, CircleSlice> a, KeyValuePair<int, CircleSlice> b) {
+                            return a.Value.Z.CompareTo(b.Value.Z);
+                        });
+                        using (Pen linkPen = new Pen(Color.FromArgb(115, 130, 200, 255), 1.0F))
+                        {
+                            linkPen.DashStyle = DashStyle.Dot;
+                            for (int i = 0; i < allSlices.Count - 1; i++)
+                            {
+                                if (allSlices[i].Key == allSlices[i + 1].Key) continue;
+                                CircleSlice s1 = allSlices[i].Value;
+                                CircleSlice s2 = allSlices[i + 1].Value;
+                                if (Math.Abs(s2.Z - s1.Z) <= 0.2) continue;
+                                double r1 = s1.Diameter * 0.5;
+                                double r2 = s2.Diameter * 0.5;
+                                double cd = Math.Sqrt((s2.CenterX - s1.CenterX) * (s2.CenterX - s1.CenterX) + (s2.CenterY - s1.CenterY) * (s2.CenterY - s1.CenterY));
+                                if (cd <= Math.Max(r1, r2) * 1.1)
+                                {
+                                    for (int k = 0; k < segs; k += 4)
+                                    {
+                                        double a = (2.0 * Math.PI * k) / segs;
+                                        PointF p1 = Project3D(s1.CenterX + r1 * Math.Cos(a), s1.CenterY + r1 * Math.Sin(a), s1.Z, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
+                                        PointF p2 = Project3D(s2.CenterX + r2 * Math.Cos(a), s2.CenterY + r2 * Math.Sin(a), s2.Z, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H);
+                                        g.DrawLine(linkPen, p1, p2);
+                                    }
                                 }
                             }
                         }
@@ -4017,15 +4215,33 @@ namespace NcStudioProbeGen
                         {
                             if (f.Kind == 0)
                             {
-                                float cx2 = (float)(ox + f.CenterX * scale2D);
-                                float cy2 = (float)(oy - f.CenterY * scale2D);
-                                float rPx = (float)(f.Diameter * 0.5 * scale2D);
                                 if (f.IsInternal) fp.DashStyle = DashStyle.Dash;
-                                g.DrawEllipse(fp, cx2 - rPx, cy2 - rPx, rPx * 2, rPx * 2);
-                                g.DrawLine(fp, cx2 - 7, cy2, cx2 + 7, cy2);
-                                g.DrawLine(fp, cx2, cy2 - 7, cx2, cy2 + 7);
-                                g.DrawString(string.Format(CultureInfo.InvariantCulture, "#{0} Ø{1:0.00}", f.Id, f.Diameter),
-                                    fSmall, fb, cx2 + 6, cy2 - 12);
+                                if (f.Slices.Count > 0)
+                                {
+                                    for (int si = 0; si < f.Slices.Count; si++)
+                                    {
+                                        CircleSlice sl = f.Slices[si];
+                                        float cx2 = (float)(ox + sl.CenterX * scale2D);
+                                        float cy2 = (float)(oy - sl.CenterY * scale2D);
+                                        float rPx = (float)(sl.Diameter * 0.5 * scale2D);
+                                        g.DrawEllipse(fp, cx2 - rPx, cy2 - rPx, rPx * 2, rPx * 2);
+                                        g.DrawLine(fp, cx2 - 7, cy2, cx2 + 7, cy2);
+                                        g.DrawLine(fp, cx2, cy2 - 7, cx2, cy2 + 7);
+                                        g.DrawString(string.Format(CultureInfo.InvariantCulture, "#{0} Ø{1:0.00}", f.Id, sl.Diameter),
+                                            fSmall, fb, cx2 + 6, cy2 - 12 - si * 12);
+                                    }
+                                }
+                                else
+                                {
+                                    float cx2 = (float)(ox + f.CenterX * scale2D);
+                                    float cy2 = (float)(oy - f.CenterY * scale2D);
+                                    float rPx = (float)(f.Diameter * 0.5 * scale2D);
+                                    g.DrawEllipse(fp, cx2 - rPx, cy2 - rPx, rPx * 2, rPx * 2);
+                                    g.DrawLine(fp, cx2 - 7, cy2, cx2 + 7, cy2);
+                                    g.DrawLine(fp, cx2, cy2 - 7, cx2, cy2 + 7);
+                                    g.DrawString(string.Format(CultureInfo.InvariantCulture, "#{0} Ø{1:0.00}", f.Id, f.Diameter),
+                                        fSmall, fb, cx2 + 6, cy2 - 12);
+                                }
                             }
                             else if (f.Kind == 1)
                             {
@@ -4187,12 +4403,28 @@ namespace NcStudioProbeGen
                 if (!f.Valid) continue;
                 if (f.Kind == 0)
                 {
-                    sb.AppendLine("0"); sb.AppendLine("CIRCLE");
-                    sb.AppendLine("8"); sb.AppendLine("CMM_FEATURES");
-                    sb.AppendLine("10"); sb.AppendLine(f.CenterX.ToString("0.0000", CultureInfo.InvariantCulture));
-                    sb.AppendLine("20"); sb.AppendLine(f.CenterY.ToString("0.0000", CultureInfo.InvariantCulture));
-                    sb.AppendLine("30"); sb.AppendLine(f.ZTop.ToString("0.0000", CultureInfo.InvariantCulture));
-                    sb.AppendLine("40"); sb.AppendLine((f.Diameter * 0.5).ToString("0.0000", CultureInfo.InvariantCulture));
+                    if (f.Slices.Count > 0)
+                    {
+                        for (int si = 0; si < f.Slices.Count; si++)
+                        {
+                            CircleSlice sl = f.Slices[si];
+                            sb.AppendLine("0"); sb.AppendLine("CIRCLE");
+                            sb.AppendLine("8"); sb.AppendLine("CMM_FEATURES");
+                            sb.AppendLine("10"); sb.AppendLine(sl.CenterX.ToString("0.0000", CultureInfo.InvariantCulture));
+                            sb.AppendLine("20"); sb.AppendLine(sl.CenterY.ToString("0.0000", CultureInfo.InvariantCulture));
+                            sb.AppendLine("30"); sb.AppendLine(sl.Z.ToString("0.0000", CultureInfo.InvariantCulture));
+                            sb.AppendLine("40"); sb.AppendLine((sl.Diameter * 0.5).ToString("0.0000", CultureInfo.InvariantCulture));
+                        }
+                    }
+                    else
+                    {
+                        sb.AppendLine("0"); sb.AppendLine("CIRCLE");
+                        sb.AppendLine("8"); sb.AppendLine("CMM_FEATURES");
+                        sb.AppendLine("10"); sb.AppendLine(f.CenterX.ToString("0.0000", CultureInfo.InvariantCulture));
+                        sb.AppendLine("20"); sb.AppendLine(f.CenterY.ToString("0.0000", CultureInfo.InvariantCulture));
+                        sb.AppendLine("30"); sb.AppendLine(f.ZTop.ToString("0.0000", CultureInfo.InvariantCulture));
+                        sb.AppendLine("40"); sb.AppendLine((f.Diameter * 0.5).ToString("0.0000", CultureInfo.InvariantCulture));
+                    }
                 }
                 else if (f.Kind == 1)
                 {

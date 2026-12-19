@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.1.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.1.1";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -6875,9 +6875,9 @@ namespace NcStudioProbeGen
             }
 
             double curX = baseX, curY = baseY;
-            bool rampSide = (cbEntryZ.SelectedIndex != 0 && overX >= 3.0);
+            int entryZ = cbEntryZ.SelectedIndex; // 0=plunge, 1=ramp, 2=helix
 
-            sb.AppendLine("' FACE MILL " + FmtM(wx) + "x" + FmtM(wy) + " D=" + FmtM(toolD) + " OVERX=" + FmtM(overX) + " OVERY=" + FmtM(overY));
+            sb.AppendLine("' FACE MILL " + FmtM(wx) + "x" + FmtM(wy) + " D=" + FmtM(toolD) + " OVERX=" + FmtM(overX) + " OVERY=" + FmtM(overY) + " ENTRY=" + entryZ);
             for (int p = 1; p <= zPasses; p++)
             {
                 double curZ = zTop - dz * p;
@@ -6885,11 +6885,25 @@ namespace NcStudioProbeGen
                 trackZ = safeZ;
                 EmitRapidXY(sb, ref curX, ref curY, sxLeft, ys[0]);
                 sb.AppendLine("G00 Z" + FmtM(appZ));
+                previewSegs.Add(new ToolpathSeg(curX, curY, safeZ, curX, curY, appZ, 0));
                 trackZ = appZ;
-                if (rampSide)
+
+                if (entryZ == 1 && (sxRight - sxLeft) >= 2.0)
                 {
-                    double xEdge = Math.Min(sxRight, sxLeft + Math.Min(overX, rTool * 0.9));
-                    EmitCutXYZ(sb, ref curX, ref curY, xEdge, ys[0], curZ, feedEntry, 3);
+                    double rampLen = Math.Min(sxRight - sxLeft, Math.Max(2.0, (appZ - curZ) / Math.Tan(Math.Max(0.5, rampDeg) * Math.PI / 180.0)));
+                    double xRampEnd = sxLeft + rampLen;
+                    EmitCutXYZ(sb, ref curX, ref curY, xRampEnd, ys[0], curZ, feedEntry, 3);
+                    if (overX < rTool && rampLen > 0.1)
+                        EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedXY, 1);
+                }
+                else if (entryZ == 2 && (sxRight - sxLeft) >= 1.0)
+                {
+                    double rHelix = Math.Min(rTool * 0.4, Math.Max(0.5, (sxRight - sxLeft) * 0.25));
+                    double hCx = Math.Min(sxRight - rHelix, sxLeft + rHelix);
+                    double hCy = ys[0];
+                    EmitRapidXY(sb, ref curX, ref curY, hCx + rHelix, hCy);
+                    EmitArcSegments(sb, ref curX, ref curY, hCx, hCy, rHelix, 0.0, 2.0 * Math.PI, appZ, curZ, feedEntry, 36, 3, false);
+                    EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedEntry, 3);
                 }
                 else
                 {
@@ -6912,6 +6926,9 @@ namespace NcStudioProbeGen
                     trackZ = appZ;
                 }
             }
+            sb.AppendLine("G00 Z" + FmtM(safeZ));
+            previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
+            trackZ = safeZ;
             lblMillStatus.Text = string.Format(CultureInfo.InvariantCulture,
                 "Торцовка: {0} проходов по Z, {1} строк по Y", zPasses, ys.Count);
         }
@@ -6936,39 +6953,92 @@ namespace NcStudioProbeGen
             }
 
             double rPath = (holeD - toolD) * 0.5;
-            int turns = Math.Max(1, (int)Math.Ceiling(depth / pitchZ - 1e-6));
+            int entryZ = cbEntryZ.SelectedIndex; // 0=plunge layers, 1=ramp-limited helix, 2=helix
+            int leadType = cbLeadType.SelectedIndex; // 0=arc, 1=line, 2=none
+            double rampDeg = Math.Max(0.5, Math.Min(45.0, ParseM(tbRampDeg, 3.0)));
+            double effPitch = pitchZ;
+            if (entryZ == 1)
+            {
+                double maxDzByRamp = 2.0 * Math.PI * rPath * Math.Tan(rampDeg * Math.PI / 180.0);
+                effPitch = Math.Min(pitchZ, Math.Max(0.05, maxDzByRamp));
+            }
+            int turns = Math.Max(1, (int)Math.Ceiling(depth / effPitch - 1e-6));
             double dz = depth / turns;
             double sweepSign = climb ? 1.0 : -1.0;
 
-            sb.AppendLine("' HELICAL BORE D=" + FmtM(holeD) + " TOOL=" + FmtM(toolD) + " DEPTH=" + FmtM(depth));
+            sb.AppendLine("' HELICAL BORE D=" + FmtM(holeD) + " TOOL=" + FmtM(toolD) + " DEPTH=" + FmtM(depth) + " ENTRY=" + entryZ + " LEAD=" + leadType);
             double curX = baseX, curY = baseY;
-            EmitRapidXY(sb, ref curX, ref curY, baseX, baseY);
-            sb.AppendLine("G00 Z" + FmtM(appZ));
-            sb.AppendLine("G01 Z" + FmtM(zTop) + " F" + FmtM(feedZ));
-
-            // Arc or line lead-out from center to perimeter
-            if (cbLeadType.SelectedIndex == 0 && rPath > 2.0)
+            trackZ = safeZ;
+            if (entryZ == 0)
             {
-                double rArc = rPath * 0.5;
-                EmitArcSegments(sb, ref curX, ref curY, baseX + rArc, baseY, rArc, Math.PI, climb ? -Math.PI : Math.PI, zTop, zTop, feedEntry, 18, 3, false);
+                // Layer-by-layer plunge in center -> lead-in -> 360 cut -> lead-out
+                EmitRapidXY(sb, ref curX, ref curY, baseX, baseY);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                previewSegs.Add(new ToolpathSeg(curX, curY, safeZ, curX, curY, appZ, 0));
+                trackZ = appZ;
+                for (int t = 1; t <= turns; t++)
+                {
+                    double zE = zTop - dz * t;
+                    if (leadType == 2)
+                        EmitRapidXY(sb, ref curX, ref curY, baseX + rPath, baseY);
+                    sb.AppendLine("G01 Z" + FmtM(zE) + " F" + FmtM(feedZ));
+                    previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, zE, 3));
+                    trackZ = zE;
+                    if (leadType == 0 && rPath > 2.0)
+                    {
+                        double rArc = rPath * 0.5;
+                        EmitArcSegments(sb, ref curX, ref curY, baseX + rArc, baseY, rArc, Math.PI, climb ? -Math.PI : Math.PI, zE, zE, feedEntry, 18, 3, false);
+                    }
+                    else if (leadType == 1)
+                    {
+                        EmitCutXY(sb, ref curX, ref curY, baseX + rPath, baseY, feedEntry, 3);
+                    }
+                    EmitArcSegments(sb, ref curX, ref curY, baseX, baseY, rPath, 0.0, sweepSign * 2.0 * Math.PI, zE, zE, feedXY, 72, 1, useG02);
+                    if (leadType != 2)
+                        EmitCutXY(sb, ref curX, ref curY, baseX, baseY, feedEntry, 3);
+                }
             }
             else
             {
-                EmitCutXY(sb, ref curX, ref curY, baseX + rPath, baseY, feedEntry, 3);
-            }
+                if (leadType == 2)
+                    EmitRapidXY(sb, ref curX, ref curY, baseX + rPath, baseY);
+                else
+                    EmitRapidXY(sb, ref curX, ref curY, baseX, baseY);
 
-            for (int t = 1; t <= turns; t++)
-            {
-                double zS = zTop - dz * (t - 1);
-                double zE = zTop - dz * t;
-                EmitArcSegments(sb, ref curX, ref curY, baseX, baseY, rPath, 0.0, sweepSign * 2.0 * Math.PI, zS, zE, feedXY, 72, (t == turns ? 1 : 3), useG02);
+                sb.AppendLine("G00 Z" + FmtM(appZ));
+                previewSegs.Add(new ToolpathSeg(curX, curY, safeZ, curX, curY, appZ, 0));
+                trackZ = appZ;
+                sb.AppendLine("G01 Z" + FmtM(zTop) + " F" + FmtM(feedZ));
+                previewSegs.Add(new ToolpathSeg(curX, curY, appZ, curX, curY, zTop, 3));
+                trackZ = zTop;
+
+                if (leadType == 0 && rPath > 2.0)
+                {
+                    double rArc = rPath * 0.5;
+                    EmitArcSegments(sb, ref curX, ref curY, baseX + rArc, baseY, rArc, Math.PI, climb ? -Math.PI : Math.PI, zTop, zTop, feedEntry, 18, 3, false);
+                }
+                else if (leadType == 1)
+                {
+                    EmitCutXY(sb, ref curX, ref curY, baseX + rPath, baseY, feedEntry, 3);
+                }
+
+                for (int t = 1; t <= turns; t++)
+                {
+                    double zS = zTop - dz * (t - 1);
+                    double zE = zTop - dz * t;
+                    EmitArcSegments(sb, ref curX, ref curY, baseX, baseY, rPath, 0.0, sweepSign * 2.0 * Math.PI, zS, zE, feedXY, 72, (t == turns ? 1 : 3), useG02);
+                }
+                double zBot = zTop - depth;
+                if (spring)
+                {
+                    EmitArcSegments(sb, ref curX, ref curY, baseX, baseY, rPath, 0.0, sweepSign * 2.0 * Math.PI, zBot, zBot, feedXY, 72, 1, useG02);
+                }
+                if (leadType != 2)
+                    EmitCutXY(sb, ref curX, ref curY, baseX, baseY, feedEntry, 3);
             }
-            double zBot = zTop - depth;
-            if (spring)
-            {
-                EmitArcSegments(sb, ref curX, ref curY, baseX, baseY, rPath, 0.0, sweepSign * 2.0 * Math.PI, zBot, zBot, feedXY, 72, 1, useG02);
-            }
-            EmitCutXY(sb, ref curX, ref curY, baseX, baseY, feedEntry, 3);
+            sb.AppendLine("G00 Z" + FmtM(safeZ));
+            previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
+            trackZ = safeZ;
 
             lblMillStatus.Text = string.Format(CultureInfo.InvariantCulture,
                 "Спираль: {0} витков (шаг {1:0.000} мм), центр X={2:0.00} Y={3:0.00}", turns, dz, baseX, baseY);

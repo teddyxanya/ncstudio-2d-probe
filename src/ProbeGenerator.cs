@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.3.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -4769,9 +4769,12 @@ namespace NcStudioProbeGen
         private GroupBox gbSource, gbEntry, gbCommon;
         private BufferedPanel pnlToolpath;
 
-        private ComboBox cbGeomSource, cbOp, cbChGeom, cbChOrigin, cbChEdgeDir, cbChScanSide, cbFaceOrigin;
+        private ComboBox cbOp, cbChGeom, cbChOrigin, cbChEdgeDir, cbChScanSide, cbFaceOrigin;
         private ComboBox cbEntryZ, cbLeadType, cbCutDir;
         private TextBox tbBaseX, tbBaseY, tbBaseZ;
+        private Button btnQuickProbe;
+        private Label lblProbeHint;
+        private bool isMillProbing = false;
         private Label lblChDimX, lblChDimY, lblChOrigin, lblChEdgeDir, lblChScanInfo, lblChCalc, lblMillStatus;
         private TextBox tbChDimX, tbChDimY, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
         private CheckBox chkChClosed, chkUseG02G03;
@@ -4874,23 +4877,34 @@ namespace NcStudioProbeGen
             };
             pnlLeft.Controls.Add(cbOp);
 
-            // === 2. BASE & EXPLICIT TEACH-IN BUTTONS (no hidden auto-overwrites) ===
+            // === 2. BASE & CONTEXTUAL QUICK PROBE (Haas IPS style — zero noisy lists) ===
             gbSource = new GroupBox();
-            gbSource.Text = "База и Teach-In (заполнение полей)";
+            gbSource.Text = "Привязка и замер щупом";
             gbSource.ForeColor = Color.FromArgb(126, 231, 135);
             gbSource.Location = new Point(10, 56);
             gbSource.Size = new Size(306, 96);
             gbSource.BackColor = Color.FromArgb(35, 41, 52);
             pnlLeft.Controls.Add(gbSource);
 
+            btnQuickProbe = new Button();
+            btnQuickProbe.Text = "⚡ Замерить щупом";
+            btnQuickProbe.Location = new Point(8, 18);
+            btnQuickProbe.Size = new Size(154, 26);
+            btnQuickProbe.BackColor = Color.FromArgb(35, 134, 54);
+            btnQuickProbe.ForeColor = Color.White;
+            btnQuickProbe.FlatStyle = FlatStyle.Flat;
+            btnQuickProbe.FlatAppearance.BorderSize = 0;
+            btnQuickProbe.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnQuickProbe.Click += BtnQuickProbe_Click;
+
             Button btnSetG54 = new Button();
             btnSetG54.Text = "G54 (0,0,0)";
-            btnSetG54.Location = new Point(8, 18);
-            btnSetG54.Size = new Size(88, 24);
+            btnSetG54.Location = new Point(166, 18);
+            btnSetG54.Size = new Size(74, 26);
             btnSetG54.BackColor = Color.FromArgb(46, 56, 74);
             btnSetG54.ForeColor = Color.White;
             btnSetG54.FlatStyle = FlatStyle.Flat;
-            btnSetG54.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnSetG54.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnSetG54.Click += delegate {
                 suppressMillRegen = true;
                 tbBaseX.Text = "0.000";
@@ -4901,9 +4915,9 @@ namespace NcStudioProbeGen
             };
 
             Button btnGrabDro = new Button();
-            btnGrabDro.Text = "Взять DRO";
-            btnGrabDro.Location = new Point(100, 18);
-            btnGrabDro.Size = new Size(88, 24);
+            btnGrabDro.Text = "DRO";
+            btnGrabDro.Location = new Point(244, 18);
+            btnGrabDro.Size = new Size(54, 26);
             btnGrabDro.BackColor = Color.FromArgb(38, 72, 118);
             btnGrabDro.ForeColor = Color.White;
             btnGrabDro.FlatStyle = FlatStyle.Flat;
@@ -4925,48 +4939,21 @@ namespace NcStudioProbeGen
                 }
             };
 
-            Button btnApplySrc = new Button();
-            btnApplySrc.Text = "Подставить";
-            btnApplySrc.Location = new Point(192, 18);
-            btnApplySrc.Size = new Size(80, 24);
-            btnApplySrc.BackColor = Color.FromArgb(35, 118, 72);
-            btnApplySrc.ForeColor = Color.White;
-            btnApplySrc.FlatStyle = FlatStyle.Flat;
-            btnApplySrc.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
-            btnApplySrc.Click += delegate {
-                MeasuredFeature f = GetSelectedSourceFeature();
-                if (f == null)
-                {
-                    MessageBox.Show("Сначала выберите замер [КИМ] или [3D-Щуп] в списке ниже.", "Teach-In", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                ApplyFeatureToCurrentOp(f, false);
-                RegenerateMillCode();
-            };
+            gbSource.Controls.Add(MakeLbl("X:", 8, 52, 18));
+            tbBaseX = MakeTb("0.000", 26, 49, 74);
+            gbSource.Controls.Add(MakeLbl("Y:", 108, 52, 18));
+            tbBaseY = MakeTb("0.000", 126, 49, 74);
+            gbSource.Controls.Add(MakeLbl("Z:", 208, 52, 18));
+            tbBaseZ = MakeTb("0.000", 226, 49, 72);
 
-            Button btnRefSrc = new Button();
-            btnRefSrc.Text = "↻";
-            btnRefSrc.Location = new Point(275, 18);
-            btnRefSrc.Size = new Size(23, 24);
-            btnRefSrc.BackColor = Color.FromArgb(46, 56, 74);
-            btnRefSrc.ForeColor = Color.White;
-            btnRefSrc.FlatStyle = FlatStyle.Flat;
-            btnRefSrc.Click += delegate { RefreshSourcesQuiet(); };
+            lblProbeHint = new Label();
+            lblProbeHint.Text = "4 касания внутри → центр X/Y и размеры";
+            lblProbeHint.Location = new Point(8, 75);
+            lblProbeHint.Size = new Size(290, 16);
+            lblProbeHint.ForeColor = Color.FromArgb(165, 200, 235);
+            lblProbeHint.Font = new Font("Segoe UI", 7.6F);
 
-            cbGeomSource = new ComboBox();
-            cbGeomSource.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbGeomSource.Location = new Point(8, 46);
-            cbGeomSource.Size = new Size(290, 22);
-            cbGeomSource.BackColor = Color.FromArgb(22, 25, 32);
-            cbGeomSource.ForeColor = Color.White;
-
-            gbSource.Controls.Add(MakeLbl("X:", 8, 74, 18));
-            tbBaseX = MakeTb("0.000", 26, 71, 74);
-            gbSource.Controls.Add(MakeLbl("Y:", 108, 74, 18));
-            tbBaseY = MakeTb("0.000", 126, 71, 74);
-            gbSource.Controls.Add(MakeLbl("Z:", 208, 74, 18));
-            tbBaseZ = MakeTb("0.000", 226, 71, 72);
-            gbSource.Controls.AddRange(new Control[] { btnSetG54, btnGrabDro, btnApplySrc, btnRefSrc, cbGeomSource, tbBaseX, tbBaseY, tbBaseZ });
+            gbSource.Controls.AddRange(new Control[] { btnQuickProbe, btnSetG54, btnGrabDro, tbBaseX, tbBaseY, tbBaseZ, lblProbeHint });
 
             // === PANEL 1: CHAMFER 45 ===
             pnlOpChamfer = new Panel();
@@ -5261,48 +5248,262 @@ namespace NcStudioProbeGen
 
         public void RefreshSourcesQuiet()
         {
-            MeasuredFeature cur = GetSelectedSourceFeature();
-            int keepId = (cur != null) ? cur.Id : -1;
-            RefreshMeasuredSources(keepId);
+            cachedFeatures = main.GetLastFeatures();
         }
 
         private void RefreshMeasuredSources(int selectFeatureId)
         {
             cachedFeatures = main.GetLastFeatures();
-            suppressMillRegen = true;
-            cbGeomSource.Items.Clear();
-            int targetIdx = 0;
-            int addedCount = 0;
-            for (int i = 0; i < cachedFeatures.Count; i++)
-            {
-                MeasuredFeature f = cachedFeatures[i];
-                if (!f.Valid) continue;
-                string tag = string.IsNullOrEmpty(f.SourceTag) ? "КИМ" : f.SourceTag;
-                int itemIdx = cbGeomSource.Items.Add("[" + tag + "] " + f.SummaryText());
-                if (f.Id == selectFeatureId) targetIdx = itemIdx;
-                addedCount++;
-            }
-            if (addedCount == 0)
-            {
-                cbGeomSource.Items.Add("Нет замеров (используйте G54 или DRO)");
-                targetIdx = 0;
-            }
-            cbGeomSource.SelectedIndex = targetIdx;
-            suppressMillRegen = false;
+            selectedContourFeatureId = selectFeatureId;
         }
 
         private MeasuredFeature GetSelectedSourceFeature()
         {
-            int idx = cbGeomSource.SelectedIndex;
-            if (idx < 0) return null;
-            int validPos = -1;
+            if (selectedContourFeatureId < 0) return null;
             for (int i = 0; i < cachedFeatures.Count; i++)
             {
-                if (!cachedFeatures[i].Valid) continue;
-                validPos++;
-                if (validPos == idx) return cachedFeatures[i];
+                if (cachedFeatures[i].Id == selectedContourFeatureId) return cachedFeatures[i];
             }
             return null;
+        }
+
+        private void UpdateQuickProbeHint()
+        {
+            if (lblProbeHint == null || cbOp == null || cbChGeom == null) return;
+            int op = cbOp.SelectedIndex;
+            int g = cbChGeom.SelectedIndex;
+            if (op == 2)
+                lblProbeHint.Text = "4 касания внутри → центр X/Y и Ø отверстия";
+            else if (op == 1)
+                lblProbeHint.Text = "Касание Z- → запишет высоту Z верха";
+            else if (g == 1)
+                lblProbeHint.Text = "4 касания внутри → центр X/Y и размер X×Y";
+            else if (g == 2)
+                lblProbeHint.Text = "4 касания внутри → центр X/Y и Ø отверстия";
+            else if (g == 5)
+                lblProbeHint.Text = "Контур берётся из вкладки «КИМ / 3D-Обмер»";
+            else
+                lblProbeHint.Text = "Касание Z- → запишет высоту Z верха";
+        }
+
+        private bool RunMillPipeWaitIdle(string gcode, bool autoSimPulse, out string errMsg)
+        {
+            errMsg = "";
+            string escaped = gcode.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
+            string resp = null;
+            for (int r = 0; r < 8; r++)
+            {
+                resp = main.SendPipe("RUN " + escaped);
+                if (resp != null && resp.StartsWith("OK")) break;
+                if (resp != null && (resp.Contains("ERR BUSY") || resp.Contains("PARSE=0") || resp.Contains("RUN_FAIL (0)")))
+                {
+                    Thread.Sleep(200);
+                    continue;
+                }
+                Thread.Sleep(150);
+            }
+            if (resp == null || !resp.StartsWith("OK"))
+            {
+                errMsg = "Ошибка RUN: " + main.ExplainRunError(resp);
+                return false;
+            }
+            if (autoSimPulse)
+            {
+                int port = main.GetProbePort();
+                int hit = main.GetHitLogicValue();
+                Thread thSim = new Thread(delegate() {
+                    Thread.Sleep(550);
+                    main.SendPipe("SIMPULSE " + port + " " + hit + " 300 2 900");
+                });
+                thSim.IsBackground = true;
+                thSim.Start();
+            }
+            Thread.Sleep(250);
+            for (int i = 0; i < 600; i++)
+            {
+                string ping = main.SendPipe("PING");
+                if (ping != null && ping.Contains("IDLE=1"))
+                {
+                    Thread.Sleep(150);
+                    return true;
+                }
+                Thread.Sleep(150);
+            }
+            errMsg = "Таймаут ожидания IDLE=1";
+            return false;
+        }
+
+        private void BtnQuickProbe_Click(object sender, EventArgs e)
+        {
+            if (isMillProbing) return;
+            string ping = main.SendPipe("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                MessageBox.Show("DLL-мост не подключён. Нажмите «Подкл. DLL» вверху окна.", "DLL-мост", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ping.Contains("IDLE=1"))
+            {
+                MessageBox.Show("Станок сейчас занят.", "Занято", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            double startX, startY, startZ;
+            if (!main.TryGetLiveDro(out startX, out startY, out startZ))
+            {
+                MessageBox.Show("Не удалось прочитать координаты из NcStudio.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int op = cbOp.SelectedIndex;
+            int gIdx = cbChGeom.SelectedIndex;
+            bool doInternal4 = (op == 2) || (op == 0 && (gIdx == 1 || gIdx == 2));
+            bool autoSim = (main.IsAutoSimTouchEnabled() && ping.Contains("SIMVER=1"));
+            double rBall = main.GetBallDiameter() * 0.5;
+            double xyFeed = main.GetXYMoveFeed();
+
+            if (doInternal4)
+            {
+                string what = (op == 2 || gIdx == 2) ? "отверстия (центр + Ø)" : "кармана (центр + X×Y)";
+                if (MessageBox.Show(
+                    "Замерить 4 точками внутри " + what + "?\r\n" +
+                    (autoSim ? "[РЕЖИМ СИМУЛЯЦИИ: авто-тык ВКЛ]\r\n" : "") +
+                    "Убедитесь, что щуп стоит ВНУТРИ на рабочей высоте Z!",
+                    "Замер щупом", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+
+                isMillProbing = true;
+                btnQuickProbe.Enabled = false;
+                Thread th = new Thread(delegate() {
+                    try
+                    {
+                        string[] axes = new string[] { "X", "X", "Y", "Y" };
+                        int[] dirs = new int[] { -1, 1, -1, 1 };
+                        double[] vals = new double[4];
+                        double zSum = 0;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            string dTag = axes[k] + (dirs[k] > 0 ? "+" : "-");
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProbeHint.Text = "Замер " + (k + 1) + "/4 (" + dTag + ")...";
+                                lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                            });
+                            string gTouch = main.BuildSingleTouchAxisCode(axes[k], dirs[k]);
+                            string err;
+                            if (!RunMillPipeWaitIdle(gTouch, autoSim, out err))
+                            {
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    lblProbeHint.Text = "Ошибка " + dTag + ": " + err;
+                                    lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                                });
+                                return;
+                            }
+                            double wx, wy, wz;
+                            if (main.TryReadWorkCoords(out wx, out wy, out wz))
+                            {
+                                if (axes[k] == "X") vals[k] = wx + dirs[k] * rBall;
+                                else vals[k] = wy + dirs[k] * rBall;
+                                zSum += wz;
+                            }
+                            if (k < 3)
+                            {
+                                string gRet = string.Format(CultureInfo.InvariantCulture,
+                                    "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", startX, startY, xyFeed);
+                                string rErr;
+                                if (!RunMillPipeWaitIdle(gRet, false, out rErr)) return;
+                            }
+                        }
+                        double cx = (vals[0] + vals[1]) * 0.5;
+                        double cy = (vals[2] + vals[3]) * 0.5;
+                        double wxSize = Math.Abs(vals[1] - vals[0]);
+                        double wySize = Math.Abs(vals[3] - vals[2]);
+                        double dAvg = (wxSize + wySize) * 0.5;
+                        double zAvg = zSum * 0.25;
+
+                        string gHome = string.Format(CultureInfo.InvariantCulture,
+                            "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
+                        string hErr;
+                        RunMillPipeWaitIdle(gHome, false, out hErr);
+
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            suppressMillRegen = true;
+                            tbBaseX.Text = cx.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseY.Text = cy.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseZ.Text = zAvg.ToString("0.000", CultureInfo.InvariantCulture);
+                            if (op == 2) tbBoreHoleD.Text = dAvg.ToString("0.000", CultureInfo.InvariantCulture);
+                            else if (gIdx == 2) tbChDimX.Text = dAvg.ToString("0.000", CultureInfo.InvariantCulture);
+                            else if (gIdx == 1)
+                            {
+                                tbChDimX.Text = wxSize.ToString("0.000", CultureInfo.InvariantCulture);
+                                tbChDimY.Text = wySize.ToString("0.000", CultureInfo.InvariantCulture);
+                            }
+                            suppressMillRegen = false;
+                            RegenerateMillCode();
+                            lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                            lblProbeHint.Text = (op == 2 || gIdx == 2)
+                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00} @ X{1:0.00} Y{2:0.00}", dAvg, cx, cy)
+                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00} @ X{2:0.00} Y{3:0.00}", wxSize, wySize, cx, cy);
+                        });
+                    }
+                    finally
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            isMillProbing = false;
+                            btnQuickProbe.Enabled = true;
+                        });
+                    }
+                });
+                th.IsBackground = true;
+                th.Start();
+            }
+            else
+            {
+                if (MessageBox.Show(
+                    "Замерить высоту Z верха детали (касание Z-)?\r\n" +
+                    (autoSim ? "[РЕЖИМ СИМУЛЯЦИИ: авто-тык ВКЛ]\r\n" : ""),
+                    "Замер Z", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+
+                isMillProbing = true;
+                btnQuickProbe.Enabled = false;
+                lblProbeHint.Text = "Касание Z-...";
+                lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                Thread th = new Thread(delegate() {
+                    try
+                    {
+                        string gTouchZ = main.BuildSingleTouchZCode(startX, startY, false);
+                        string err;
+                        if (!RunMillPipeWaitIdle(gTouchZ, autoSim, out err))
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProbeHint.Text = "Ошибка Z: " + err;
+                                lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                            });
+                            return;
+                        }
+                        double wx, wy, wz;
+                        if (main.TryReadWorkCoords(out wx, out wy, out wz))
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                suppressMillRegen = true;
+                                tbBaseZ.Text = wz.ToString("0.000", CultureInfo.InvariantCulture);
+                                suppressMillRegen = false;
+                                RegenerateMillCode();
+                                lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                                lblProbeHint.Text = string.Format(CultureInfo.InvariantCulture, "Готово: Z={0:0.000}", wz);
+                            });
+                        }
+                    }
+                    finally
+                    {
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            isMillProbing = false;
+                            btnQuickProbe.Enabled = true;
+                        });
+                    }
+                });
+                th.IsBackground = true;
+                th.Start();
+            }
         }
 
         private void ApplyFeatureToCurrentOp(MeasuredFeature f, bool allowSwitchGeometry)
@@ -5440,6 +5641,7 @@ namespace NcStudioProbeGen
             gbEntry.Top = active.Bottom + 8;
             gbCommon.Top = gbEntry.Bottom + 8;
             if (op == 0) UpdateChamferSubControls();
+            UpdateQuickProbeHint();
         }
 
         private void UpdateChamferSubControls()
@@ -5453,6 +5655,7 @@ namespace NcStudioProbeGen
             lblChOrigin.Visible = cbChOrigin.Visible = isRect;
             lblChEdgeDir.Visible = cbChEdgeDir.Visible = isEdge;
             chkChClosed.Visible = cbChScanSide.Visible = btnChReloadScan.Visible = lblChScanInfo.Visible = isScan;
+            UpdateQuickProbeHint();
 
             lblChDimX.Visible = tbChDimX.Visible = !isScan;
             lblChDimY.Visible = tbChDimY.Visible = isRect;

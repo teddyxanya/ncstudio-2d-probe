@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.1";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.2";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1797,7 +1797,8 @@ namespace NcStudioProbeGen
             }
             int port = ParsePort();
             int hit = GetHitLogicValue();
-            string resp = SendPipeCmd("SIMPULSE " + port + " " + hit + " 300 " + count + " 900");
+            int gap = GetAutoSimGapMs(false);
+            string resp = SendPipeCmd("SIMPULSE " + port + " " + hit + " 300 " + count + " " + gap);
             if (resp != null && resp.StartsWith("OK"))
             {
                 lblSimState.Text = (count == 2)
@@ -2451,6 +2452,17 @@ namespace NcStudioProbeGen
         public double GetXYMoveFeed() { return ParseD(tbMove, 500.0); }
         public double GetBallDiameter() { return ParseD(tbBall, 2.0); }
         public double GetRetractDist() { return ParseD(tbRet, 2.0); }
+        public bool IsDoubleTouchEnabled() { return chkDouble == null || chkDouble.Checked; }
+        public int GetAutoSimGapMs(bool isZ)
+        {
+            double ret = Math.Max(0.2, ParseD(tbRet, 2.0));
+            double feed = isZ ? Math.Max(10.0, ParseD(tbZf, 200.0)) : Math.Max(10.0, ParseD(tbMove, 500.0));
+            int retractMs = (int)((ret / (feed / 60.0)) * 1000.0);
+            int gap = retractMs + 650;
+            if (gap < 900) gap = 900;
+            if (gap > 5000) gap = 5000;
+            return gap;
+        }
 
         public string BuildSingleTouchAxisCode(string axis, int dir)
         {
@@ -2494,6 +2506,7 @@ namespace NcStudioProbeGen
             string fSign = (dir > 0) ? "" : "-";
             string bSign = (dir > 0) ? "-" : "";
 
+            bool dbl = IsDoubleTouchEnabled();
             if (maxDist > 0.0) sb.AppendLine("#40=" + curCoor);
             sb.AppendLine("G04 P10");
             sb.AppendLine("M802 P196609");
@@ -2504,16 +2517,19 @@ namespace NcStudioProbeGen
             sb.AppendLine("G04 P10");
             sb.AppendLine("M802 P196608");
             sb.AppendLine("G04 P10");
-            sb.AppendLine("G91 G01 " + axis + "=" + bSign + "#6 F=" + retFeedVar);
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("M802 P196609");
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("G904 " + axis + "=" + fSign + slowVar + " " + portKey + portNum + " " + sigKey + hit);
-            sb.AppendLine("G04 P50");
-            sb.AppendLine("G904 " + axis + "=" + bSign + "10 " + portKey + portNum + " " + sigKey + rel);
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("M802 P196608");
-            sb.AppendLine("G04 P10");
+            if (dbl)
+            {
+                sb.AppendLine("G91 G01 " + axis + "=" + bSign + "#6 F=" + retFeedVar);
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("M802 P196609");
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("G904 " + axis + "=" + fSign + slowVar + " " + portKey + portNum + " " + sigKey + hit);
+                sb.AppendLine("G04 P50");
+                sb.AppendLine("G904 " + axis + "=" + bSign + "10 " + portKey + portNum + " " + sigKey + rel);
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("M802 P196608");
+                sb.AppendLine("G04 P10");
+            }
             sb.AppendLine("G906");
             if (maxDist > 0.0) sb.AppendLine("IF(ABS(" + curCoor + "-#40)>#41) M801 \"|E|PROBE OUT OF RANGE!\"; M00;");
             sb.AppendLine("G90");
@@ -2550,6 +2566,7 @@ namespace NcStudioProbeGen
             sb.AppendLine("IF(#SSOUTPORT24) M5; G04 P3000;");
             sb.AppendLine("G90");
             sb.AppendLine("G00 X=" + Fmt(targetX) + " Y=" + Fmt(targetY));
+            bool dbl = IsDoubleTouchEnabled();
             string hit = hitIsOne ? "1" : "0";
             string rel = hitIsOne ? "0" : "1";
             if (maxDist > 0.0) sb.AppendLine("#40=#SSCURWORKCOOR2");
@@ -2562,16 +2579,19 @@ namespace NcStudioProbeGen
             sb.AppendLine("G04 P10");
             sb.AppendLine("M802 P196608");
             sb.AppendLine("G04 P10");
-            sb.AppendLine("G91 G01 Z=#6 F=#17");
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("M802 P196609");
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("G904 Z=-#14 K" + portNum + " H" + hit);
-            sb.AppendLine("G04 P50");
-            sb.AppendLine("G904 Z=10 K" + portNum + " H" + rel);
-            sb.AppendLine("G04 P10");
-            sb.AppendLine("M802 P196608");
-            sb.AppendLine("G04 P10");
+            if (dbl)
+            {
+                sb.AppendLine("G91 G01 Z=#6 F=#17");
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("M802 P196609");
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("G904 Z=-#14 K" + portNum + " H" + hit);
+                sb.AppendLine("G04 P50");
+                sb.AppendLine("G904 Z=10 K" + portNum + " H" + rel);
+                sb.AppendLine("G04 P10");
+                sb.AppendLine("M802 P196608");
+                sb.AppendLine("G04 P10");
+            }
             sb.AppendLine("G906");
             if (maxDist > 0.0) sb.AppendLine("IF(ABS(#SSCURWORKCOOR2-#40)>#41) M801 \"|E|PROBE OUT OF RANGE!\"; M00;");
             sb.AppendLine("G90");
@@ -3861,10 +3881,12 @@ namespace NcStudioProbeGen
             {
                 int port = main.GetProbePort();
                 int hit = main.GetHitLogicValue();
+                int count = main.IsDoubleTouchEnabled() ? 2 : 1;
+                int gap = main.GetAutoSimGapMs(gcode.Contains(" K"));
                 Thread thSim = new Thread(delegate() {
                     Thread.Sleep(550);
                     if (!scanStopRequested)
-                        main.SendPipe("SIMPULSE " + port + " " + hit + " 300 2 900");
+                        main.SendPipe("SIMPULSE " + port + " " + hit + " 300 " + count + " " + gap);
                 });
                 thSim.IsBackground = true;
                 thSim.Start();
@@ -4775,6 +4797,7 @@ namespace NcStudioProbeGen
         private Button btnQuickProbe;
         private Label lblProbeHint;
         private bool isMillProbing = false;
+        private volatile bool millStopRequested = false;
         private Label lblChDimX, lblChDimY, lblChOrigin, lblChEdgeDir, lblChScanInfo, lblChCalc, lblMillStatus;
         private TextBox tbChDimX, tbChDimY, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
         private CheckBox chkChClosed, chkUseG02G03;
@@ -5290,13 +5313,32 @@ namespace NcStudioProbeGen
                 lblProbeHint.Text = "Касание Z- → запишет высоту Z верха";
         }
 
-        private bool RunMillPipeWaitIdle(string gcode, bool autoSimPulse, out string errMsg)
+        private void SetQuickProbeButtonRunning(bool running)
+        {
+            if (btnQuickProbe == null) return;
+            if (running)
+            {
+                btnQuickProbe.Text = "■ СТОП ЗАМЕРА";
+                btnQuickProbe.BackColor = Color.FromArgb(200, 38, 38);
+                btnQuickProbe.Enabled = true;
+            }
+            else
+            {
+                btnQuickProbe.Text = "⚡ Замерить щупом";
+                btnQuickProbe.BackColor = Color.FromArgb(35, 134, 54);
+                btnQuickProbe.Enabled = true;
+            }
+        }
+
+        private bool RunMillPipeWaitIdle(string gcode, bool autoSimPulse, bool isZProbe, out string errMsg)
         {
             errMsg = "";
+            if (millStopRequested) { errMsg = "Остановлено пользователем"; return false; }
             string escaped = gcode.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = null;
             for (int r = 0; r < 8; r++)
             {
+                if (millStopRequested) { errMsg = "Остановлено пользователем"; return false; }
                 resp = main.SendPipe("RUN " + escaped);
                 if (resp != null && resp.StartsWith("OK")) break;
                 if (resp != null && (resp.Contains("ERR BUSY") || resp.Contains("PARSE=0") || resp.Contains("RUN_FAIL (0)")))
@@ -5315,9 +5357,12 @@ namespace NcStudioProbeGen
             {
                 int port = main.GetProbePort();
                 int hit = main.GetHitLogicValue();
+                int count = main.IsDoubleTouchEnabled() ? 2 : 1;
+                int gap = main.GetAutoSimGapMs(isZProbe);
                 Thread thSim = new Thread(delegate() {
                     Thread.Sleep(550);
-                    main.SendPipe("SIMPULSE " + port + " " + hit + " 300 2 900");
+                    if (!millStopRequested)
+                        main.SendPipe("SIMPULSE " + port + " " + hit + " 300 " + count + " " + gap);
                 });
                 thSim.IsBackground = true;
                 thSim.Start();
@@ -5325,11 +5370,12 @@ namespace NcStudioProbeGen
             Thread.Sleep(250);
             for (int i = 0; i < 600; i++)
             {
+                if (millStopRequested) { errMsg = "Остановлено пользователем"; return false; }
                 string ping = main.SendPipe("PING");
                 if (ping != null && ping.Contains("IDLE=1"))
                 {
                     Thread.Sleep(150);
-                    return true;
+                    return !millStopRequested;
                 }
                 Thread.Sleep(150);
             }
@@ -5339,7 +5385,14 @@ namespace NcStudioProbeGen
 
         private void BtnQuickProbe_Click(object sender, EventArgs e)
         {
-            if (isMillProbing) return;
+            if (isMillProbing)
+            {
+                millStopRequested = true;
+                main.SendPipe("STOP");
+                lblProbeHint.Text = "ОСТАНОВЛЕНО пользователем!";
+                lblProbeHint.ForeColor = Color.FromArgb(255, 110, 110);
+                return;
+            }
             string ping = main.SendPipe("PING");
             if (ping == null || !ping.StartsWith("OK PONG"))
             {
@@ -5376,7 +5429,8 @@ namespace NcStudioProbeGen
                     return;
 
                 isMillProbing = true;
-                btnQuickProbe.Enabled = false;
+                millStopRequested = false;
+                SetQuickProbeButtonRunning(true);
                 Thread th = new Thread(delegate() {
                     try
                     {
@@ -5386,14 +5440,15 @@ namespace NcStudioProbeGen
                         double zSum = 0;
                         for (int k = 0; k < 4; k++)
                         {
+                            if (millStopRequested) return;
                             string dTag = axes[k] + (dirs[k] > 0 ? "+" : "-");
                             this.BeginInvoke((MethodInvoker)delegate {
-                                lblProbeHint.Text = "Замер " + (k + 1) + "/4 (" + dTag + ")...";
+                                lblProbeHint.Text = (k + 1) + "/4 ПОИСК " + dTag + " (жду датчик!)";
                                 lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
                             });
                             string gTouch = main.BuildSingleTouchAxisCode(axes[k], dirs[k]);
                             string err;
-                            if (!RunMillPipeWaitIdle(gTouch, autoSim, out err))
+                            if (!RunMillPipeWaitIdle(gTouch, autoSim, false, out err))
                             {
                                 this.BeginInvoke((MethodInvoker)delegate {
                                     lblProbeHint.Text = "Ошибка " + dTag + ": " + err;
@@ -5410,12 +5465,17 @@ namespace NcStudioProbeGen
                             }
                             if (k < 3)
                             {
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    lblProbeHint.Text = (k + 1) + "/4 Возврат в центр (G01)...";
+                                    lblProbeHint.ForeColor = Color.FromArgb(140, 200, 255);
+                                });
                                 string gRet = string.Format(CultureInfo.InvariantCulture,
                                     "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", startX, startY, xyFeed);
                                 string rErr;
-                                if (!RunMillPipeWaitIdle(gRet, false, out rErr)) return;
+                                if (!RunMillPipeWaitIdle(gRet, false, false, out rErr)) return;
                             }
                         }
+                        if (millStopRequested) return;
                         double cx = (vals[0] + vals[1]) * 0.5;
                         double cy = (vals[2] + vals[3]) * 0.5;
                         double wxSize = Math.Abs(vals[1] - vals[0]);
@@ -5426,7 +5486,8 @@ namespace NcStudioProbeGen
                         string gHome = string.Format(CultureInfo.InvariantCulture,
                             "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
                         string hErr;
-                        RunMillPipeWaitIdle(gHome, false, out hErr);
+                        RunMillPipeWaitIdle(gHome, false, false, out hErr);
+                        if (millStopRequested) return;
 
                         this.BeginInvoke((MethodInvoker)delegate {
                             suppressMillRegen = true;
@@ -5452,7 +5513,8 @@ namespace NcStudioProbeGen
                     {
                         this.BeginInvoke((MethodInvoker)delegate {
                             isMillProbing = false;
-                            btnQuickProbe.Enabled = true;
+                            millStopRequested = false;
+                            SetQuickProbeButtonRunning(false);
                         });
                     }
                 });
@@ -5480,17 +5542,18 @@ namespace NcStudioProbeGen
                     return;
 
                 isMillProbing = true;
-                btnQuickProbe.Enabled = false;
+                millStopRequested = false;
+                SetQuickProbeButtonRunning(true);
                 Thread th = new Thread(delegate() {
                     try
                     {
                         this.BeginInvoke((MethodInvoker)delegate {
-                            lblProbeHint.Text = "Замер 1/5 (Z- верх)...";
+                            lblProbeHint.Text = "1/5 ПОИСК Z- (жду датчик!)";
                             lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
                         });
                         string err;
                         string gZ = main.BuildSingleTouchZCode(startX, startY, false);
-                        if (!RunMillPipeWaitIdle(gZ, autoSim, out err))
+                        if (!RunMillPipeWaitIdle(gZ, autoSim, true, out err))
                         {
                             this.BeginInvoke((MethodInvoker)delegate {
                                 lblProbeHint.Text = "Ошибка Z: " + err;
@@ -5498,6 +5561,7 @@ namespace NcStudioProbeGen
                             });
                             return;
                         }
+                        if (millStopRequested) return;
                         double wx, wy, zTop;
                         if (!main.TryReadWorkCoords(out wx, out wy, out zTop)) return;
 
@@ -5510,14 +5574,15 @@ namespace NcStudioProbeGen
 
                         string[] sAxes = new string[] { "X", "X", "Y", "Y" };
                         int[] sDirs = new int[] { 1, -1, 1, -1 }; // X+ hits left wall, X- hits right wall, etc.
-                        string[] sLabels = new string[] { "2/5 (X левая)", "3/5 (X правая)", "4/5 (Y перед)", "5/5 (Y зад)" };
+                        string[] sLabels = new string[] { "2/5 X левая", "3/5 X правая", "4/5 Y перед", "5/5 Y зад" };
 
                         for (int k = 0; k < 4; k++)
                         {
+                            if (millStopRequested) return;
                             int stepIdx = k;
                             this.BeginInvoke((MethodInvoker)delegate {
-                                lblProbeHint.Text = "Замер " + sLabels[stepIdx] + "...";
-                                lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                                lblProbeHint.Text = sLabels[stepIdx] + ": переезд (G01)...";
+                                lblProbeHint.ForeColor = Color.FromArgb(140, 200, 255);
                             });
 
                             double tx = (k == 0) ? (startX - approxX * 0.5 - margin)
@@ -5530,7 +5595,7 @@ namespace NcStudioProbeGen
                             string gMove = string.Format(CultureInfo.InvariantCulture,
                                 "G90\r\nG01 Z{0:0.000} F{1:0}\r\nG01 X{2:0.000} Y{3:0.000} F{4:0}\r\nG01 Z{5:0.000} F{1:0}\r\nM30\r\n",
                                 zSafe, zFeed, tx, ty, xyFeed, zProbe);
-                            if (!RunMillPipeWaitIdle(gMove, false, out err))
+                            if (!RunMillPipeWaitIdle(gMove, false, false, out err))
                             {
                                 this.BeginInvoke((MethodInvoker)delegate {
                                     lblProbeHint.Text = "Ошибка переезда: " + err;
@@ -5538,9 +5603,14 @@ namespace NcStudioProbeGen
                                 });
                                 return;
                             }
+                            if (millStopRequested) return;
 
+                            this.BeginInvoke((MethodInvoker)delegate {
+                                lblProbeHint.Text = sLabels[stepIdx] + ": ПОИСК (жду датчик!)";
+                                lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                            });
                             string gTouch = main.BuildSingleTouchAxisCode(sAxes[k], sDirs[k]);
-                            if (!RunMillPipeWaitIdle(gTouch, autoSim, out err))
+                            if (!RunMillPipeWaitIdle(gTouch, autoSim, false, out err))
                             {
                                 this.BeginInvoke((MethodInvoker)delegate {
                                     lblProbeHint.Text = "Ошибка " + sLabels[stepIdx] + ": " + err;
@@ -5548,6 +5618,7 @@ namespace NcStudioProbeGen
                                 });
                                 return;
                             }
+                            if (millStopRequested) return;
 
                             if (main.TryReadWorkCoords(out wx, out wy, out zProbe))
                             {
@@ -5560,7 +5631,8 @@ namespace NcStudioProbeGen
 
                             string gUp = string.Format(CultureInfo.InvariantCulture,
                                 "G90\r\nG01 Z{0:0.000} F{1:0}\r\nM30\r\n", zSafe, zFeed);
-                            RunMillPipeWaitIdle(gUp, false, out err);
+                            RunMillPipeWaitIdle(gUp, false, false, out err);
+                            if (millStopRequested) return;
                         }
 
                         double cx = (xMin + xMax) * 0.5;
@@ -5571,7 +5643,8 @@ namespace NcStudioProbeGen
 
                         string gHome = string.Format(CultureInfo.InvariantCulture,
                             "G90\r\nG01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
-                        RunMillPipeWaitIdle(gHome, false, out err);
+                        RunMillPipeWaitIdle(gHome, false, false, out err);
+                        if (millStopRequested) return;
 
                         this.BeginInvoke((MethodInvoker)delegate {
                             suppressMillRegen = true;
@@ -5606,7 +5679,8 @@ namespace NcStudioProbeGen
                     {
                         this.BeginInvoke((MethodInvoker)delegate {
                             isMillProbing = false;
-                            btnQuickProbe.Enabled = true;
+                            millStopRequested = false;
+                            SetQuickProbeButtonRunning(false);
                         });
                     }
                 });
@@ -5622,15 +5696,16 @@ namespace NcStudioProbeGen
                     return;
 
                 isMillProbing = true;
-                btnQuickProbe.Enabled = false;
-                lblProbeHint.Text = "Касание Z-...";
+                millStopRequested = false;
+                SetQuickProbeButtonRunning(true);
+                lblProbeHint.Text = "ПОИСК Z- (жду датчик!)";
                 lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
                 Thread th = new Thread(delegate() {
                     try
                     {
                         string gTouchZ = main.BuildSingleTouchZCode(startX, startY, false);
                         string err;
-                        if (!RunMillPipeWaitIdle(gTouchZ, autoSim, out err))
+                        if (!RunMillPipeWaitIdle(gTouchZ, autoSim, true, out err))
                         {
                             this.BeginInvoke((MethodInvoker)delegate {
                                 lblProbeHint.Text = "Ошибка Z: " + err;
@@ -5638,6 +5713,7 @@ namespace NcStudioProbeGen
                             });
                             return;
                         }
+                        if (millStopRequested) return;
                         double wx, wy, wz;
                         if (main.TryReadWorkCoords(out wx, out wy, out wz))
                         {
@@ -5655,7 +5731,8 @@ namespace NcStudioProbeGen
                     {
                         this.BeginInvoke((MethodInvoker)delegate {
                             isMillProbing = false;
-                            btnQuickProbe.Enabled = true;
+                            millStopRequested = false;
+                            SetQuickProbeButtonRunning(false);
                         });
                     }
                 });

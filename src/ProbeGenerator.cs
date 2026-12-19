@@ -129,6 +129,11 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
+        private bool trackingProbeRun = false, hasPrevDro = false, runHasBounds = false;
+        private double prevMx = 0, prevMy = 0, prevMz = 0, runMinX = 0, runMaxX = 0, runMinY = 0, runMaxY = 0;
+        private DateTime prevDroTime = DateTime.MinValue;
+        private DateTime probeRunStartedAt = DateTime.MinValue;
+        private string runModeSnap = "";
         private IntPtr cachedNcRoot = IntPtr.Zero;
         private IntPtr hWx = IntPtr.Zero, hWy = IntPtr.Zero, hWz = IntPtr.Zero;
         private IntPtr hMx = IntPtr.Zero, hMy = IntPtr.Zero, hMz = IntPtr.Zero;
@@ -297,7 +302,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.2.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -608,8 +613,7 @@ namespace NcStudioProbeGen
             y = AddButtonFull(leftPanel, "out_xy", y);
             y = AddButtonPair(leftPanel, "out_x", "out_y", y);
 
-            y = AddSectionTitle(leftPanel, "ЗАМЕР, 3 ТОЧКИ, ПЕРЕКОС / УРОВЕНЬ Z", y + 3);
-            y = AddButtonPair(leftPanel, "meas_x", "meas_y", y);
+            y = AddSectionTitle(leftPanel, "3 ТОЧКИ, ПЕРЕКОС / УРОВЕНЬ Z", y + 3);
             y = AddButtonPair(leftPanel, "circ_3pt_yp", "circ_3pt_ym", y);
             y = AddButtonPair(leftPanel, "align_yp", "align_xp", y);
             y = AddButtonPair(leftPanel, "align_zx", "align_zy", y);
@@ -1706,6 +1710,25 @@ namespace NcStudioProbeGen
                 bool isSimu = resp.Contains("SIMU=1") || resp.Contains("SIMVER=1");
                 bool hasHook = resp.Contains("HOOK=1");
                 btnBridgePill.Text = "● DLL: " + (idle ? "Своб." : "Занят") + (isSimu ? " SIM" : "") + (hasHook ? " H" : "");
+                if (trackingProbeRun && idle && (DateTime.UtcNow - probeRunStartedAt).TotalMilliseconds >= 800)
+                {
+                    trackingProbeRun = false;
+                    string doneText = "● Готово: поиск 3D-щупа завершён";
+                    if (runHasBounds && (runModeSnap == "in_x" || runModeSnap == "in_y" || runModeSnap == "in_xy"))
+                    {
+                        double dBall = GetBallDiameter();
+                        double spanX = Math.Max(0.0, (runMaxX - runMinX) + dBall);
+                        double spanY = Math.Max(0.0, (runMaxY - runMinY) + dBall);
+                        if (runModeSnap == "in_x")
+                            doneText = string.Format(CultureInfo.InvariantCulture, "● Готово (X0): размер X = {0:0.000} мм (с шариком D={1:0.0})", spanX, dBall);
+                        else if (runModeSnap == "in_y")
+                            doneText = string.Format(CultureInfo.InvariantCulture, "● Готово (Y0): размер Y = {0:0.000} мм (с шариком D={1:0.0})", spanY, dBall);
+                        else
+                            doneText = string.Format(CultureInfo.InvariantCulture, "● Готово (центр X0 Y0): X = {0:0.000} мм, Y = {1:0.000} мм", spanX, spanY);
+                    }
+                    lblStatus.Text = doneText;
+                    SetLiveActivity(doneText, Color.FromArgb(126, 231, 135));
+                }
                 btnBridgePill.ForeColor = Color.FromArgb(74, 222, 128);
                 btnBridgePill.BackColor = Color.FromArgb(20, 46, 32);
                 btnBridgePill.FlatAppearance.BorderColor = Color.FromArgb(46, 134, 72);
@@ -2024,8 +2047,12 @@ namespace NcStudioProbeGen
             if (resp != null && resp.StartsWith("OK"))
             {
                 RecordProbeFeatureFromCurrentMode(false);
+                trackingProbeRun = true;
+                runHasBounds = false;
+                runModeSnap = currentMode;
+                probeRunStartedAt = DateTime.UtcNow;
                 lblStatus.Text = "DLL: поиск запущен! (передано в Фрез.)";
-                SetLiveActivity("▶ 3D-Щуп: запущен поиск (" + currentMode + ")...", Color.FromArgb(255, 209, 102));
+                SetLiveActivity("▶ 3D-Щуп (" + currentMode + "): старт, жду движения осей...", Color.FromArgb(255, 209, 102));
             }
             else
             {
@@ -2037,6 +2064,7 @@ namespace NcStudioProbeGen
 
         private void BtnStopDll_Click(object sender, EventArgs e)
         {
+            trackingProbeRun = false;
             string resp = SendPipeCmd("STOP");
             lblStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: СТОП отправлен!" : "DLL-мост не подключен";
             SetLiveActivity((resp != null && resp.StartsWith("OK")) ? "■ СТОП отправлен" : "● DLL-мост не подключён", Color.FromArgb(255, 110, 110));
@@ -2420,6 +2448,55 @@ namespace NcStudioProbeGen
                 lblDroX.Text = string.Format(CultureInfo.InvariantCulture, "X {0,8:0.000}", wx);
                 lblDroY.Text = string.Format(CultureInfo.InvariantCulture, "Y {0,8:0.000}", wy);
                 lblDroZ.Text = string.Format(CultureInfo.InvariantCulture, "Z {0,8:0.000}", wz);
+
+                DateTime now = DateTime.UtcNow;
+                if (trackingProbeRun)
+                {
+                    if (!runHasBounds)
+                    {
+                        runMinX = runMaxX = mx;
+                        runMinY = runMaxY = my;
+                        runHasBounds = true;
+                    }
+                    else
+                    {
+                        if (mx < runMinX) runMinX = mx;
+                        if (mx > runMaxX) runMaxX = mx;
+                        if (my < runMinY) runMinY = my;
+                        if (my > runMaxY) runMaxY = my;
+                    }
+
+                    if (hasPrevDro)
+                    {
+                        double dt = (now - prevDroTime).TotalSeconds;
+                        if (dt >= 0.04)
+                        {
+                            double dx = mx - prevMx, dy = my - prevMy, dz = mz - prevMz;
+                            double dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                            if (dist > 0.002)
+                            {
+                                double speed = (dist / dt) * 60.0;
+                                string dir = "XY";
+                                double ax = Math.Abs(dx), ay = Math.Abs(dy), az = Math.Abs(dz);
+                                if (az >= ax && az >= ay) dir = (dz >= 0) ? "Z+" : "Z-";
+                                else if (ax >= ay) dir = (dx >= 0) ? "X+" : "X-";
+                                else dir = (dy >= 0) ? "Y+" : "Y-";
+
+                                double slowRef = (dir.StartsWith("Z") ? ParseD(tbZSlow, 15.0) : ParseD(tbSlow, 30.0));
+                                double moveRef = (dir.StartsWith("Z") ? ParseD(tbZf, 200.0) : ParseD(tbMove, 500.0));
+                                string phase = (speed <= slowRef * 1.45) ? "чистовое касание"
+                                             : (speed >= moveRef * 0.72) ? "переезд"
+                                             : "быстрый поиск";
+                                Color col = (phase == "переезд") ? Color.FromArgb(140, 200, 255) : Color.FromArgb(255, 209, 102);
+                                SetLiveActivity(string.Format(CultureInfo.InvariantCulture,
+                                    "▶ 3D-Щуп: {0} {1} (~{2:0} мм/мин)", phase, dir, speed), col);
+                            }
+                        }
+                    }
+                }
+                prevMx = mx; prevMy = my; prevMz = mz;
+                prevDroTime = now;
+                hasPrevDro = true;
             }
             else
             {

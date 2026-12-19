@@ -122,8 +122,8 @@ namespace NcStudioProbeGen
         private Button btnTabProbe, btnTabCmm, btnTabMill;
         private Button btnMiniToggle, btnTopMostToggle, btnBridgePill, btnSimBarToggle;
         private Button btnSimPulse, btnSimDblPulse, btnSimHold, btnSimToggle, btnSimReset;
-        private Label lblSimState, lblDroX, lblDroY, lblDroZ, lblDroOffline;
-        private Panel pnlDroStrip;
+        private Label lblSimState, lblDroX, lblDroY, lblDroZ, lblDroOffline, lblLiveActivity;
+        private Panel pnlDroStrip, pnlActivityStrip;
         private bool simToggleActive = false;
         private int activeTabIndex = 0;
         private CheckBox chkTopMost, chkAutoSimTouch;
@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.0.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.1.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -322,7 +322,7 @@ namespace NcStudioProbeGen
             // === UNIFIED TOP HEADER (Tabs + Industrial DRO + System Pills) ===
             headerBar = new Panel();
             headerBar.Dock = DockStyle.Top;
-            headerBar.Height = 50;
+            headerBar.Height = 72;
             headerBar.BackColor = Color.FromArgb(17, 21, 28);
             this.Controls.Add(headerBar);
 
@@ -438,6 +438,24 @@ namespace NcStudioProbeGen
             btnTopMostToggle.Click += delegate { chkTopMost.Checked = !chkTopMost.Checked; };
 
             pnlRightPills.Controls.AddRange(new Control[] { btnBridgePill, btnSimBarToggle, btnMiniToggle, btnTopMostToggle });
+
+            // Global Live Activity Strip right under DRO (visible on ALL 3 tabs!)
+            pnlActivityStrip = new Panel();
+            pnlActivityStrip.Location = new Point(0, 50);
+            pnlActivityStrip.Size = new Size(1180, 22);
+            pnlActivityStrip.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            pnlActivityStrip.BackColor = Color.FromArgb(14, 18, 25);
+            headerBar.Controls.Add(pnlActivityStrip);
+
+            lblLiveActivity = new Label();
+            lblLiveActivity.Text = "● Готов";
+            lblLiveActivity.Location = new Point(12, 2);
+            lblLiveActivity.Size = new Size(1156, 18);
+            lblLiveActivity.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblLiveActivity.ForeColor = Color.FromArgb(126, 231, 135);
+            lblLiveActivity.Font = new Font("Segoe UI", 8.4F, FontStyle.Bold);
+            lblLiveActivity.TextAlign = ContentAlignment.MiddleLeft;
+            pnlActivityStrip.Controls.Add(lblLiveActivity);
 
             // === COLLAPSIBLE BOTTOM DEMO SENSOR & ALARM BAR ===
             simBar = new Panel();
@@ -1968,6 +1986,27 @@ namespace NcStudioProbeGen
             return resp;
         }
 
+        public void SetLiveActivity(string text, Color color)
+        {
+            if (lblLiveActivity == null || lblLiveActivity.IsDisposed) return;
+            if (this.InvokeRequired)
+            {
+                try
+                {
+                    this.BeginInvoke((MethodInvoker)delegate {
+                        lblLiveActivity.Text = text;
+                        lblLiveActivity.ForeColor = color;
+                    });
+                }
+                catch { }
+            }
+            else
+            {
+                lblLiveActivity.Text = text;
+                lblLiveActivity.ForeColor = color;
+            }
+        }
+
         private void BtnRunDll_Click(object sender, EventArgs e)
         {
             SaveSettings();
@@ -1986,10 +2025,12 @@ namespace NcStudioProbeGen
             {
                 RecordProbeFeatureFromCurrentMode(false);
                 lblStatus.Text = "DLL: поиск запущен! (передано в Фрез.)";
+                SetLiveActivity("▶ 3D-Щуп: запущен поиск (" + currentMode + ")...", Color.FromArgb(255, 209, 102));
             }
             else
             {
                 lblStatus.Text = "DLL ошибка: " + ExplainRunError(resp);
+                SetLiveActivity("⚠ 3D-Щуп: ошибка запуска — " + ExplainRunError(resp), Color.FromArgb(255, 110, 110));
             }
             RefreshBridgeStatusQuiet();
         }
@@ -1998,6 +2039,7 @@ namespace NcStudioProbeGen
         {
             string resp = SendPipeCmd("STOP");
             lblStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: СТОП отправлен!" : "DLL-мост не подключен";
+            SetLiveActivity((resp != null && resp.StartsWith("OK")) ? "■ СТОП отправлен" : "● DLL-мост не подключён", Color.FromArgb(255, 110, 110));
             RefreshBridgeStatusQuiet();
         }
 
@@ -3332,7 +3374,7 @@ namespace NcStudioProbeGen
             btnDirXp.Click += delegate { RunDirectionalTouch("X", 1); };
 
             btnCompStop = MakeCompassBtn("СТОП", 10, 134, 56, 26, Color.FromArgb(168, 42, 42));
-            btnCompStop.Click += delegate { scanStopRequested = true; main.SendPipe("STOP"); lblDelta.Text = "СТОП отправлен!"; };
+            btnCompStop.Click += delegate { scanStopRequested = true; main.SendPipe("STOP"); lblDelta.Text = "СТОП отправлен!"; main.SetLiveActivity("■ КИМ: СТОП отправлен", Color.FromArgb(255, 110, 110)); };
 
             btnDirYm = MakeCompassBtn("↓ Y-", 68, 134, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYm.Click += delegate { RunDirectionalTouch("Y", -1); };
@@ -3977,6 +4019,7 @@ namespace NcStudioProbeGen
                         string dTag = ax + (dr > 0 ? "+" : "-");
                         this.BeginInvoke((MethodInvoker)delegate {
                             lblDelta.Text = "Авто 4т.: " + (k + 1) + "/4 (" + dTag + ")...";
+                            main.SetLiveActivity("▶ КИМ: Авто 4т. " + (k + 1) + "/4 — ПОИСК " + dTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
                         });
 
                         string gTouch = main.BuildSingleTouchAxisCode(ax, dr);
@@ -4024,9 +4067,15 @@ namespace NcStudioProbeGen
                     this.BeginInvoke((MethodInvoker)delegate {
                         MeasuredFeature doneF = GetActiveFeature();
                         if (doneF != null && doneF.Valid)
+                        {
                             lblDelta.Text = "Готово: " + doneF.SummaryText();
+                            main.SetLiveActivity("● КИМ готово: " + doneF.SummaryText(), Color.FromArgb(126, 231, 135));
+                        }
                         else
+                        {
                             lblDelta.Text = scanStopRequested ? "Остановлено" : "Авто 4т. завершён";
+                            main.SetLiveActivity(scanStopRequested ? "■ КИМ: остановлено" : "● Готов", scanStopRequested ? Color.FromArgb(255, 110, 110) : Color.FromArgb(126, 231, 135));
+                        }
                     });
                 }
                 finally
@@ -4062,6 +4111,7 @@ namespace NcStudioProbeGen
             scanStopRequested = false;
             SetCompassEnabled(false);
             lblDelta.Text = "Переезд " + tag + "...";
+            main.SetLiveActivity("▶ КИМ: переезд " + tag + " (G01)...", Color.FromArgb(140, 200, 255));
             Thread th = new Thread(delegate() {
                 string err = "";
                 try
@@ -4069,6 +4119,7 @@ namespace NcStudioProbeGen
                     bool ok = RunAndWaitIdle(main.BuildJogMoveCode(axis, rel), false, out err);
                     this.BeginInvoke((MethodInvoker)delegate {
                         lblDelta.Text = ok ? ("Готово: " + tag) : err;
+                        main.SetLiveActivity(ok ? ("● КИМ: переезд " + tag + " готов") : ("⚠ КИМ: " + err), ok ? Color.FromArgb(126, 231, 135) : Color.FromArgb(255, 110, 110));
                     });
                 }
                 finally
@@ -4116,6 +4167,7 @@ namespace NcStudioProbeGen
             scanStopRequested = false;
             SetCompassEnabled(false);
             lblDelta.Text = "Еду " + dirTag + " до касания...";
+            main.SetLiveActivity("▶ КИМ: ПОИСК " + dirTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
 
             Thread th = new Thread(delegate() {
                 string err = "";
@@ -4817,7 +4869,10 @@ namespace NcStudioProbeGen
         private Label lblChDimX, lblChDimY, lblChOrigin, lblChEdgeDir, lblChScanInfo, lblChCalc, lblMillStatus;
         private TextBox tbChDimX, tbChDimY, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
         private CheckBox chkChClosed, chkUseG02G03;
-        private Button btnChReloadScan;
+        private Button btnChReloadScan, btnRefreshCmmTargets;
+        private CheckedListBox clbCmmTargets;
+        private List<int> cmmTargetIds = new List<int>();
+        private bool suppressCmmCheck = false;
 
         private TextBox tbFaceX, tbFaceY, tbFaceToolD, tbFaceStepPct, tbFaceTotalZ, tbFacePassZ, tbFaceOver, tbFaceOverY;
         private TextBox tbBoreHoleD, tbBoreDepth, tbBoreToolD, tbBorePitchZ;
@@ -5021,7 +5076,7 @@ namespace NcStudioProbeGen
                 "Бобышка круглая (наруж.)",
                 "Прямая кромка",
                 "Контур из «Обмера» (КИМ)",
-                "Все отверстия из КИМ (мульти-фаска)"
+                "Из КИМ (выбор элементов)"
             });
             cbChGeom.SelectedIndex = 0;
             cbChGeom.SelectedIndexChanged += delegate {
@@ -5099,6 +5154,33 @@ namespace NcStudioProbeGen
             lblChScanInfo = MakeLbl("Точек из обмера: 0", 8, 108, 290);
             lblChScanInfo.ForeColor = Color.FromArgb(255, 215, 130);
             pnlOpChamfer.Controls.Add(lblChScanInfo);
+
+            clbCmmTargets = new CheckedListBox();
+            clbCmmTargets.Location = new Point(8, 52);
+            clbCmmTargets.Size = new Size(290, 68);
+            clbCmmTargets.CheckOnClick = true;
+            clbCmmTargets.BackColor = Color.FromArgb(22, 25, 32);
+            clbCmmTargets.ForeColor = Color.White;
+            clbCmmTargets.BorderStyle = BorderStyle.FixedSingle;
+            clbCmmTargets.Font = new Font("Segoe UI", 8.0F);
+            clbCmmTargets.Visible = false;
+            clbCmmTargets.ItemCheck += delegate {
+                if (!suppressCmmCheck && !suppressMillRegen)
+                    this.BeginInvoke((MethodInvoker)delegate { RegenerateMillCode(); });
+            };
+            pnlOpChamfer.Controls.Add(clbCmmTargets);
+
+            btnRefreshCmmTargets = new Button();
+            btnRefreshCmmTargets.Text = "↻ Обновить список элементов из КИМ";
+            btnRefreshCmmTargets.Location = new Point(8, 122);
+            btnRefreshCmmTargets.Size = new Size(290, 22);
+            btnRefreshCmmTargets.BackColor = Color.FromArgb(46, 98, 72);
+            btnRefreshCmmTargets.ForeColor = Color.White;
+            btnRefreshCmmTargets.FlatStyle = FlatStyle.Flat;
+            btnRefreshCmmTargets.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnRefreshCmmTargets.Visible = false;
+            btnRefreshCmmTargets.Click += delegate { RefreshCmmTargetsList(true); RegenerateMillCode(); };
+            pnlOpChamfer.Controls.Add(btnRefreshCmmTargets);
 
             lblChDimX = MakeLbl("Размер X (мм):", 8, 98, 140);
             tbChDimX = MakeTb("100.0", 8, 116, 138);
@@ -5996,6 +6078,32 @@ namespace NcStudioProbeGen
             UpdateQuickProbeHint();
         }
 
+        private void RefreshCmmTargetsList(bool preserveChecks)
+        {
+            if (clbCmmTargets == null) return;
+            List<int> prevChecked = new List<int>();
+            if (preserveChecks)
+            {
+                for (int i = 0; i < cmmTargetIds.Count && i < clbCmmTargets.Items.Count; i++)
+                {
+                    if (clbCmmTargets.GetItemChecked(i)) prevChecked.Add(cmmTargetIds[i]);
+                }
+            }
+            List<MeasuredFeature> allF = main.GetLastFeatures();
+            suppressCmmCheck = true;
+            clbCmmTargets.Items.Clear();
+            cmmTargetIds.Clear();
+            for (int i = 0; i < allF.Count; i++)
+            {
+                MeasuredFeature f = allF[i];
+                if (!f.Valid || (f.Kind != 0 && f.Kind != 1 && f.Kind != 3)) continue;
+                bool chk = preserveChecks && prevChecked.Count > 0 ? prevChecked.Contains(f.Id) : (f.Kind == 0 && f.IsInternal);
+                clbCmmTargets.Items.Add("#" + f.Id + " " + f.SummaryText(), chk);
+                cmmTargetIds.Add(f.Id);
+            }
+            suppressCmmCheck = false;
+        }
+
         private void UpdateChamferSubControls()
         {
             int g = cbChGeom.SelectedIndex;
@@ -6003,13 +6111,17 @@ namespace NcStudioProbeGen
             bool isCircle = (g == 2 || g == 3);
             bool isEdge = (g == 4);
             bool isScan = (g == 5);
+            bool isMulti = (g == 6);
 
             lblChOrigin.Visible = cbChOrigin.Visible = isRect;
             lblChEdgeDir.Visible = cbChEdgeDir.Visible = isEdge;
             chkChClosed.Visible = cbChScanSide.Visible = btnChReloadScan.Visible = lblChScanInfo.Visible = isScan;
+            if (clbCmmTargets != null) clbCmmTargets.Visible = isMulti;
+            if (btnRefreshCmmTargets != null) btnRefreshCmmTargets.Visible = isMulti;
+            if (isMulti) RefreshCmmTargetsList(true);
             UpdateQuickProbeHint();
 
-            lblChDimX.Visible = tbChDimX.Visible = !isScan;
+            lblChDimX.Visible = tbChDimX.Visible = (!isScan && !isMulti);
             lblChDimY.Visible = tbChDimY.Visible = isRect;
 
             if (isRect) { lblChDimX.Text = "Размер X (мм):"; lblChDimY.Text = "Размер Y (мм):"; }
@@ -6530,39 +6642,115 @@ namespace NcStudioProbeGen
 
             else if (geom == 6)
             {
-                // Multi-chamfer for ALL internal holes measured in CMM
+                // Multi-chamfer for USER-CHECKED elements from CMM (holes, rectangles, pockets, contours)
                 List<MeasuredFeature> allF = main.GetLastFeatures();
-                int holeCount = 0;
+                List<int> wantedIds = new List<int>();
+                if (clbCmmTargets != null)
+                {
+                    for (int i = 0; i < cmmTargetIds.Count && i < clbCmmTargets.Items.Count; i++)
+                    {
+                        if (clbCmmTargets.GetItemChecked(i)) wantedIds.Add(cmmTargetIds[i]);
+                    }
+                }
+                int doneCount = 0;
                 for (int fi = 0; fi < allF.Count; fi++)
                 {
                     MeasuredFeature hf = allF[fi];
-                    if (!hf.Valid || hf.Kind != 0 || !hf.IsInternal) continue;
-                    double rPart = hf.Diameter * 0.5;
-                    double rPath = rPart - offset;
-                    if (rPath <= 0.1) continue;
-                    holeCount++;
+                    if (!hf.Valid || !wantedIds.Contains(hf.Id)) continue;
                     double hzTop = hf.ZTop;
                     double hzCut = hzTop - (zTop - zCut);
-                    EmitPartCirclePreview(hf.CenterX, hf.CenterY, rPart, 48);
-                    sb.AppendLine("' HOLE #" + hf.Id + " D=" + FmtM(hf.Diameter));
-                    sb.AppendLine("G00 Z" + FmtM(safeZ));
-                    trackZ = safeZ;
-                    EmitRapidXY(sb, ref curX, ref curY, hf.CenterX + rPath, hf.CenterY);
-                    sb.AppendLine("G00 Z" + FmtM(hzTop + 1.0));
-                    trackZ = hzTop + 1.0;
-                    sb.AppendLine("G01 Z" + FmtM(hzCut) + " F" + FmtM(feedZ));
-                    trackZ = hzCut;
-                    double sweepSign = climb ? 1.0 : -1.0;
-                    EmitArcSegments(sb, ref curX, ref curY, hf.CenterX, hf.CenterY, rPath, 0.0, sweepSign * 2.0 * Math.PI, hzCut, hzCut, feedXY, 48, 1, useG02);
-                    sb.AppendLine("G00 Z" + FmtM(safeZ));
-                    trackZ = safeZ;
+                    double hzApp = hzTop + Math.Max(0.5, appZ - zTop);
+
+                    if (hf.Kind == 0)
+                    {
+                        double rPart = hf.Diameter * 0.5;
+                        double rPath = hf.IsInternal ? (rPart - offset) : (rPart + offset);
+                        if (rPath <= 0.1) continue;
+                        doneCount++;
+                        EmitPartCirclePreview(hf.CenterX, hf.CenterY, rPart, 48);
+                        sb.AppendLine("' CIRCLE #" + hf.Id + " D=" + FmtM(hf.Diameter));
+                        sb.AppendLine("G00 Z" + FmtM(safeZ));
+                        previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
+                        trackZ = safeZ;
+
+                        if (hf.IsInternal)
+                        {
+                            // Visible 3D lead-in from hole CENTER -> edge -> cut -> center -> retract
+                            EmitRapidXY(sb, ref curX, ref curY, hf.CenterX, hf.CenterY);
+                            sb.AppendLine("G00 Z" + FmtM(hzApp));
+                            previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, hzApp, 0));
+                            trackZ = hzApp;
+                            sb.AppendLine("G01 Z" + FmtM(hzCut) + " F" + FmtM(feedZ));
+                            previewSegs.Add(new ToolpathSeg(curX, curY, hzApp, curX, curY, hzCut, 3));
+                            trackZ = hzCut;
+                            EmitCutXY(sb, ref curX, ref curY, hf.CenterX + rPath, hf.CenterY, feedEntry, 3);
+                            double sweepSign = climb ? 1.0 : -1.0;
+                            EmitArcSegments(sb, ref curX, ref curY, hf.CenterX, hf.CenterY, rPath, 0.0, sweepSign * 2.0 * Math.PI, hzCut, hzCut, feedXY, 48, 1, useG02);
+                            EmitCutXY(sb, ref curX, ref curY, hf.CenterX, hf.CenterY, feedEntry, 3);
+                        }
+                        else
+                        {
+                            double startX = hf.CenterX + rPath + Math.Max(1.0, leadSize);
+                            EmitRapidXY(sb, ref curX, ref curY, startX, hf.CenterY);
+                            sb.AppendLine("G00 Z" + FmtM(hzApp));
+                            previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, hzApp, 0));
+                            trackZ = hzApp;
+                            sb.AppendLine("G01 Z" + FmtM(hzCut) + " F" + FmtM(feedZ));
+                            previewSegs.Add(new ToolpathSeg(curX, curY, hzApp, curX, curY, hzCut, 3));
+                            trackZ = hzCut;
+                            EmitCutXY(sb, ref curX, ref curY, hf.CenterX + rPath, hf.CenterY, feedEntry, 3);
+                            double sweepSign = climb ? -1.0 : 1.0;
+                            EmitArcSegments(sb, ref curX, ref curY, hf.CenterX, hf.CenterY, rPath, 0.0, sweepSign * 2.0 * Math.PI, hzCut, hzCut, feedXY, 48, 1, useG02);
+                            EmitCutXY(sb, ref curX, ref curY, startX, hf.CenterY, feedEntry, 3);
+                        }
+                        sb.AppendLine("G00 Z" + FmtM(safeZ));
+                        previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
+                        trackZ = safeZ;
+                    }
+                    else if (hf.Kind == 1)
+                    {
+                        double x0 = hf.MinX, x1 = hf.MaxX, y0 = hf.MinY, y1 = hf.MaxY;
+                        previewSegs.Add(new ToolpathSeg(x0, y0, hzTop, x1, y0, hzTop, 2));
+                        previewSegs.Add(new ToolpathSeg(x1, y0, hzTop, x1, y1, hzTop, 2));
+                        previewSegs.Add(new ToolpathSeg(x1, y1, hzTop, x0, y1, hzTop, 2));
+                        previewSegs.Add(new ToolpathSeg(x0, y1, hzTop, x0, y0, hzTop, 2));
+                        double rx0 = hf.IsInternal ? (x0 + offset) : (x0 - offset);
+                        double rx1 = hf.IsInternal ? (x1 - offset) : (x1 + offset);
+                        double ry0 = hf.IsInternal ? (y0 + offset) : (y0 - offset);
+                        double ry1 = hf.IsInternal ? (y1 - offset) : (y1 + offset);
+                        if (rx1 <= rx0 + 0.1 || ry1 <= ry0 + 0.1) continue;
+                        doneCount++;
+                        sb.AppendLine("' RECT #" + hf.Id + (hf.IsInternal ? " (POCKET)" : " (OUTER)"));
+                        List<PointF> poly = new List<PointF>();
+                        if (hf.IsInternal)
+                        {
+                            double midX = (rx0 + rx1) * 0.5;
+                            poly.Add(new PointF((float)midX, (float)ry0));
+                            poly.Add(new PointF((float)rx1, (float)ry0));
+                            poly.Add(new PointF((float)rx1, (float)ry1));
+                            poly.Add(new PointF((float)rx0, (float)ry1));
+                            poly.Add(new PointF((float)rx0, (float)ry0));
+                        }
+                        else
+                        {
+                            poly.Add(new PointF((float)rx0, (float)ry0));
+                            poly.Add(new PointF((float)rx1, (float)ry0));
+                            poly.Add(new PointF((float)rx1, (float)ry1));
+                            poly.Add(new PointF((float)rx0, (float)ry1));
+                        }
+                        bool ccw = hf.IsInternal ? climb : !climb;
+                        ExecuteClosedPolyWithStrategy(sb, poly, hzTop, hzCut, hzApp, feedXY, feedZ, feedEntry, leadSize, rampDeg, overlap, entryZ, leadType, ccw, ref curX, ref curY);
+                        sb.AppendLine("G00 Z" + FmtM(safeZ));
+                        previewSegs.Add(new ToolpathSeg(curX, curY, trackZ, curX, curY, safeZ, 0));
+                        trackZ = safeZ;
+                    }
                 }
-                if (holeCount == 0)
+                if (doneCount == 0)
                 {
-                    lblMillStatus.Text = "В КИМ нет замеренных отверстий (создайте и обмерьте Ø в КИМ)!";
+                    lblMillStatus.Text = "Отметьте галочками нужные элементы из КИМ!";
                     return;
                 }
-                lblMillStatus.Text = "Мульти-фаска 45°: отверстий " + holeCount;
+                lblMillStatus.Text = "Фаска 45° из КИМ: элементов " + doneCount;
                 return;
             }
 
@@ -7075,6 +7263,8 @@ namespace NcStudioProbeGen
             string escaped = tbMillCode.Text.Replace("\\", "\\\\").Replace("\r\n", "\\n").Replace("\n", "\\n");
             string resp = main.SendPipe("RUN " + escaped);
             lblMillStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: фрезеровка запущена!" : ("DLL ошибка: " + main.ExplainRunError(resp));
+            main.SetLiveActivity((resp != null && resp.StartsWith("OK")) ? "▶ Фрезеровка запущена (DLL)..." : ("⚠ Фрезеровка: " + main.ExplainRunError(resp)),
+                (resp != null && resp.StartsWith("OK")) ? Color.FromArgb(255, 209, 102) : Color.FromArgb(255, 110, 110));
         }
     }
 }

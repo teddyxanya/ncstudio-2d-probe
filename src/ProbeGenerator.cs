@@ -297,7 +297,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.4.2";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v3.5.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -4810,6 +4810,7 @@ namespace NcStudioProbeGen
         private TextBox tbFeedEntry, tbLeadSize, tbRampDeg, tbOverlap;
         private TextBox tbSpindle, tbFeedXY, tbFeedZ, tbSafeZ, tbApproachZ, tbMillCode;
         private List<ToolpathSeg> previewSegs = new List<ToolpathSeg>();
+        private List<ScanPoint> millProbePoints = new List<ScanPoint>();
         private List<MeasuredFeature> cachedFeatures = new List<MeasuredFeature>();
         private int selectedContourFeatureId = -1;
         private bool suppressMillRegen = false;
@@ -5430,6 +5431,8 @@ namespace NcStudioProbeGen
 
                 isMillProbing = true;
                 millStopRequested = false;
+                millProbePoints.Clear();
+                pnlToolpath.Invalidate();
                 SetQuickProbeButtonRunning(true);
                 Thread th = new Thread(delegate() {
                     try
@@ -5459,9 +5462,16 @@ namespace NcStudioProbeGen
                             double wx, wy, wz;
                             if (main.TryReadWorkCoords(out wx, out wy, out wz))
                             {
-                                if (axes[k] == "X") vals[k] = wx + dirs[k] * rBall;
-                                else vals[k] = wy + dirs[k] * rBall;
+                                double px = wx, py = wy;
+                                if (axes[k] == "X") { px = wx + dirs[k] * rBall; vals[k] = px; }
+                                else { py = wy + dirs[k] * rBall; vals[k] = py; }
                                 zSum += wz;
+                                string pTag = dTag;
+                                double capX = px, capY = py, capZ = wz;
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    millProbePoints.Add(new ScanPoint(pTag, capX, capY, capZ, 0, pTag));
+                                    pnlToolpath.Invalidate();
+                                });
                             }
                             if (k < 3)
                             {
@@ -5476,23 +5486,44 @@ namespace NcStudioProbeGen
                             }
                         }
                         if (millStopRequested) return;
-                        double cx = (vals[0] + vals[1]) * 0.5;
-                        double cy = (vals[2] + vals[3]) * 0.5;
-                        double wxSize = Math.Abs(vals[1] - vals[0]);
-                        double wySize = Math.Abs(vals[3] - vals[2]);
+                        double xMin = Math.Min(vals[0], vals[1]);
+                        double xMax = Math.Max(vals[0], vals[1]);
+                        double yMin = Math.Min(vals[2], vals[3]);
+                        double yMax = Math.Max(vals[2], vals[3]);
+                        double cx = (xMin + xMax) * 0.5;
+                        double cy = (yMin + yMax) * 0.5;
+                        double wxSize = Math.Abs(xMax - xMin);
+                        double wySize = Math.Abs(yMax - yMin);
                         double dAvg = (wxSize + wySize) * 0.5;
                         double zAvg = zSum * 0.25;
 
+                        bool useCorner = (op == 0 && gIdx == 1 && cbChOrigin.SelectedIndex == 1);
+                        double origX = useCorner ? xMin : cx;
+                        double origY = useCorner ? yMin : cy;
+
                         string gHome = string.Format(CultureInfo.InvariantCulture,
-                            "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
+                            "G90 G01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", origX, origY, xyFeed);
                         string hErr;
                         RunMillPipeWaitIdle(gHome, false, false, out hErr);
                         if (millStopRequested) return;
 
+                        string zErr;
+                        bool zeroed = main.SetWorkZeroAt(3, origX, origY, 0, out zErr);
+                        double showX = zeroed ? 0.0 : origX;
+                        double showY = zeroed ? 0.0 : origY;
+
                         this.BeginInvoke((MethodInvoker)delegate {
+                            if (zeroed)
+                            {
+                                for (int i = 0; i < millProbePoints.Count; i++)
+                                {
+                                    millProbePoints[i].X -= origX;
+                                    millProbePoints[i].Y -= origY;
+                                }
+                            }
                             suppressMillRegen = true;
-                            tbBaseX.Text = cx.ToString("0.000", CultureInfo.InvariantCulture);
-                            tbBaseY.Text = cy.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseX.Text = showX.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseY.Text = showY.ToString("0.000", CultureInfo.InvariantCulture);
                             tbBaseZ.Text = zAvg.ToString("0.000", CultureInfo.InvariantCulture);
                             if (op == 2) tbBoreHoleD.Text = dAvg.ToString("0.000", CultureInfo.InvariantCulture);
                             else if (gIdx == 2) tbChDimX.Text = dAvg.ToString("0.000", CultureInfo.InvariantCulture);
@@ -5504,9 +5535,10 @@ namespace NcStudioProbeGen
                             suppressMillRegen = false;
                             RegenerateMillCode();
                             lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                            string zNote = zeroed ? " [G54=0]" : "";
                             lblProbeHint.Text = (op == 2 || gIdx == 2)
-                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00} @ X{1:0.00} Y{2:0.00}", dAvg, cx, cy)
-                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00} @ X{2:0.00} Y{3:0.00}", wxSize, wySize, cx, cy);
+                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00}{1}", dAvg, zNote)
+                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00}{2}", wxSize, wySize, zNote);
                         });
                     }
                     finally
@@ -5515,6 +5547,7 @@ namespace NcStudioProbeGen
                             isMillProbing = false;
                             millStopRequested = false;
                             SetQuickProbeButtonRunning(false);
+                            pnlToolpath.Invalidate();
                         });
                     }
                 });
@@ -5543,6 +5576,8 @@ namespace NcStudioProbeGen
 
                 isMillProbing = true;
                 millStopRequested = false;
+                millProbePoints.Clear();
+                pnlToolpath.Invalidate();
                 SetQuickProbeButtonRunning(true);
                 Thread th = new Thread(delegate() {
                     try
@@ -5564,6 +5599,11 @@ namespace NcStudioProbeGen
                         if (millStopRequested) return;
                         double wx, wy, zTop;
                         if (!main.TryReadWorkCoords(out wx, out wy, out zTop)) return;
+                        double capZX = wx, capZY = wy, capZZ = zTop;
+                        this.BeginInvoke((MethodInvoker)delegate {
+                            millProbePoints.Add(new ScanPoint("Z-", capZX, capZY, capZZ, 0, "Z-"));
+                            pnlToolpath.Invalidate();
+                        });
 
                         double zSafe = zTop + safeUp;
                         double zProbe = zTop - zDrop;
@@ -5575,6 +5615,7 @@ namespace NcStudioProbeGen
                         string[] sAxes = new string[] { "X", "X", "Y", "Y" };
                         int[] sDirs = new int[] { 1, -1, 1, -1 }; // X+ hits left wall, X- hits right wall, etc.
                         string[] sLabels = new string[] { "2/5 X левая", "3/5 X правая", "4/5 Y перед", "5/5 Y зад" };
+                        string[] sTags = new string[] { "X-", "X+", "Y-", "Y+" };
 
                         for (int k = 0; k < 4; k++)
                         {
@@ -5622,10 +5663,17 @@ namespace NcStudioProbeGen
 
                             if (main.TryReadWorkCoords(out wx, out wy, out zProbe))
                             {
-                                if (k == 0) xMin = wx + rBall;
-                                else if (k == 1) xMax = wx - rBall;
-                                else if (k == 2) yMin = wy + rBall;
-                                else if (k == 3) yMax = wy - rBall;
+                                double px = wx, py = wy;
+                                if (k == 0) { px = wx + rBall; xMin = px; }
+                                else if (k == 1) { px = wx - rBall; xMax = px; }
+                                else if (k == 2) { py = wy + rBall; yMin = py; }
+                                else if (k == 3) { py = wy - rBall; yMax = py; }
+                                string pTag = sTags[k];
+                                double capX = px, capY = py, capZ = zProbe;
+                                this.BeginInvoke((MethodInvoker)delegate {
+                                    millProbePoints.Add(new ScanPoint(pTag, capX, capY, capZ, 0, pTag));
+                                    pnlToolpath.Invalidate();
+                                });
                                 zProbe = zTop - zDrop;
                             }
 
@@ -5641,19 +5689,38 @@ namespace NcStudioProbeGen
                         double wySize = Math.Abs(yMax - yMin);
                         double dAvg = (wxSize + wySize) * 0.5;
 
+                        bool useCorner = (op == 1 && cbFaceOrigin.SelectedIndex == 0)
+                                      || (op == 0 && gIdx == 0 && cbChOrigin.SelectedIndex == 1);
+                        double origX = useCorner ? xMin : cx;
+                        double origY = useCorner ? yMin : cy;
+
                         string gHome = string.Format(CultureInfo.InvariantCulture,
-                            "G90\r\nG01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", cx, cy, xyFeed);
+                            "G90\r\nG01 X{0:0.000} Y{1:0.000} F{2:0}\r\nM30\r\n", origX, origY, xyFeed);
                         RunMillPipeWaitIdle(gHome, false, false, out err);
                         if (millStopRequested) return;
 
+                        string zErr;
+                        bool zeroed = main.SetWorkZeroAt(7, origX, origY, zTop, out zErr);
+                        double showX = zeroed ? 0.0 : origX;
+                        double showY = zeroed ? 0.0 : origY;
+                        double showZ = zeroed ? 0.0 : zTop;
+
                         this.BeginInvoke((MethodInvoker)delegate {
+                            if (zeroed)
+                            {
+                                for (int i = 0; i < millProbePoints.Count; i++)
+                                {
+                                    millProbePoints[i].X -= origX;
+                                    millProbePoints[i].Y -= origY;
+                                    millProbePoints[i].Z -= zTop;
+                                }
+                            }
                             suppressMillRegen = true;
-                            tbBaseX.Text = cx.ToString("0.000", CultureInfo.InvariantCulture);
-                            tbBaseY.Text = cy.ToString("0.000", CultureInfo.InvariantCulture);
-                            tbBaseZ.Text = zTop.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseX.Text = showX.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseY.Text = showY.ToString("0.000", CultureInfo.InvariantCulture);
+                            tbBaseZ.Text = showZ.ToString("0.000", CultureInfo.InvariantCulture);
                             if (op == 1)
                             {
-                                cbFaceOrigin.SelectedIndex = 1;
                                 tbFaceX.Text = wxSize.ToString("0.000", CultureInfo.InvariantCulture);
                                 tbFaceY.Text = wySize.ToString("0.000", CultureInfo.InvariantCulture);
                             }
@@ -5663,16 +5730,16 @@ namespace NcStudioProbeGen
                             }
                             else
                             {
-                                cbChOrigin.SelectedIndex = 0;
                                 tbChDimX.Text = wxSize.ToString("0.000", CultureInfo.InvariantCulture);
                                 tbChDimY.Text = wySize.ToString("0.000", CultureInfo.InvariantCulture);
                             }
                             suppressMillRegen = false;
                             RegenerateMillCode();
                             lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                            string zNote = zeroed ? (useCorner ? " [G54=0 УГОЛ]" : " [G54=0 ЦЕНТР]") : "";
                             lblProbeHint.Text = (gIdx == 3)
-                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00} Z{1:0.00} @ X{2:0.00} Y{3:0.00}", dAvg, zTop, cx, cy)
-                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00} Z{2:0.00} @ X{3:0.00} Y{4:0.00}", wxSize, wySize, zTop, cx, cy);
+                                ? string.Format(CultureInfo.InvariantCulture, "Готово: Ø{0:0.00}{1}", dAvg, zNote)
+                                : string.Format(CultureInfo.InvariantCulture, "Готово: {0:0.00}×{1:0.00}{2}", wxSize, wySize, zNote);
                         });
                     }
                     finally
@@ -5681,6 +5748,7 @@ namespace NcStudioProbeGen
                             isMillProbing = false;
                             millStopRequested = false;
                             SetQuickProbeButtonRunning(false);
+                            pnlToolpath.Invalidate();
                         });
                     }
                 });
@@ -5717,13 +5785,18 @@ namespace NcStudioProbeGen
                         double wx, wy, wz;
                         if (main.TryReadWorkCoords(out wx, out wy, out wz))
                         {
+                            string zErr;
+                            bool zeroed = main.SetWorkZeroAt(4, 0, 0, wz, out zErr);
+                            double showZ = zeroed ? 0.0 : wz;
                             this.BeginInvoke((MethodInvoker)delegate {
+                                millProbePoints.Clear();
+                                millProbePoints.Add(new ScanPoint("Z-", wx, wy, showZ, 0, "Z-"));
                                 suppressMillRegen = true;
-                                tbBaseZ.Text = wz.ToString("0.000", CultureInfo.InvariantCulture);
+                                tbBaseZ.Text = showZ.ToString("0.000", CultureInfo.InvariantCulture);
                                 suppressMillRegen = false;
                                 RegenerateMillCode();
                                 lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
-                                lblProbeHint.Text = string.Format(CultureInfo.InvariantCulture, "Готово: Z={0:0.000}", wz);
+                                lblProbeHint.Text = zeroed ? "Готово: Z=0.000 [G54=0]" : string.Format(CultureInfo.InvariantCulture, "Готово: Z={0:0.000}", wz);
                             });
                         }
                     }
@@ -6606,6 +6679,49 @@ namespace NcStudioProbeGen
             int H = pnlToolpath.ClientSize.Height;
             if (W < 40 || H < 40) return;
 
+            if (isMillProbing)
+            {
+                // Live probing mode: show ONLY actual touched points (no stale preset square/circle!)
+                if (millProbePoints.Count == 0)
+                {
+                    using (Font f = new Font("Segoe UI", 9.5F, FontStyle.Bold))
+                        g.DrawString("Замер щупом: жду первое касание датчика...", f, Brushes.Gold, 16, 16);
+                    return;
+                }
+                double pMinX = millProbePoints[0].X, pMaxX = millProbePoints[0].X;
+                double pMinY = millProbePoints[0].Y, pMaxY = millProbePoints[0].Y;
+                for (int i = 1; i < millProbePoints.Count; i++)
+                {
+                    if (millProbePoints[i].X < pMinX) pMinX = millProbePoints[i].X;
+                    if (millProbePoints[i].X > pMaxX) pMaxX = millProbePoints[i].X;
+                    if (millProbePoints[i].Y < pMinY) pMinY = millProbePoints[i].Y;
+                    if (millProbePoints[i].Y > pMaxY) pMaxY = millProbePoints[i].Y;
+                }
+                double pSpanX = Math.Max(10.0, pMaxX - pMinX);
+                double pSpanY = Math.Max(10.0, pMaxY - pMinY);
+                int pPad = 42;
+                double pScale = Math.Min((W - pPad * 2) / pSpanX, (H - pPad * 2 - 18) / pSpanY);
+                double pox = pPad + ((W - pPad * 2) - pSpanX * pScale) * 0.5 - pMinX * pScale;
+                double poy = pPad + ((H - pPad * 2 - 18) - pSpanY * pScale) * 0.5 + pMaxY * pScale;
+
+                using (Font fPt = new Font("Consolas", 8.2F, FontStyle.Bold))
+                using (Brush bPt = new SolidBrush(Color.FromArgb(255, 209, 102)))
+                {
+                    for (int i = 0; i < millProbePoints.Count; i++)
+                    {
+                        ScanPoint pt = millProbePoints[i];
+                        float sx = (float)(pox + pt.X * pScale);
+                        float sy = (float)(poy - pt.Y * pScale);
+                        g.FillEllipse(bPt, sx - 5, sy - 5, 10, 10);
+                        g.DrawEllipse(Pens.White, sx - 5, sy - 5, 10, 10);
+                        g.DrawString(string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0}, {2:0.0})", pt.DirTag, pt.X, pt.Y),
+                            fPt, Brushes.WhiteSmoke, sx + 8, sy - 7);
+                    }
+                    g.DrawString("Замер щупом: снято точек: " + millProbePoints.Count, fPt, Brushes.LightGreen, 8, H - 18);
+                }
+                return;
+            }
+
             if (previewSegs.Count == 0)
             {
                 using (Font f = new Font("Segoe UI", 9F))
@@ -6695,6 +6811,24 @@ namespace NcStudioProbeGen
                     if (s.Kind != 1) continue;
                     g.DrawLine(cutPen, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
                                        (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                }
+            }
+
+            // Overlay actual measured probe points if available
+            if (millProbePoints.Count > 0)
+            {
+                using (Font fPt = new Font("Consolas", 7.8F, FontStyle.Bold))
+                using (Brush bPt = new SolidBrush(Color.FromArgb(255, 120, 80)))
+                {
+                    for (int i = 0; i < millProbePoints.Count; i++)
+                    {
+                        ScanPoint pt = millProbePoints[i];
+                        float sx = (float)(ox + pt.X * scale);
+                        float sy = (float)(oy - pt.Y * scale);
+                        g.FillEllipse(bPt, sx - 4, sy - 4, 8, 8);
+                        g.DrawEllipse(Pens.White, sx - 4, sy - 4, 8, 8);
+                        g.DrawString(pt.DirTag, fPt, Brushes.White, sx + 6, sy - 6);
+                    }
                 }
             }
 

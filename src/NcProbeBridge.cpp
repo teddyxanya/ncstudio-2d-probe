@@ -19,7 +19,7 @@ typedef unsigned int (__thiscall *FnGetModestate)(void* self);
 typedef void  (__thiscall *FnSetModestateMode)(void* self, unsigned int modeBits);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
 typedef bool  (__thiscall *FnRunGCode)(void* self, const char* gcode, int msnType);
-typedef bool  (__thiscall *FnStop)(void* self);
+typedef void  (__thiscall *FnStop)(void* self);
 typedef bool  (__thiscall *FnPause)(void* self);
 typedef bool  (__thiscall *FnContinue)(void* self);
 typedef bool  (__thiscall *FnFeedRatePct)(void* self, double ratio);
@@ -159,8 +159,9 @@ static int SehGetAlarmUtf8(char* outUtf8, int outMax)
             wn = MultiByteToWideChar(CP_ACP, 0, raw, -1, wbuf, 255);
         }
         if (wn > 0) {
-            WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, outUtf8, outMax - 1, NULL, NULL);
+            int bn = WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, outUtf8, outMax - 1, NULL, NULL);
             outUtf8[outMax - 1] = '\0';
+            if (bn <= 0) return -3;
             return 1;
         }
         return 0;
@@ -449,10 +450,14 @@ static int SehReadState(char* resp, size_t respSize)
     }
 }
 
-static void DecodeEscaped(const char* src, char* dst, size_t dstMax)
+static bool DecodeEscaped(const char* src, char* dst, size_t dstMax)
 {
     size_t i = 0, j = 0;
-    while (src[i] != '\0' && j + 3 < dstMax) {
+    while (src[i] != '\0') {
+        if (j + 3 >= dstMax) {
+            dst[j] = '\0';
+            return false;
+        }
         if (src[i] == '\\' && src[i + 1] == 'n') {
             dst[j++] = '\r';
             dst[j++] = '\n';
@@ -465,6 +470,7 @@ static void DecodeEscaped(const char* src, char* dst, size_t dstMax)
         }
     }
     dst[j] = '\0';
+    return true;
 }
 
 static void HandleCommand(const char* cmd, char* resp, size_t respSize)
@@ -509,7 +515,7 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
     }
 
     if (strcmp(cmd, "ALARM") == 0) {
-        char utf8Msg[384];
+        char utf8Msg[1024];
         int rc = SehGetAlarmUtf8(utf8Msg, sizeof(utf8Msg));
         if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK ALARM %s\n", utf8Msg);
         else if (rc == 0) _snprintf_s(resp, respSize, _TRUNCATE, "OK NONE\n");
@@ -586,7 +592,11 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
             _snprintf_s(resp, respSize, _TRUNCATE, "ERR OOM\n");
             return;
         }
-        DecodeEscaped(cmd + 4, gcodeBuf, MAX_CMD_BUF);
+        if (!DecodeEscaped(cmd + 4, gcodeBuf, MAX_CMD_BUF)) {
+            HeapFree(GetProcessHeap(), 0, gcodeBuf);
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR TOO_LARGE\n");
+            return;
+        }
         unsigned int ms = 0;
         int parseIdle = 1;
         int rc = SehRunGCode(gcodeBuf, &ms, &parseIdle);

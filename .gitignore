@@ -8,6 +8,7 @@ NcStudio5.5.60/
 # Локальные пользовательские и временные файлы
 probe_settings.ini
 probe.nc
+*.lnk
 *.bak
 *.log
 *.tmp

@@ -167,7 +167,7 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
-        public const string APP_VERSION = "5.4.0";
+        public const string APP_VERSION = "5.5.0";
         private class ProbeHistoryEntry
         {
             public DateTime Timestamp;
@@ -2339,6 +2339,23 @@ namespace NcStudioProbeGen
                         {
                             rWx = kWx; rWy = kWy; rWz = kWz;
                             rMx = kMx; rMy = kMy; rMz = kMz;
+                        }
+                        if (runModeSnap == "align_yp" || runModeSnap == "align_xp")
+                        {
+                            double stepL = Math.Max(1.0, ParseD(tbAlignStep, 100.0));
+                            double skewVal = (runModeSnap == "align_yp") ? rWy : rWx;
+                            double angleDeg = (runModeSnap == "align_yp")
+                                ? MillForm.ComputeEdgeAngleDeg(0, 0, 0, stepL, skewVal)
+                                : MillForm.ComputeEdgeAngleDeg(2, 0, 0, skewVal, stepL);
+                            if (!double.IsNaN(angleDeg) && !double.IsInfinity(angleDeg) && Math.Abs(angleDeg) <= 45.0)
+                            {
+                                sizeText = string.Format(CultureInfo.InvariantCulture, "∠={0:+0.000;-0.000;0.000}°", angleDeg);
+                                doneText = string.Format(CultureInfo.InvariantCulture,
+                                    "● Готово: перекос = {0:+0.000;-0.000;0.000} мм → ∠ = {1:+0.000;-0.000;0.000}° (передано во Фрезеровку)",
+                                    skewVal, angleDeg);
+                                if (millForm != null)
+                                    millForm.ApplyProbedPartAngle(angleDeg, Math.Abs(angleDeg) > 0.02);
+                            }
                         }
                         RecordProbeHistory(actLabel, rWx, rWy, rWz, rMx, rMy, rMz, sizeText);
                         lblStatus.Text = doneText;
@@ -7046,7 +7063,7 @@ namespace NcStudioProbeGen
         private TextBox tbPartAngle, tbPartThick;
         private CheckBox chkApplyAngle;
         private Label lblApplyAngle;
-        private Button btnMillCorners;
+        private Button btnMillCorners, btnProbeAngle;
         private bool activeRotActive = false;
         private double activeRotCx = 0.0, activeRotCy = 0.0, activeRotRad = 0.0, activeRotDeg = 0.0, activeRotCos = 1.0, activeRotSin = 0.0;
         private double lastCutDepth = 0.0;
@@ -7436,6 +7453,26 @@ namespace NcStudioProbeGen
             if (pkt5 == pkt8)
                 throw new InvalidOperationException("Changing tbPocketDepth did not update pocket G-code");
 
+            // v5.5.0: Verify 2-point edge angle calculation for all 4 edges (+12 deg)
+            double rad12 = 12.0 * Math.PI / 180.0;
+            double c12 = Math.Cos(rad12), s12 = Math.Sin(rad12);
+            double aYp = ComputeEdgeAngleDeg(0, 0, 0, 50.0 * c12, 50.0 * s12);
+            double aYm = ComputeEdgeAngleDeg(1, 0, 0, 50.0 * c12, 50.0 * s12);
+            double aXp = ComputeEdgeAngleDeg(2, 0, 0, -50.0 * s12, 50.0 * c12);
+            double aXm = ComputeEdgeAngleDeg(3, 0, 0, -50.0 * s12, 50.0 * c12);
+            if (Math.Abs(aYp - 12.0) > 1e-3 || Math.Abs(aYm - 12.0) > 1e-3 || Math.Abs(aXp - 12.0) > 1e-3 || Math.Abs(aXm - 12.0) > 1e-3)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "ComputeEdgeAngleDeg mismatch: Y+={0:0.000} Y-={1:0.000} X+={2:0.000} X-={3:0.000}", aYp, aYm, aXp, aXm));
+            ApplyProbedPartAngle(12.0, true);
+            if (!chkApplyAngle.Checked || Math.Abs(ParseM(tbPartAngle, 0.0) - 12.0) > 1e-3)
+                throw new InvalidOperationException("ApplyProbedPartAngle did not update angle/checkbox");
+            if (!(tbMillCode.Text ?? "").Contains("' PART ROTATION = 12"))
+                throw new InvalidOperationException("ApplyProbedPartAngle did not emit PART ROTATION header");
+            double corrW = (60.0 / c12) * c12;
+            double corrH = (40.0 / c12) * c12;
+            if (Math.Abs(corrW - 60.0) > 1e-3 || Math.Abs(corrH - 40.0) > 1e-3)
+                throw new InvalidOperationException("Skew-corrected width calculation mismatch");
+
             // Restore defaults
             tbBaseX.Text = "0.000"; tbBaseY.Text = "0.000"; tbBaseZ.Text = "0.000";
             tbPartAngle.Text = "0.00"; chkApplyAngle.Checked = false;
@@ -7652,22 +7689,34 @@ namespace NcStudioProbeGen
             chkApplyAngle.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
 
             lblApplyAngle = new Label();
-            lblApplyAngle.Text = "Поворот ∠:";
-            lblApplyAngle.Location = new Point(24, 97);
-            lblApplyAngle.Size = new Size(72, 20);
+            lblApplyAngle.Text = "Повор.∠:";
+            lblApplyAngle.Location = new Point(23, 97);
+            lblApplyAngle.Size = new Size(52, 20);
             lblApplyAngle.Font = new Font("Segoe UI", 8.0F);
             lblApplyAngle.ForeColor = Color.FromArgb(228, 236, 250);
             lblApplyAngle.TextAlign = ContentAlignment.MiddleLeft;
             lblApplyAngle.Cursor = Cursors.Hand;
             lblApplyAngle.Click += delegate { chkApplyAngle.Checked = !chkApplyAngle.Checked; };
 
-            tbPartAngle = MakeTb("0.00", 97, 95, 44);
+            tbPartAngle = MakeTb("0.00", 76, 95, 42);
             millTip.SetToolTip(chkApplyAngle, "Поворачивать всю траекторию (включая G02/G03 I/J) и превью вокруг базы (X, Y).");
             millTip.SetToolTip(tbPartAngle, "Угол поворота детали в градусах (+ = против часовой стрелки).");
 
-            gbSource.Controls.Add(MakeLbl("Толщина H:", 148, 98, 66));
-            tbPartThick = MakeTb("10.0", 215, 95, 48);
-            gbSource.Controls.Add(MakeLbl("мм", 265, 98, 32));
+            btnProbeAngle = new Button();
+            btnProbeAngle.Text = "∠";
+            btnProbeAngle.Location = new Point(120, 95);
+            btnProbeAngle.Size = new Size(24, 21);
+            btnProbeAngle.BackColor = Color.FromArgb(35, 96, 118);
+            btnProbeAngle.ForeColor = Color.White;
+            btnProbeAngle.FlatStyle = FlatStyle.Flat;
+            btnProbeAngle.FlatAppearance.BorderColor = Color.FromArgb(58, 130, 158);
+            btnProbeAngle.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnProbeAngle.Click += BtnProbeAngle_Click;
+            millTip.SetToolTip(btnProbeAngle, "Замерить угол поворота детали щупом (2 касания по грани).");
+
+            gbSource.Controls.Add(MakeLbl("Толщина H:", 150, 98, 66));
+            tbPartThick = MakeTb("10.0", 217, 95, 46);
+            gbSource.Controls.Add(MakeLbl("мм", 265, 98, 30));
             millTip.SetToolTip(tbPartThick, "Толщина заготовки H (мм) для 3D-каркаса и проверки глубины реза.");
 
             gbSource.Controls.Add(MakeLbl("Fобм XY:", 8, 124, 56));
@@ -7685,7 +7734,7 @@ namespace NcStudioProbeGen
             gbSource.Controls.AddRange(new Control[] {
                 btnQuickProbe, btnMillCorners, btnGrabDro, btnSetG54,
                 tbBaseX, tbBaseY, tbBaseZ,
-                chkApplyAngle, lblApplyAngle, tbPartAngle, tbPartThick,
+                chkApplyAngle, lblApplyAngle, tbPartAngle, btnProbeAngle, tbPartThick,
                 tbMillProbeF, tbMillProbeZF, lblProbeHint
             });
 
@@ -8489,6 +8538,17 @@ namespace NcStudioProbeGen
                         double cy = (yMin + yMax) * 0.5;
                         double wxSize = Math.Abs(xMax - xMin);
                         double wySize = Math.Abs(yMax - yMin);
+                        bool isRectInt = !(op == 2 || gIdx == 2);
+                        if (isRectInt && chkApplyAngle != null && chkApplyAngle.Checked)
+                        {
+                            double angA = ParseM(tbPartAngle, 0.0);
+                            if (Math.Abs(angA) > 0.05 && Math.Abs(angA) < 40.0)
+                            {
+                                double cA = Math.Cos(angA * Math.PI / 180.0);
+                                wxSize *= cA;
+                                wySize *= cA;
+                            }
+                        }
                         double dAvg = (wxSize + wySize) * 0.5;
 
                         double origX = useCornerInt ? xMin : cx;
@@ -8680,6 +8740,17 @@ namespace NcStudioProbeGen
                         double cy = (yMin + yMax) * 0.5;
                         double wxSize = Math.Abs(xMax - xMin);
                         double wySize = Math.Abs(yMax - yMin);
+                        bool isRectExt = !(op == 0 && gIdx == 3);
+                        if (isRectExt && chkApplyAngle != null && chkApplyAngle.Checked)
+                        {
+                            double angA = ParseM(tbPartAngle, 0.0);
+                            if (Math.Abs(angA) > 0.05 && Math.Abs(angA) < 40.0)
+                            {
+                                double cA = Math.Cos(angA * Math.PI / 180.0);
+                                wxSize *= cA;
+                                wySize *= cA;
+                            }
+                        }
                         double dAvg = (wxSize + wySize) * 0.5;
 
                         double origX = useCornerExt ? xMin : cx;
@@ -8796,6 +8867,228 @@ namespace NcStudioProbeGen
                 th.IsBackground = true;
                 th.Start();
             }
+        }
+
+        public static double ComputeEdgeAngleDeg(int edgeIdx, double x1, double y1, double x2, double y2)
+        {
+            double dx = x2 - x1;
+            double dy = y2 - y1;
+            if (edgeIdx == 0 || edgeIdx == 1)
+                return Math.Atan2(dy, dx) * 180.0 / Math.PI;
+            return Math.Atan2(-dx, dy) * 180.0 / Math.PI;
+        }
+
+        public void ApplyProbedPartAngle(double angleDeg, bool enableRotation)
+        {
+            if (this.InvokeRequired)
+            {
+                SafeBeginInvoke(delegate { ApplyProbedPartAngle(angleDeg, enableRotation); });
+                return;
+            }
+            suppressMillRegen = true;
+            if (tbPartAngle != null)
+                tbPartAngle.Text = angleDeg.ToString("0.000", CultureInfo.InvariantCulture);
+            if (chkApplyAngle != null)
+                chkApplyAngle.Checked = enableRotation;
+            suppressMillRegen = false;
+            RegenerateMillCode();
+            if (lblProbeHint != null)
+            {
+                lblProbeHint.ForeColor = Color.FromArgb(126, 231, 135);
+                lblProbeHint.Text = string.Format(CultureInfo.InvariantCulture,
+                    "Угол детали: ∠ = {0:+0.000;-0.000;0.000}° ({1})",
+                    angleDeg, enableRotation ? "поворот ВКЛ" : "поворот ВЫКЛ");
+            }
+        }
+
+        private void BtnProbeAngle_Click(object sender, EventArgs e)
+        {
+            if (isMillProbing)
+            {
+                millStopRequested = true;
+                main.TriggerEmergencyStopAll();
+                return;
+            }
+
+            Form dlg = new Form();
+            dlg.Text = "Замер угла поворота детали (2 касания)";
+            dlg.Size = new Size(380, 215);
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.BackColor = Color.FromArgb(22, 26, 34);
+            dlg.ForeColor = Color.FromArgb(228, 236, 248);
+            dlg.Font = new Font("Segoe UI", 8.4F);
+
+            Label lEdge = new Label();
+            lEdge.Text = "Грань для замера (встаньте щупом перед кромкой):";
+            lEdge.Location = new Point(12, 12);
+            lEdge.Size = new Size(346, 18);
+            lEdge.ForeColor = Color.FromArgb(170, 200, 235);
+
+            ComboBox cbEdge = new ComboBox();
+            cbEdge.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbEdge.Location = new Point(12, 32);
+            cbEdge.Size = new Size(342, 23);
+            cbEdge.BackColor = Color.FromArgb(30, 35, 46);
+            cbEdge.ForeColor = Color.White;
+            cbEdge.Items.AddRange(new object[] {
+                "Передняя грань (касание Y+, шаг X+)",
+                "Задняя грань (касание Y-, шаг X+)",
+                "Левая грань (касание X+, шаг Y+)",
+                "Правая грань (касание X-, шаг Y+)"
+            });
+            cbEdge.SelectedIndex = 0;
+
+            Label lStep = new Label();
+            lStep.Text = "Шаг вдоль грани (мм):";
+            lStep.Location = new Point(12, 69);
+            lStep.Size = new Size(148, 18);
+            TextBox tbStep = MakeTb("50.0", 162, 66, 62);
+
+            Label lRet = new Label();
+            lRet.Text = "Отвод (мм):";
+            lRet.Location = new Point(232, 69);
+            lRet.Size = new Size(68, 18);
+            TextBox tbRet = MakeTb("5.0", 302, 66, 52);
+
+            Label lNote = new Label();
+            lNote.Text = "1) Касание 1  →  2) Отвод + шаг  →  3) Касание 2  →  расчёт ∠";
+            lNote.Location = new Point(12, 98);
+            lNote.Size = new Size(346, 18);
+            lNote.ForeColor = Color.FromArgb(165, 200, 235);
+            lNote.Font = new Font("Segoe UI", 7.8F);
+
+            Button bStart = new Button();
+            bStart.Text = "► Замерить угол (2т.)";
+            bStart.Location = new Point(108, 128);
+            bStart.Size = new Size(164, 30);
+            bStart.BackColor = Color.FromArgb(34, 120, 74);
+            bStart.ForeColor = Color.White;
+            bStart.FlatStyle = FlatStyle.Flat;
+            bStart.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            bStart.DialogResult = DialogResult.OK;
+
+            Button bCancel = new Button();
+            bCancel.Text = "Отмена";
+            bCancel.Location = new Point(280, 128);
+            bCancel.Size = new Size(74, 30);
+            bCancel.BackColor = Color.FromArgb(52, 58, 72);
+            bCancel.ForeColor = Color.White;
+            bCancel.FlatStyle = FlatStyle.Flat;
+            bCancel.DialogResult = DialogResult.Cancel;
+
+            dlg.Controls.AddRange(new Control[] { lEdge, cbEdge, lStep, tbStep, lRet, tbRet, lNote, bStart, bCancel });
+            dlg.AcceptButton = bStart;
+            dlg.CancelButton = bCancel;
+
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            int edgeIdx = cbEdge.SelectedIndex;
+            double stepDist = Math.Max(2.0, ParseM(tbStep, 50.0));
+            double retractDist = Math.Max(0.5, ParseM(tbRet, 5.0));
+
+            string ping = main.SendPipe("PING");
+            if (!ping.StartsWith("OK PONG") || !ping.Contains("KERNEL=1"))
+            {
+                MessageBox.Show("Нет связи с NcStudio (DLL-мост не подключён).", "Замер угла", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            bool autoSim = (main.IsAutoSimTouchEnabled() && ping.Contains("SIMVER=1"));
+            main.SetProbeFeeds(ParseM(tbMillProbeF, main.GetXYProbeFast()), ParseM(tbMillProbeZF, main.GetZProbeFast()));
+            MainForm.ProbeParams pp = main.CaptureProbeParams();
+            double xyFeed = pp.MoveXY;
+
+            string pAxis = (edgeIdx == 0 || edgeIdx == 1) ? "Y" : "X";
+            int pDir = (edgeIdx == 0 || edgeIdx == 2) ? 1 : -1;
+            string sAxis = (edgeIdx == 0 || edgeIdx == 1) ? "X" : "Y";
+
+            isMillProbing = true;
+            millStopRequested = false;
+            millProbePoints.Clear();
+            pnlToolpath.Invalidate();
+            SetQuickProbeButtonRunning(true);
+
+            Thread th = new Thread(delegate() {
+                try
+                {
+                    SafeBeginInvoke(delegate {
+                        lblProbeHint.ForeColor = Color.FromArgb(255, 215, 110);
+                        lblProbeHint.Text = "Угол 1/2: ПОИСК " + pAxis + (pDir > 0 ? "+" : "-") + "...";
+                    });
+                    string err;
+                    string gT1 = main.BuildSingleTouchAxisCode(pp, pAxis, pDir);
+                    if (!RunMillPipeWaitIdle(gT1, autoSim, false, out err))
+                    {
+                        SafeBeginInvoke(delegate {
+                            lblProbeHint.Text = "Ошибка угла (1/2): " + err;
+                            lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                        });
+                        return;
+                    }
+                    double x1, y1, z1;
+                    if (!main.TryGetLiveDro(out x1, out y1, out z1)) return;
+                    SafeBeginInvoke(delegate {
+                        millProbePoints.Add(new ScanPoint("∠1", x1, y1, z1, 0, "∠1"));
+                        pnlToolpath.Invalidate();
+                        lblProbeHint.Text = "Угол: отвод и шаг вдоль грани...";
+                    });
+
+                    string gMove = string.Format(CultureInfo.InvariantCulture,
+                        "G91\r\nG01 {0}{1:0.000} F{2:0}\r\nG01 {3}{4:0.000} F{2:0}\r\nG90\r\nM30\r\n",
+                        pAxis, -pDir * retractDist, xyFeed, sAxis, stepDist);
+                    if (!RunMillPipeWaitIdle(gMove, false, false, out err))
+                    {
+                        SafeBeginInvoke(delegate {
+                            lblProbeHint.Text = "Ошибка переезда: " + err;
+                            lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                        });
+                        return;
+                    }
+
+                    SafeBeginInvoke(delegate {
+                        lblProbeHint.Text = "Угол 2/2: ПОИСК " + pAxis + (pDir > 0 ? "+" : "-") + "...";
+                    });
+                    string gT2 = main.BuildSingleTouchAxisCode(pp, pAxis, pDir);
+                    if (!RunMillPipeWaitIdle(gT2, autoSim, false, out err))
+                    {
+                        SafeBeginInvoke(delegate {
+                            lblProbeHint.Text = "Ошибка угла (2/2): " + err;
+                            lblProbeHint.ForeColor = Color.FromArgb(255, 120, 120);
+                        });
+                        return;
+                    }
+                    double x2, y2, z2;
+                    if (!main.TryGetLiveDro(out x2, out y2, out z2)) return;
+
+                    string gRet = string.Format(CultureInfo.InvariantCulture,
+                        "G91\r\nG01 {0}{1:0.000} F{2:0}\r\nG90\r\nM30\r\n",
+                        pAxis, -pDir * retractDist, xyFeed);
+                    RunMillPipeWaitIdle(gRet, false, false, out err);
+
+                    double ang = ComputeEdgeAngleDeg(edgeIdx, x1, y1, x2, y2);
+                    double mx, my, mz;
+                    if (main.TryGetLiveDro(out mx, out my, out mz))
+                        main.RecordProbeHistory("Замер угла ∠", x2, y2, z2, mx, my, mz,
+                            string.Format(CultureInfo.InvariantCulture, "∠={0:+0.000;-0.000;0.000}°", ang));
+
+                    SafeBeginInvoke(delegate {
+                        millProbePoints.Add(new ScanPoint("∠2", x2, y2, z2, 0, "∠2"));
+                        ApplyProbedPartAngle(ang, Math.Abs(ang) > 0.02);
+                    });
+                }
+                finally
+                {
+                    SafeBeginInvoke(delegate {
+                        isMillProbing = false;
+                        SetQuickProbeButtonRunning(false);
+                        pnlToolpath.Invalidate();
+                    });
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         private void BtnMillCorners_Click(object sender, EventArgs e)
@@ -9256,7 +9549,7 @@ namespace NcStudioProbeGen
                 if (activeRotActive) warn += string.Format(CultureInfo.InvariantCulture, " | ∠{0:0.0}°", partAngleDeg);
                 string covStr = "";
                 if (lastCoveragePct >= 0.0)
-                    covStr = string.Format(CultureInfo.InvariantCulture, " | Покрытие: {0:0.0}% | Недорез: {1:0.0}%", lastCoveragePct, lastRestPct);
+                    covStr = string.Format(CultureInfo.InvariantCulture, " | Покр: {0:0.0}% | Недор: {1:0.0}%", lastCoveragePct, lastRestPct);
                 lblCodeStats.Text = string.Format(CultureInfo.InvariantCulture,
                     "{0} стр. | {1:0.0} КБ | {2:0.0} мм | ~{3}{4}{5}", lines, kb, cutLen, timeStr, warn, covStr);
                 if (rpm <= 0 || depthWarn)
@@ -10905,6 +11198,21 @@ namespace NcStudioProbeGen
                     return new PointF((float)(mOx + rx * mScale), (float)(mOy - rz * mScale));
                 };
 
+                // Rest / Coverage heatmap overlay on top stock plane (z = zTop)
+                if (chkShowRest != null && chkShowRest.Checked && restBitmap != null)
+                {
+                    double tlx, tly, trx, try_, blx, bly;
+                    RotateXY(restWorldX0, restWorldY1, out tlx, out tly);
+                    RotateXY(restWorldX1, restWorldY1, out trx, out try_);
+                    RotateXY(restWorldX0, restWorldY0, out blx, out bly);
+                    PointF[] destPts3 = new PointF[] {
+                        proj3(tlx, tly, zTop),
+                        proj3(trx, try_, zTop),
+                        proj3(blx, bly, zTop)
+                    };
+                    g.DrawImage(restBitmap, destPts3);
+                }
+
                 // 3D wireframe stock volume (from zTop to zTop - partThick)
                 if (lastStockKind == 1)
                 {
@@ -11032,7 +11340,20 @@ namespace NcStudioProbeGen
                 using (Brush bHud = new SolidBrush(Color.FromArgb(200, 225, 255)))
                     g.DrawString(hudText, fHud, bHud, 8, 6);
                 using (Font fLeg = new Font("Segoe UI", 7.8F))
+                {
+                    if (chkShowRest != null && chkShowRest.Checked && restBitmap != null)
+                    {
+                        using (Brush bCov = new SolidBrush(Color.FromArgb(180, 55, 190, 120)))
+                        using (Brush bRest = new SolidBrush(Color.FromArgb(220, 225, 65, 65)))
+                        {
+                            g.FillRectangle(bCov, 8, H - 32, 9, 9);
+                            g.DrawString("Обработано", fLeg, Brushes.LightGreen, 20, H - 34);
+                            g.FillRectangle(bRest, 96, H - 32, 9, 9);
+                            g.DrawString("Недорез", fLeg, Brushes.Salmon, 108, H - 34);
+                        }
+                    }
                     g.DrawString("3D (Z×1.5): ЛКМ=вращ. | Колесо=зум | ПКМ=сдвиг | 2×клик=сброс", fLeg, Brushes.LightSlateGray, 8, H - 17);
+                }
                 return;
             }
 

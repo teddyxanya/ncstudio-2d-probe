@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -166,7 +167,7 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
-        public const string APP_VERSION = "5.3.1";
+        public const string APP_VERSION = "5.4.0";
         private class ProbeHistoryEntry
         {
             public DateTime Timestamp;
@@ -7057,7 +7058,15 @@ namespace NcStudioProbeGen
         private bool lastChamferTooLarge = false;
         private Button btnQuickProbe;
         private Label lblProbeHint;
-        private CheckBox chkMill3D;
+        private CheckBox chkMill3D, chkShowRest;
+        private double lastCutToolD = 0.0;
+        private Bitmap restBitmap = null;
+        private double restWorldX0 = 0, restWorldY0 = 0, restWorldX1 = 0, restWorldY1 = 0;
+        private double lastCoveragePct = -1.0;
+        private double lastRestPct = -1.0;
+        private int arcMismatchCount = 0;
+        private string lastArcMismatch = "";
+        private List<ToolpathSeg> localPreviewSegs = new List<ToolpathSeg>();
         private double millYaw = -0.65, millPitch = 0.62;
         private double millZoom = 1.0, millPanX = 0.0, millPanY = 0.0;
         private bool isDraggingMill3D = false, isPanningMill = false;
@@ -7186,6 +7195,7 @@ namespace NcStudioProbeGen
             dst["mill_rampdeg"] = tbRampDeg.Text;
             dst["mill_overlap"] = tbOverlap.Text;
             dst["mill_use_g02"] = chkUseG02G03.Checked ? "1" : "0";
+            if (chkShowRest != null) dst["mill_show_rest"] = chkShowRest.Checked ? "1" : "0";
             if (chkApplyAngle != null) dst["mill_apply_angle"] = chkApplyAngle.Checked ? "1" : "0";
             if (tbPartAngle != null) dst["mill_part_angle"] = tbPartAngle.Text;
             if (tbPartThick != null) dst["mill_part_thick"] = tbPartThick.Text;
@@ -7243,6 +7253,7 @@ namespace NcStudioProbeGen
                 SetTextSafe(tbRampDeg, src, "mill_rampdeg");
                 SetTextSafe(tbOverlap, src, "mill_overlap");
                 SetCheckSafe(chkUseG02G03, src, "mill_use_g02");
+                SetCheckSafe(chkShowRest, src, "mill_show_rest");
                 SetCheckSafe(chkApplyAngle, src, "mill_apply_angle");
                 SetTextSafe(tbPartAngle, src, "mill_part_angle");
                 SetTextSafe(tbPartThick, src, "mill_part_thick");
@@ -7304,6 +7315,70 @@ namespace NcStudioProbeGen
             verifyLeadAndArcs("FaceMill", 1, 0);
             verifyLeadAndArcs("HelicalBore", 2, 0);
             verifyLeadAndArcs("RectPocket", 3, 0);
+
+            // v5.4.0: Strict arc invariant matrix across ALL operations x entryZ x leadType x G02/G03 x rotation
+            int[] testOps = new int[] { 0, 0, 0, 0, 1, 2, 3 };
+            int[] testGeoms = new int[] { 0, 1, 2, 4, 0, 0, 0 };
+            string[] testNames = new string[] { "ChamferRect", "ChamferPocket", "ChamferHole", "ChamferEdge", "FaceMill", "HelicalBore", "RectPocket" };
+            for (int ti = 0; ti < testOps.Length; ti++)
+            {
+                cbOp.SelectedIndex = testOps[ti];
+                if (testOps[ti] == 0) cbChGeom.SelectedIndex = testGeoms[ti];
+                for (int ez = 0; ez < 3; ez++)
+                {
+                    cbEntryZ.SelectedIndex = ez;
+                    for (int lt = 0; lt < 3; lt++)
+                    {
+                        cbLeadType.SelectedIndex = lt;
+                        for (int g2 = 0; g2 < 2; g2++)
+                        {
+                            chkUseG02G03.Checked = (g2 == 1);
+                            for (int rot = 0; rot < 2; rot++)
+                            {
+                                tbPartAngle.Text = (rot == 1) ? "15.00" : "0.00";
+                                chkApplyAngle.Checked = (rot == 1);
+                                RegenerateMillCode();
+                                if (arcMismatchCount > 0)
+                                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                                        "Arc mismatch ({0}) in {1} entryZ={2} lead={3} g02={4} rot={5}: {6}",
+                                        arcMismatchCount, testNames[ti], ez, lt, g2, rot, lastArcMismatch));
+                            }
+                        }
+                    }
+                }
+            }
+            chkApplyAngle.Checked = false;
+            tbPartAngle.Text = "0.00";
+
+            // v5.4.0: Verify FaceMill rest coverage (over=0 -> corners > 0%, over=0.6*D -> < 0.5%)
+            cbOp.SelectedIndex = 1;
+            cbEntryZ.SelectedIndex = 0;
+            cbLeadType.SelectedIndex = 2;
+            double fmToolD = Math.Max(1.0, ParseM(tbFaceToolD, 20.0));
+            tbFaceOver.Text = "0.0";
+            tbFaceOverY.Text = "0.0";
+            RegenerateMillCode();
+            if (lastRestPct <= 0.0)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "FaceMill over=0 expected rest > 0%, got {0:0.00}%", lastRestPct));
+            string overStr = FmtM(fmToolD * 0.6);
+            tbFaceOver.Text = overStr;
+            tbFaceOverY.Text = overStr;
+            RegenerateMillCode();
+            if (lastRestPct < 0.0 || lastRestPct >= 0.5)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "FaceMill over=0.6*D expected rest < 0.5%, got {0:0.00}%", lastRestPct));
+            tbFaceOver.Text = "0.0";
+            tbFaceOverY.Text = "0.0";
+
+            // v5.4.0: Verify RectPocket rest coverage detects uncovered corners (> 0%)
+            cbOp.SelectedIndex = 3;
+            cbEntryZ.SelectedIndex = 0;
+            cbLeadType.SelectedIndex = 0;
+            RegenerateMillCode();
+            if (lastRestPct <= 0.0)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "RectPocket expected corner rest > 0%, got {0:0.00}%", lastRestPct));
 
             // v5.3.0: Verify reactive G54 base X/Y/Z
             cbOp.SelectedIndex = 0;
@@ -7381,6 +7456,11 @@ namespace NcStudioProbeGen
                 regenDebounceTimer.Stop();
                 regenDebounceTimer.Dispose();
                 regenDebounceTimer = null;
+            }
+            if (restBitmap != null)
+            {
+                restBitmap.Dispose();
+                restBitmap = null;
             }
             if (millTip != null)
             {
@@ -7975,6 +8055,16 @@ namespace NcStudioProbeGen
             lblVisTitle.TextAlign = ContentAlignment.MiddleLeft;
             lblVisTitle.AutoEllipsis = true;
 
+            chkShowRest = new CheckBox();
+            chkShowRest.Text = "Недорез";
+            chkShowRest.Checked = true;
+            chkShowRest.Dock = DockStyle.Right;
+            chkShowRest.Width = 78;
+            chkShowRest.ForeColor = Color.FromArgb(255, 145, 125);
+            chkShowRest.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            chkShowRest.CheckedChanged += delegate { if (pnlToolpath != null) pnlToolpath.Invalidate(); };
+            millTip.SetToolTip(chkShowRest, "Показать покрытие и недорез фрезой (зелёный = обработано, красный = недорез).");
+
             chkMill3D = new CheckBox();
             chkMill3D.Text = "3D вид (ЛКМ=вращ.)";
             chkMill3D.Checked = true;
@@ -8001,6 +8091,7 @@ namespace NcStudioProbeGen
             millTip.SetToolTip(btnMillResetView, "Сбросить масштаб, сдвиг и углы 3D-обзора.");
 
             pnlMillVisHeader.Controls.Add(lblVisTitle);
+            pnlMillVisHeader.Controls.Add(chkShowRest);
             pnlMillVisHeader.Controls.Add(chkMill3D);
             pnlMillVisHeader.Controls.Add(btnMillResetView);
 
@@ -9070,6 +9161,12 @@ namespace NcStudioProbeGen
         {
             if (tbMillCode == null) return;
             previewSegs.Clear();
+            localPreviewSegs.Clear();
+            arcMismatchCount = 0;
+            lastArcMismatch = "";
+            lastCutToolD = 0.0;
+            lastCoveragePct = -1.0;
+            lastRestPct = -1.0;
             StringBuilder sb = new StringBuilder();
 
             double baseX = ParseM(tbBaseX, 0.0);
@@ -9124,6 +9221,8 @@ namespace NcStudioProbeGen
             if (rpm > 0) sb.AppendLine("M5");
             sb.AppendLine("M30");
 
+            ComputeRestCoverage(zTop);
+
             bool depthWarn = (lastCutDepth > partThick + 1e-4);
             if (activeRotActive && lblMillStatus != null && !lblMillStatus.Text.Contains("∠="))
                 lblMillStatus.Text += string.Format(CultureInfo.InvariantCulture, " | ∠={0:0.00}°", partAngleDeg);
@@ -9155,9 +9254,19 @@ namespace NcStudioProbeGen
                 string warn = (rpm <= 0) ? " | [!]S=0" : "";
                 if (depthWarn) warn += " | ⚠ >H";
                 if (activeRotActive) warn += string.Format(CultureInfo.InvariantCulture, " | ∠{0:0.0}°", partAngleDeg);
+                string covStr = "";
+                if (lastCoveragePct >= 0.0)
+                    covStr = string.Format(CultureInfo.InvariantCulture, " | Покрытие: {0:0.0}% | Недорез: {1:0.0}%", lastCoveragePct, lastRestPct);
                 lblCodeStats.Text = string.Format(CultureInfo.InvariantCulture,
-                    "{0} стр. | {1:0.0} КБ | {2:0.0} мм | ~{3}{4}", lines, kb, cutLen, timeStr, warn);
-                lblCodeStats.ForeColor = (rpm <= 0 || depthWarn) ? Color.FromArgb(255, 195, 85) : Color.FromArgb(165, 188, 220);
+                    "{0} стр. | {1:0.0} КБ | {2:0.0} мм | ~{3}{4}{5}", lines, kb, cutLen, timeStr, warn, covStr);
+                if (rpm <= 0 || depthWarn)
+                    lblCodeStats.ForeColor = Color.FromArgb(255, 195, 85);
+                else if (lastRestPct >= 0.5)
+                    lblCodeStats.ForeColor = Color.FromArgb(255, 130, 95);
+                else if (lastCoveragePct >= 0.0)
+                    lblCodeStats.ForeColor = Color.FromArgb(126, 231, 135);
+                else
+                    lblCodeStats.ForeColor = Color.FromArgb(165, 188, 220);
             }
             if (pnlToolpath != null) pnlToolpath.Invalidate();
         }
@@ -9175,8 +9284,148 @@ namespace NcStudioProbeGen
             ry = activeRotCy + dx * activeRotSin + dy * activeRotCos;
         }
 
+        private void ComputeRestCoverage(double zTop)
+        {
+            if (restBitmap != null)
+            {
+                restBitmap.Dispose();
+                restBitmap = null;
+            }
+            lastCoveragePct = -1.0;
+            lastRestPct = -1.0;
+
+            int op = (cbOp != null) ? cbOp.SelectedIndex : -1;
+            if (op == 0 || lastCutToolD <= 0.1) return; // Area rest map for FaceMill, HelicalBore, RectPocket
+
+            double tx0, ty0, tx1, ty1;
+            if (lastStockKind == 1)
+            {
+                tx0 = lastStockX0; ty0 = lastStockY0;
+                tx1 = lastStockX1; ty1 = lastStockY1;
+            }
+            else if (lastStockKind == 2 && lastStockR > 0.1)
+            {
+                tx0 = lastStockCx - lastStockR; ty0 = lastStockCy - lastStockR;
+                tx1 = lastStockCx + lastStockR; ty1 = lastStockCy + lastStockR;
+            }
+            else return;
+
+            double tw = tx1 - tx0;
+            double th = ty1 - ty0;
+            if (tw < 0.2 || th < 0.2) return;
+
+            const int maxRes = 160;
+            double scale = (maxRes - 4.0) / Math.Max(tw, th);
+            int bmpW = Math.Max(12, Math.Min(maxRes, (int)Math.Ceiling(tw * scale) + 4));
+            int bmpH = Math.Max(12, Math.Min(maxRes, (int)Math.Ceiling(th * scale) + 4));
+
+            double worldW = bmpW / scale;
+            double worldH = bmpH / scale;
+            double cx = (tx0 + tx1) * 0.5;
+            double cy = (ty0 + ty1) * 0.5;
+            restWorldX0 = cx - worldW * 0.5;
+            restWorldX1 = cx + worldW * 0.5;
+            restWorldY0 = cy - worldH * 0.5;
+            restWorldY1 = cy + worldH * 0.5;
+
+            Bitmap targetBmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppArgb);
+            Bitmap cutBmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppArgb);
+            Bitmap outBmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (Graphics gt = Graphics.FromImage(targetBmp))
+                {
+                    gt.Clear(Color.Transparent);
+                    gt.SmoothingMode = SmoothingMode.AntiAlias;
+                    float rx = (float)((tx0 - restWorldX0) * scale);
+                    float ry = (float)((restWorldY1 - ty1) * scale);
+                    float rw = (float)(tw * scale);
+                    float rh = (float)(th * scale);
+                    if (lastStockKind == 1)
+                        gt.FillRectangle(Brushes.White, rx, ry, rw, rh);
+                    else
+                        gt.FillEllipse(Brushes.White, rx, ry, rw, rh);
+                }
+
+                using (Graphics gc = Graphics.FromImage(cutBmp))
+                {
+                    gc.Clear(Color.Transparent);
+                    gc.SmoothingMode = SmoothingMode.AntiAlias;
+                    float penW = (float)Math.Max(1.0, lastCutToolD * scale);
+                    using (Pen cutPen = new Pen(Color.White, penW))
+                    {
+                        cutPen.StartCap = LineCap.Round;
+                        cutPen.EndCap = LineCap.Round;
+                        cutPen.LineJoin = LineJoin.Round;
+                        for (int i = 0; i < localPreviewSegs.Count; i++)
+                        {
+                            ToolpathSeg s = localPreviewSegs[i];
+                            if (s.Kind != 1 && s.Kind != 3) continue;
+                            if (s.Z1 >= zTop - 1e-4 && s.Z2 >= zTop - 1e-4) continue;
+                            float x1 = (float)((s.X1 - restWorldX0) * scale);
+                            float y1 = (float)((restWorldY1 - s.Y1) * scale);
+                            float x2 = (float)((s.X2 - restWorldX0) * scale);
+                            float y2 = (float)((restWorldY1 - s.Y2) * scale);
+                            gc.DrawLine(cutPen, x1, y1, x2, y2);
+                        }
+                    }
+                }
+
+                Rectangle rect = new Rectangle(0, 0, bmpW, bmpH);
+                BitmapData dt = targetBmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                BitmapData dc = cutBmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                BitmapData doB = outBmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                int totalBytes = Math.Abs(dt.Stride) * bmpH;
+                byte[] bt = new byte[totalBytes];
+                byte[] bc = new byte[totalBytes];
+                byte[] bo = new byte[totalBytes];
+                Marshal.Copy(dt.Scan0, bt, 0, totalBytes);
+                Marshal.Copy(dc.Scan0, bc, 0, totalBytes);
+                targetBmp.UnlockBits(dt);
+                cutBmp.UnlockBits(dc);
+
+                long totalTarget = 0;
+                long covered = 0;
+                for (int i = 0; i < totalBytes; i += 4)
+                {
+                    if (bt[i + 3] > 128)
+                    {
+                        totalTarget++;
+                        if (bc[i + 3] > 128)
+                        {
+                            covered++;
+                            // Semi-transparent green: Color.FromArgb(75, 55, 190, 120)
+                            bo[i + 0] = 120; bo[i + 1] = 190; bo[i + 2] = 55; bo[i + 3] = 75;
+                        }
+                        else
+                        {
+                            // Semi-transparent red: Color.FromArgb(125, 225, 65, 65)
+                            bo[i + 0] = 65; bo[i + 1] = 65; bo[i + 2] = 225; bo[i + 3] = 125;
+                        }
+                    }
+                }
+                Marshal.Copy(bo, 0, doB.Scan0, totalBytes);
+                outBmp.UnlockBits(doB);
+
+                if (totalTarget > 0)
+                {
+                    lastCoveragePct = 100.0 * covered / totalTarget;
+                    lastRestPct = 100.0 - lastCoveragePct;
+                    restBitmap = outBmp;
+                    outBmp = null;
+                }
+            }
+            finally
+            {
+                targetBmp.Dispose();
+                cutBmp.Dispose();
+                if (outBmp != null) outBmp.Dispose();
+            }
+        }
+
         private void AddPreviewSeg(double x1, double y1, double z1, double x2, double y2, double z2, int kind)
         {
+            localPreviewSegs.Add(new ToolpathSeg(x1, y1, z1, x2, y2, z2, kind));
             double rx1, ry1, rx2, ry2;
             RotateXY(x1, y1, out rx1, out ry1);
             RotateXY(x2, y2, out rx2, out ry2);
@@ -9212,6 +9461,19 @@ namespace NcStudioProbeGen
 
         private void EmitArcSegments(StringBuilder sb, ref double cx, ref double cy, double arcCx, double arcCy, double r, double startRad, double sweepRad, double zStart, double zEnd, double feed, int steps, int visKind, bool allowG02G03)
         {
+            // Strict arc geometry invariant check (unrotated start vs circle start)
+            double expSx = arcCx + r * Math.Cos(startRad);
+            double expSy = arcCy + r * Math.Sin(startRad);
+            double dStart = Math.Sqrt((cx - expSx) * (cx - expSx) + (cy - expSy) * (cy - expSy));
+            if (dStart > 1e-3)
+            {
+                arcMismatchCount++;
+                if (lastArcMismatch.Length == 0)
+                    lastArcMismatch = string.Format(CultureInfo.InvariantCulture,
+                        "start mismatch d={0:0.0000} cur=({1:0.000},{2:0.000}) exp=({3:0.000},{4:0.000}) c=({5:0.000},{6:0.000}) r={7:0.000}",
+                        dStart, cx, cy, expSx, expSy, arcCx, arcCy, r);
+            }
+
             if (allowG02G03 && r > 1e-4 && Math.Abs(sweepRad) > 1e-4)
             {
                 if (Math.Abs(sweepRad) > 2.0 * Math.PI + 1e-4)
@@ -9244,6 +9506,15 @@ namespace NcStudioProbeGen
                 double ey = rArcCy + r * Math.Sin(rStartRad + sweepRad);
                 double iOff = rArcCx - rcx;
                 double jOff = rArcCy - rcy;
+                double rStartCheck = Math.Sqrt((rcx - rArcCx) * (rcx - rArcCx) + (rcy - rArcCy) * (rcy - rArcCy));
+                double rEndCheck = Math.Sqrt((ex - rArcCx) * (ex - rArcCx) + (ey - rArcCy) * (ey - rArcCy));
+                if (Math.Abs(rStartCheck - rEndCheck) > 1e-3 || Math.Abs(rStartCheck - r) > 1e-3)
+                {
+                    arcMismatchCount++;
+                    if (lastArcMismatch.Length == 0)
+                        lastArcMismatch = string.Format(CultureInfo.InvariantCulture,
+                            "radius mismatch rS={0:0.0000} rE={1:0.0000} r={2:0.0000}", rStartCheck, rEndCheck, r);
+                }
                 bool isFlat = Math.Abs(zEnd - zStart) < 1e-6;
                 if (isFlat)
                     sb.AppendLine((ccw ? "G03" : "G02") + " X" + FmtM(ex) + " Y" + FmtM(ey) + " I" + FmtM(iOff) + " J" + FmtM(jOff) + " F" + FmtM(feed));
@@ -9495,6 +9766,7 @@ namespace NcStudioProbeGen
         {
             double cSize = Math.Max(0.05, ParseM(tbChSize, 1.0));
             double toolD = Math.Max(0.5, ParseM(tbChToolD, 6.0));
+            lastCutToolD = toolD;
             double tipD = Math.Max(0.0, ParseM(tbChTipD, 0.5));
             double extraZ = Math.Max(0.0, ParseM(tbChExtraZ, 1.0));
 
@@ -10016,6 +10288,7 @@ namespace NcStudioProbeGen
             double wx = Math.Max(1.0, ParseM(tbFaceX, 100.0));
             double wy = Math.Max(1.0, ParseM(tbFaceY, 60.0));
             double toolD = Math.Max(1.0, ParseM(tbFaceToolD, 20.0));
+            lastCutToolD = toolD;
             double stepPct = Math.Max(10.0, Math.Min(95.0, ParseM(tbFaceStepPct, 65.0)));
             double totalZ = Math.Max(0.05, ParseM(tbFaceTotalZ, 1.0));
             double passZ = Math.Max(0.05, ParseM(tbFacePassZ, 0.5));
@@ -10078,57 +10351,81 @@ namespace NcStudioProbeGen
 
                 if (leadType == 0)
                 {
-                    // Tangent 90-degree lead-in arc entering (sxLeft, ys[0]) moving +X
-                    double rIn = leadSize;
-                    double inCx = sxLeft;
-                    double inCy = ys[0] - rIn;
-                    double inSx = sxLeft - rIn;
-                    double inSy = ys[0] - rIn;
-                    EmitRapidXY(sb, ref curX, ref curY, inSx, inSy);
-                    EmitRapidZ(sb, curX, curY, appZ);
-                    if (entryZ == 1 && (sxRight - sxLeft) >= 2.0)
-                    {
-                        double zMid = (appZ + curZ) * 0.5;
-                        EmitArcSegments(sb, ref curX, ref curY, inCx, inCy, rIn, Math.PI, -Math.PI * 0.5, appZ, zMid, feedEntry, 12, 3, useG02);
-                        double rampLen = Math.Min(sxRight - sxLeft, Math.Max(2.0, (zMid - curZ) / Math.Tan(Math.Max(0.5, rampDeg) * Math.PI / 180.0)));
-                        EmitCutXYZ(sb, ref curX, ref curY, sxLeft + rampLen, ys[0], curZ, feedEntry, 3);
-                        EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedXY, 1);
-                    }
-                    else if (entryZ == 2 && (sxRight - sxLeft) >= 1.0)
+                    if (entryZ == 2 && (sxRight - sxLeft) >= 1.0)
                     {
                         double rHelix = Math.Min(rTool * 0.4, Math.Max(0.5, (sxRight - sxLeft) * 0.25));
                         double hCx = Math.Min(sxRight - rHelix, sxLeft + rHelix);
                         EmitRapidXY(sb, ref curX, ref curY, hCx + rHelix, ys[0]);
+                        EmitRapidZ(sb, curX, curY, appZ);
                         EmitArcSegments(sb, ref curX, ref curY, hCx, ys[0], rHelix, 0.0, 2.0 * Math.PI, appZ, curZ, feedEntry, 36, 3, useG02);
                         EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedEntry, 3);
                     }
                     else
                     {
-                        EmitCutZ(sb, curX, curY, curZ, feedZ, 3);
-                        EmitArcSegments(sb, ref curX, ref curY, inCx, inCy, rIn, Math.PI, -Math.PI * 0.5, curZ, curZ, feedEntry, 12, 3, useG02);
+                        // Tangent 90-degree lead-in arc entering (sxLeft, ys[0]) moving +X
+                        double maxInR = Math.Max(0.5, Math.Min(rTool + overX, rTool + overY));
+                        double rIn = Math.Min(leadSize, maxInR);
+                        double inCx = sxLeft;
+                        double inCy = ys[0] - rIn;
+                        double inSx = sxLeft - rIn;
+                        double inSy = ys[0] - rIn;
+                        EmitRapidXY(sb, ref curX, ref curY, inSx, inSy);
+                        EmitRapidZ(sb, curX, curY, appZ);
+                        if (entryZ == 1 && (sxRight - sxLeft) >= 2.0)
+                        {
+                            double zMid = (appZ + curZ) * 0.5;
+                            EmitArcSegments(sb, ref curX, ref curY, inCx, inCy, rIn, Math.PI, -Math.PI * 0.5, appZ, zMid, feedEntry, 12, 3, useG02);
+                            double xRow0End = sxRight;
+                            if (ys.Count > 1)
+                            {
+                                double rNext = Math.Abs(ys[1] - ys[0]) * 0.5;
+                                double shiftNext = Math.Max(0.0, rNext - overX);
+                                if (sxRight - shiftNext >= sxLeft + 0.5) xRow0End = sxRight - shiftNext;
+                            }
+                            double maxRamp = Math.Max(0.0, xRow0End - sxLeft);
+                            if (maxRamp >= 0.5)
+                            {
+                                double rampLen = Math.Min(maxRamp, Math.Max(1.0, (zMid - curZ) / Math.Tan(Math.Max(0.5, rampDeg) * Math.PI / 180.0)));
+                                EmitCutXYZ(sb, ref curX, ref curY, sxLeft + rampLen, ys[0], curZ, feedEntry, 3);
+                                EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedXY, 1);
+                            }
+                            else
+                            {
+                                EmitCutZ(sb, curX, curY, curZ, feedZ, 3);
+                            }
+                        }
+                        else
+                        {
+                            EmitCutZ(sb, curX, curY, curZ, feedZ, 3);
+                            EmitArcSegments(sb, ref curX, ref curY, inCx, inCy, rIn, Math.PI, -Math.PI * 0.5, curZ, curZ, feedEntry, 12, 3, useG02);
+                        }
                     }
                 }
                 else if (leadType == 1)
                 {
-                    EmitRapidXY(sb, ref curX, ref curY, sxLeft - leadSize, ys[0]);
-                    EmitRapidZ(sb, curX, curY, appZ);
-                    if (entryZ == 1 && (sxRight - sxLeft) >= 2.0)
-                    {
-                        EmitCutZ(sb, curX, curY, appZ, feedZ, 3);
-                        EmitCutXYZ(sb, ref curX, ref curY, sxLeft, ys[0], curZ, feedEntry, 3);
-                    }
-                    else if (entryZ == 2 && (sxRight - sxLeft) >= 1.0)
+                    if (entryZ == 2 && (sxRight - sxLeft) >= 1.0)
                     {
                         double rHelix = Math.Min(rTool * 0.4, Math.Max(0.5, (sxRight - sxLeft) * 0.25));
                         double hCx = Math.Min(sxRight - rHelix, sxLeft + rHelix);
                         EmitRapidXY(sb, ref curX, ref curY, hCx + rHelix, ys[0]);
+                        EmitRapidZ(sb, curX, curY, appZ);
                         EmitArcSegments(sb, ref curX, ref curY, hCx, ys[0], rHelix, 0.0, 2.0 * Math.PI, appZ, curZ, feedEntry, 36, 3, useG02);
                         EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedEntry, 3);
                     }
                     else
                     {
-                        EmitCutZ(sb, curX, curY, curZ, feedZ, 3);
-                        EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedEntry, 3);
+                        EmitRapidXY(sb, ref curX, ref curY, sxLeft - leadSize, ys[0]);
+                        EmitRapidZ(sb, curX, curY, appZ);
+                        if (entryZ == 1 && (sxRight - sxLeft) >= 2.0)
+                        {
+                            EmitCutZ(sb, curX, curY, appZ, feedZ, 3);
+                            EmitCutXYZ(sb, ref curX, ref curY, sxLeft, ys[0], curZ, feedEntry, 3);
+                        }
+                        else
+                        {
+                            EmitCutZ(sb, curX, curY, curZ, feedZ, 3);
+                            EmitCutXY(sb, ref curX, ref curY, sxLeft, ys[0], feedEntry, 3);
+                        }
                     }
                 }
                 else
@@ -10163,23 +10460,17 @@ namespace NcStudioProbeGen
                     double yPos = ys[i];
                     if (i > 0)
                     {
-                        if (leadType == 0)
+                        double rTurn = Math.Abs(yPos - ys[i - 1]) * 0.5;
+                        double shiftTurn = Math.Max(0.0, rTurn - overX);
+                        if (leadType == 0 && rTurn > 0.05 && shiftTurn <= (sxRight - sxLeft) * 0.5)
                         {
-                            double rTurn = Math.Abs(yPos - ys[i - 1]) * 0.5;
                             double midY = (ys[i - 1] + yPos) * 0.5;
                             bool onRight = ((i - 1) % 2 == 0);
-                            if (rTurn > 0.05)
-                            {
-                                double sA = (yPos >= ys[i - 1]) ? -Math.PI * 0.5 : Math.PI * 0.5;
-                                double sw = onRight
-                                    ? ((yPos >= ys[i - 1]) ? Math.PI : -Math.PI)
-                                    : ((yPos >= ys[i - 1]) ? -Math.PI : Math.PI);
-                                EmitArcSegments(sb, ref curX, ref curY, curX, midY, rTurn, sA, sw, curZ, curZ, feedXY, 16, 1, useG02);
-                            }
-                            else
-                            {
-                                EmitCutXY(sb, ref curX, ref curY, curX, yPos, feedXY, 1);
-                            }
+                            double sA = (yPos >= ys[i - 1]) ? -Math.PI * 0.5 : Math.PI * 0.5;
+                            double sw = onRight
+                                ? ((yPos >= ys[i - 1]) ? Math.PI : -Math.PI)
+                                : ((yPos >= ys[i - 1]) ? -Math.PI : Math.PI);
+                            EmitArcSegments(sb, ref curX, ref curY, curX, midY, rTurn, sA, sw, curZ, curZ, feedXY, 16, 1, useG02);
                         }
                         else
                         {
@@ -10187,6 +10478,13 @@ namespace NcStudioProbeGen
                         }
                     }
                     double targetX = (i % 2 == 0) ? sxRight : sxLeft;
+                    if (leadType == 0 && i < ys.Count - 1)
+                    {
+                        double rNextTurn = Math.Abs(ys[i + 1] - yPos) * 0.5;
+                        double shiftNext = Math.Max(0.0, rNextTurn - overX);
+                        if (shiftNext <= (sxRight - sxLeft) * 0.5)
+                            targetX = (i % 2 == 0) ? (sxRight - shiftNext) : (sxLeft + shiftNext);
+                    }
                     EmitCutXY(sb, ref curX, ref curY, targetX, yPos, feedXY, 1);
                 }
 
@@ -10195,7 +10493,8 @@ namespace NcStudioProbeGen
                 {
                     bool endedRight = ((ys.Count - 1) % 2 == 0);
                     double dirX = endedRight ? 1.0 : -1.0;
-                    double rOut = leadSize;
+                    double maxOutR = Math.Max(0.5, Math.Min(rTool + overX, rTool + overY));
+                    double rOut = Math.Min(leadSize, maxOutR);
                     double outCx = curX;
                     double outCy = curY + rOut;
                     double outStartA = -Math.PI * 0.5;
@@ -10224,6 +10523,7 @@ namespace NcStudioProbeGen
             double holeD = Math.Max(1.0, ParseM(tbBoreHoleD, 20.0));
             double depth = Math.Max(0.1, ParseM(tbBoreDepth, 10.0));
             double toolD = Math.Max(0.5, ParseM(tbBoreToolD, 6.0));
+            lastCutToolD = toolD;
             double pitchZ = Math.Max(0.05, ParseM(tbBorePitchZ, 0.5));
             bool spring = chkBoreSpring.Checked;
             bool climb = (cbCutDir.SelectedIndex == 0);
@@ -10265,7 +10565,7 @@ namespace NcStudioProbeGen
                 for (int t = 1; t <= turns; t++)
                 {
                     double zE = zTop - dz * t;
-                    if (leadType == 2)
+                    if (leadType == 2 && t == 1)
                         EmitRapidXY(sb, ref curX, ref curY, baseX + rPath, baseY);
                     EmitCutZ(sb, curX, curY, zE, feedZ, 3);
                     if (leadType == 0 && rPath > 0.3)
@@ -10329,6 +10629,7 @@ namespace NcStudioProbeGen
             double depth = Math.Max(0.1, ParseM(tbPocketDepth, 5.0));
             double passZ = Math.Max(0.05, ParseM(tbPocketPassZ, 1.0));
             double toolD = Math.Max(0.5, ParseM(tbPocketToolD, 6.0));
+            lastCutToolD = toolD;
             double stepPct = Math.Max(10.0, Math.Min(95.0, ParseM(tbPocketStepPct, 60.0)));
             bool finishWall = (chkPocketFinish != null && chkPocketFinish.Checked);
             bool climb = (cbCutDir.SelectedIndex == 0);
@@ -10565,6 +10866,8 @@ namespace NcStudioProbeGen
                 "База: X={0:0.##} Y={1:0.##} Zверх={2:0.##}  H={3:0.#}", baseX, baseY, zTop, partThick);
             if (activeRotActive)
                 hudText += string.Format(CultureInfo.InvariantCulture, "  ∠={0:0.00}°", activeRotDeg);
+            if (lastCoveragePct >= 0.0)
+                hudText += string.Format(CultureInfo.InvariantCulture, "  Покрытие: {0:0.0}% | Недорез: {1:0.0}%", lastCoveragePct, lastRestPct);
 
             if (chkMill3D != null && chkMill3D.Checked)
             {
@@ -10771,6 +11074,21 @@ namespace NcStudioProbeGen
                 g.DrawLine(axPen, 6, y0s, W - 6, y0s);
             }
 
+            // Rest / Coverage heatmap overlay (underneath toolpath lines)
+            if (chkShowRest != null && chkShowRest.Checked && restBitmap != null)
+            {
+                double tlx, tly, trx, try_, blx, bly;
+                RotateXY(restWorldX0, restWorldY1, out tlx, out tly);
+                RotateXY(restWorldX1, restWorldY1, out trx, out try_);
+                RotateXY(restWorldX0, restWorldY0, out blx, out bly);
+                PointF[] destPts = new PointF[] {
+                    new PointF((float)(ox + tlx * scale), (float)(oy - tly * scale)),
+                    new PointF((float)(ox + trx * scale), (float)(oy - try_ * scale)),
+                    new PointF((float)(ox + blx * scale), (float)(oy - bly * scale))
+                };
+                g.DrawImage(restBitmap, destPts);
+            }
+
             // Pass 1: Part outline (blue)
             using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 2F))
             {
@@ -10865,8 +11183,23 @@ namespace NcStudioProbeGen
 
             using (Font fLeg = new Font("Segoe UI", 7.8F))
             {
-                g.DrawString("Синий=деталь | Бирюзовый=рез | Желтый=заход/рампа/отход | Пунктир=холостой | G54 0,0",
-                    fLeg, Brushes.LightSlateGray, 8, H - 17);
+                string legTxt = "Синий=деталь | Бирюзовый=рез | Желтый=заход/рампа/отход | Пунктир=холостой | G54 0,0";
+                g.DrawString(legTxt, fLeg, Brushes.LightSlateGray, 8, H - 17);
+                if (chkShowRest != null && chkShowRest.Checked && restBitmap != null)
+                {
+                    float lx = W - 180;
+                    if (lx > 420)
+                    {
+                        using (Brush bCov = new SolidBrush(Color.FromArgb(180, 55, 190, 120)))
+                        using (Brush bRest = new SolidBrush(Color.FromArgb(220, 225, 65, 65)))
+                        {
+                            g.FillRectangle(bCov, lx, H - 15, 9, 9);
+                            g.DrawString("Обработано", fLeg, Brushes.LightGreen, lx + 12, H - 17);
+                            g.FillRectangle(bRest, lx + 86, H - 15, 9, 9);
+                            g.DrawString("Недорез", fLeg, Brushes.Salmon, lx + 98, H - 17);
+                        }
+                    }
+                }
             }
         }
 

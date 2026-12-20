@@ -19,7 +19,10 @@ typedef unsigned int (__thiscall *FnGetModestate)(void* self);
 typedef void  (__thiscall *FnSetModestateMode)(void* self, unsigned int modeBits);
 typedef bool  (__thiscall *FnLoadFile)(void* self, const char* path);
 typedef bool  (__thiscall *FnRunGCode)(void* self, const char* gcode, int msnType);
-typedef void  (__thiscall *FnStop)(void* self);
+typedef bool  (__thiscall *FnStop)(void* self);
+typedef bool  (__thiscall *FnPause)(void* self);
+typedef bool  (__thiscall *FnContinue)(void* self);
+typedef bool  (__thiscall *FnFeedRatePct)(void* self, double ratio);
 typedef void  (__thiscall *FnSimulateInport)(void* self, unsigned __int64 clearMask, unsigned __int64 setMask);
 typedef bool  (__thiscall *FnIsSimulating)(void* self);
 typedef bool  (__thiscall *FnIsSimulationVersion)(void* self);
@@ -36,6 +39,9 @@ static FnSetModestateMode    g_SetModestateMode    = NULL;
 static FnLoadFile            g_LoadFile            = NULL;
 static FnRunGCode            g_RunGCode            = NULL;
 static FnStop                g_Stop                = NULL;
+static FnPause               g_Pause               = NULL;
+static FnContinue            g_Continue            = NULL;
+static FnFeedRatePct         g_FeedRatePct         = NULL;
 static FnSimulateInport      g_SimulateInport      = NULL;
 static FnIsSimulating        g_IsSimulating        = NULL;
 static FnIsSimulationVersion g_IsSimulationVersion = NULL;
@@ -84,6 +90,9 @@ static bool InitNcCoreExports()
     g_LoadFile            = (FnLoadFile)GetProcAddress(hCore, "?LoadFile@CNcKernel@@UAE_NPBD@Z");
     g_RunGCode            = (FnRunGCode)GetProcAddress(hCore, "?RunGCode@CNcKernel@@QAE_NPBDW4msn_t@@@Z");
     g_Stop                = (FnStop)GetProcAddress(hCore, "?Stop@CNcKernel@@UAEXXZ");
+    g_Pause               = (FnPause)GetProcAddress(hCore, "?Pause@CNcKernel@@UAE_NXZ");
+    g_Continue            = (FnContinue)GetProcAddress(hCore, "?Continue@CNcKernel@@UAE_NXZ");
+    g_FeedRatePct         = (FnFeedRatePct)GetProcAddress(hCore, "?RunBypass_FeedRatePercent@CNcKernel@@QAE_NN@Z");
     g_SimulateInport      = (FnSimulateInport)GetProcAddress(hCore, "?SimulateInport@CNcKernel@@QAEX_K0@Z");
     g_IsSimulating        = (FnIsSimulating)GetProcAddress(hCore, "?IsSimulating@CNcKernel@@QAE_NXZ");
     g_IsSimulationVersion = (FnIsSimulationVersion)GetProcAddress(hCore, "?IsSimulationVersion@CNcKernel@@QAE_NXZ");
@@ -362,6 +371,84 @@ static int SehStop()
     }
 }
 
+static int SehPause()
+{
+    __try {
+        if (!g_GetNcKernel || !g_Pause) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+        return g_Pause(k) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
+}
+
+static int SehResume()
+{
+    __try {
+        if (!g_GetNcKernel || !g_Continue) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+        return g_Continue(k) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
+}
+
+static int SehSetFeedOvr(int pct)
+{
+    if (pct < 5) pct = 5;
+    if (pct > 150) pct = 150;
+    __try {
+        if (!g_GetNcKernel || !g_FeedRatePct) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+        return g_FeedRatePct(k, (double)pct / 100.0) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
+}
+
+static int SehReadState(char* resp, size_t respSize)
+{
+    __try {
+        if (!g_GetNcKernel) return -1;
+        void* k = g_GetNcKernel();
+        if (!k) return -2;
+
+        int kIdle = (!g_IsNcKernelIdle || g_IsNcKernelIdle(k)) ? 1 : 0;
+        int pIdle = (!g_IsParseEngineIdle || g_IsParseEngineIdle(k)) ? 1 : 0;
+        int idle = (kIdle && pIdle) ? 1 : 0;
+        unsigned int ms = g_GetModestate ? g_GetModestate(k) : 0;
+        int simu = (g_IsSimulating && g_IsSimulating(k)) ? 1 : 0;
+        int simVer = (g_IsSimulationVersion && g_IsSimulationVersion(k)) ? 1 : 0;
+
+        const unsigned char* p = (const unsigned char*)k;
+        int wcs = *(const int*)(p + 0x6EC);
+        if (wcs < 0 || wcs > 5) wcs = 0;
+
+        AxisPoint3D mc = *(const AxisPoint3D*)(p + 0x5F8);
+        AxisPoint3D wo = *(const AxisPoint3D*)(p + 0xAD0 + wcs * 24);
+        double wx = mc.x - wo.x;
+        double wy = mc.y - wo.y;
+        double wz = mc.z - wo.z;
+
+        double rawFeed = *(const double*)(p + 0x5C0);
+        double feedMmMin = rawFeed * 60.0;
+        unsigned __int64 inRaw = *(const unsigned __int64*)(p + 0x658);
+        unsigned __int64 pol = *(const unsigned __int64*)(p + 0xAA0);
+        unsigned __int64 outMask = *(const unsigned __int64*)(p + 0x660);
+        int refMask = (p[0x654] ? 1 : 0) | (p[0x655] ? 2 : 0) | (p[0x656] ? 4 : 0);
+
+        _snprintf_s(resp, respSize, _TRUNCATE,
+            "OK STATE IDLE=%d PARSE=%d MS=%04X SIMU=%d SIMVER=%d WCS=%d WX=%.4f WY=%.4f WZ=%.4f MX=%.4f MY=%.4f MZ=%.4f FEED=%.1f INRAW=%016I64X POL=%016I64X OUT=%016I64X REF=%d\n",
+            idle, pIdle, ms, simu, simVer, wcs, wx, wy, wz, mc.x, mc.y, mc.z, feedMmMin, inRaw, pol, outMask, refMask);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -4;
+    }
+}
+
 static void DecodeEscaped(const char* src, char* dst, size_t dstMax)
 {
     size_t i = 0, j = 0;
@@ -510,6 +597,41 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
         return;
     }
 
+    if (strcmp(cmd, "STATE") == 0) {
+        SehTryInstallHook();
+        int rc = SehReadState(resp, respSize);
+        if (rc != 1) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR STATE_FAIL (%d)\n", rc);
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "PAUSE") == 0) {
+        int rc = SehPause();
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK PAUSED\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR PAUSE_FAIL (%d)\n", rc);
+        return;
+    }
+
+    if (strcmp(cmd, "RESUME") == 0) {
+        int rc = SehResume();
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK RESUMED\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR RESUME_FAIL (%d)\n", rc);
+        return;
+    }
+
+    if (strncmp(cmd, "FEEDOVR ", 8) == 0) {
+        int pct = 100;
+        if (sscanf_s(cmd + 8, "%d", &pct) != 1) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR BAD_ARGS\n");
+            return;
+        }
+        int rc = SehSetFeedOvr(pct);
+        if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK FEEDOVR\n");
+        else _snprintf_s(resp, respSize, _TRUNCATE, "ERR FEEDOVR_FAIL (%d)\n", rc);
+        return;
+    }
+
     if (strcmp(cmd, "STOP") == 0) {
         int rc = SehStop();
         if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK STOPPED\n");
@@ -525,7 +647,7 @@ static DWORD WINAPI BridgeThread(LPVOID)
     InitNcCoreExports();
 
     char* cmdBuf = (char*)HeapAlloc(GetProcessHeap(), 0, MAX_CMD_BUF);
-    char respBuf[512];
+    char respBuf[1024];
     if (!cmdBuf) return 1;
 
     HANDLE hPipe = INVALID_HANDLE_VALUE;

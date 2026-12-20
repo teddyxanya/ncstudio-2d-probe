@@ -20,8 +20,8 @@
 
 | Файл / папка | Назначение |
 |---|---|
-| `NcStudio_Probe_Generator.exe` + `.exe.config` | **Основная утилита v3.0** (164 КБ, x86, `.NET 2.0/3.5` + `.NET 4.x`). **Единое окно Industrial Dark CNC** с 3 вкладками (**3D-Щуп**, **КИМ / 3D-Обмер**, **Фрезеровка**), цифровым DRO `X/Y/Z` (50 мс), кнопкой-пилюлей DLL, сворачиваемой панелью `SIM`, переводом аварий, `SetWorkcoor` и `Мини-панелью`. |
-| `NcProbeBridge.dll` + `src/NcProbeBridge.cpp` | **Нативный 32-битный C++ мост** к `NcCore.dll` (`GetNcKernel`, `LoadFile`, `RunGCode`, `Stop`, `SimulateInport`, `SetWorkcoor`, `SetNcKernelHook`, `GetPortAlarmMessage` CP936→UTF-8) через Named Pipe `\\.\pipe\NcStudioProbeBridge`. |
+| `NcStudio_Probe_Generator.exe` + `.exe.config` | **Основная утилита v5.0.0** (x86, `.NET 2.0/3.5` + `.NET 4.x`). **Двухрядная консоль ЧПУ Industrial Dark** с 3 вкладками (**3D-Щуп**, **КИМ / 3D-Обмер**, **Фрезеровка** — 4 операции включая **Выборку кармана**), живым DRO из ядра `NcCore.dll` с кнопками обнуления **`0`**, индикатором **ЩУП/ШПИНДЕЛЬ/F**, оперативным управлением (`⏸`, `▶`, `25/50/100%`, `⌂ X0Y0`, `■ СТОП`), автоподключением DLL и `SplitContainer` во вкладках КИМ и Фрезеровка. |
+| `NcProbeBridge.dll` + `src/NcProbeBridge.cpp` | **Нативный 32-битный C++ мост** к `NcCore.dll` (`STATE`, `PING`, `ALARM`, `RUN`, `LOAD`, `PAUSE`, `RESUME`, `STOP`, `FEEDOVR`, `SETWORK`, `SIMIO`, `SIMPULSE`, `SIMOFF`) с буфером **512 КБ** через Named Pipe `\\.\pipe\NcStudioProbeBridge`. |
 | `Запустить_Генератор.cmd` + `NcStudio_Probe_Generator.hta` | **Запасной оконный вариант** через встроенный `mshta.exe` (если политика на станке запрещает запуск `.exe`). Совместим даже с IE8 на Windows 7. |
 | `NcStudio_Probe_Generator.html` | **Браузерный вариант** (офлайн, ES5, без зависимостей) — скачивает `.nc` файл или копирует G-код в буфер. |
 | `probe_macros/` | **29 готовых автономных `.nc` макросов** (инвертированный сигнал `Hit=1, Rel=0`, порт `0`, защита хода `30 мм` с `M00`). |

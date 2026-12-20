@@ -302,7 +302,7 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.3.2";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v4.4.0";
             this.Size = fullSize;
             this.MinimumSize = new Size(372, 620);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -3321,8 +3321,9 @@ namespace NcStudioProbeGen
 
         private double viewYaw = -0.65;
         private double viewPitch = 0.50;
-        private bool isDragging3D = false;
-        private Point dragStartPt;
+        private double scanZoom = 1.0, scanPanX = 0.0, scanPanY = 0.0;
+        private bool isDragging3D = false, isPanningScan = false;
+        private Point dragStartPt, lastScanPanPt;
         private System.Windows.Forms.Timer uiTimer;
         private volatile bool scanStopRequested = false;
         private volatile bool isScanning = false;
@@ -3660,11 +3661,25 @@ namespace NcStudioProbeGen
             pnlScanPlot.BackColor = Color.FromArgb(16, 20, 27);
             pnlScanPlot.BorderStyle = BorderStyle.FixedSingle;
             pnlScanPlot.Paint += PnlScanPlot_Paint;
+            pnlScanPlot.MouseEnter += delegate { if (!pnlScanPlot.Focused) pnlScanPlot.Focus(); };
+            pnlScanPlot.MouseWheel += delegate(object s, MouseEventArgs me) {
+                double factor = (me.Delta > 0) ? 1.15 : (1.0 / 1.15);
+                scanZoom *= factor;
+                if (scanZoom < 0.2) scanZoom = 0.2;
+                if (scanZoom > 25.0) scanZoom = 25.0;
+                pnlScanPlot.Invalidate();
+            };
             pnlScanPlot.MouseDown += delegate(object s, MouseEventArgs me) {
+                if (!pnlScanPlot.Focused) pnlScanPlot.Focus();
                 if (cbViewMode.SelectedIndex == 1 && me.Button == MouseButtons.Left)
                 {
                     isDragging3D = true;
                     dragStartPt = me.Location;
+                }
+                else if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle)
+                {
+                    isPanningScan = true;
+                    lastScanPanPt = me.Location;
                 }
             };
             pnlScanPlot.MouseMove += delegate(object s, MouseEventArgs me) {
@@ -3677,8 +3692,20 @@ namespace NcStudioProbeGen
                     dragStartPt = me.Location;
                     pnlScanPlot.Invalidate();
                 }
+                else if (isPanningScan)
+                {
+                    scanPanX += (me.X - lastScanPanPt.X);
+                    scanPanY += (me.Y - lastScanPanPt.Y);
+                    lastScanPanPt = me.Location;
+                    pnlScanPlot.Invalidate();
+                }
             };
-            pnlScanPlot.MouseUp += delegate { isDragging3D = false; };
+            pnlScanPlot.MouseUp += delegate { isDragging3D = false; isPanningScan = false; };
+            pnlScanPlot.MouseDoubleClick += delegate {
+                scanZoom = 1.0; scanPanX = 0.0; scanPanY = 0.0;
+                viewYaw = -0.65; viewPitch = 0.50;
+                pnlScanPlot.Invalidate();
+            };
             this.Controls.Add(pnlScanPlot);
 
             // === Bottom Bar ===
@@ -4533,7 +4560,7 @@ namespace NcStudioProbeGen
                     double zMul = (chkZExag != null && chkZExag.Checked) ? 3.0 : 1.0;
 
                     double maxDim = Math.Max(Math.Max(spanX, spanY), Math.Max(4.0, dZ * zMul));
-                    double scale = Math.Min(W - 60, H - 70) / (maxDim * 1.3);
+                    double scale = (Math.Min(W - 60, H - 70) / (maxDim * 1.3)) * scanZoom;
                     double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw);
                     double cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
 
@@ -4662,7 +4689,7 @@ namespace NcStudioProbeGen
                     }
 
                     g.DrawString(string.Format(CultureInfo.InvariantCulture,
-                        "3D Сборка ({0} эл.) — тяните мышью | dZ={1:0.00}", features.Count, dZ),
+                        "3D Сборка ({0} эл.) | Колесо=зум ПКМ=сдвиг 2xклик=сброс | dZ={1:0.00}", features.Count, dZ),
                         fSmall, Brushes.LightSkyBlue, 8, H - 18);
                     return;
                 }
@@ -4671,9 +4698,11 @@ namespace NcStudioProbeGen
                 int padL = 28, padR = 28, padT = 26, padB = (viewMode == 2) ? 48 : 26;
                 double plotW = Math.Max(20, W - padL - padR);
                 double plotH = Math.Max(20, H - padT - padB);
-                double scale2D = Math.Min(plotW / spanX, plotH / spanY);
-                double ox = padL + (plotW - spanX * scale2D) * 0.5 - minX * scale2D;
-                double oy = padT + (plotH - spanY * scale2D) * 0.5 + maxY * scale2D;
+                double scale2D = Math.Min(plotW / spanX, plotH / spanY) * scanZoom;
+                double bCx2 = (minX + maxX) * 0.5;
+                double bCy2 = (minY + maxY) * 0.5;
+                double ox = padL + plotW * 0.5 - bCx2 * scale2D + scanPanX;
+                double oy = padT + plotH * 0.5 + bCy2 * scale2D + scanPanY;
 
                 float xZero = (float)ox, yZero = (float)oy;
                 using (Pen axPen = new Pen(Color.FromArgb(45, 60, 82), 1F))
@@ -4813,7 +4842,7 @@ namespace NcStudioProbeGen
             double rx = x * cyaw - y * syaw;
             double ry = x * syaw + y * cyaw;
             double rz = z * cp + ry * sp;
-            return new PointF((float)(W * 0.5 + rx * scale), (float)(H * 0.5 - rz * scale));
+            return new PointF((float)(W * 0.5 + scanPanX + rx * scale), (float)(H * 0.5 + scanPanY - rz * scale));
         }
 
         private void BtnDelete_Click(object sender, EventArgs e)
@@ -4972,8 +5001,9 @@ namespace NcStudioProbeGen
         private Label lblProbeHint;
         private CheckBox chkMill3D;
         private double millYaw = -0.65, millPitch = 0.62;
-        private bool isDraggingMill3D = false;
-        private Point lastMillDragPt;
+        private double millZoom = 1.0, millPanX = 0.0, millPanY = 0.0;
+        private bool isDraggingMill3D = false, isPanningMill = false;
+        private Point lastMillDragPt, lastMillPanPt;
         private double trackZ = 0.0;
         private bool isMillProbing = false;
         private volatile bool millStopRequested = false;
@@ -5436,11 +5466,25 @@ namespace NcStudioProbeGen
             pnlToolpath.BackColor = Color.FromArgb(16, 20, 27);
             pnlToolpath.BorderStyle = BorderStyle.FixedSingle;
             pnlToolpath.Paint += PnlToolpath_Paint;
+            pnlToolpath.MouseEnter += delegate { if (!pnlToolpath.Focused) pnlToolpath.Focus(); };
+            pnlToolpath.MouseWheel += delegate(object s, MouseEventArgs me) {
+                double factor = (me.Delta > 0) ? 1.15 : (1.0 / 1.15);
+                millZoom *= factor;
+                if (millZoom < 0.2) millZoom = 0.2;
+                if (millZoom > 25.0) millZoom = 25.0;
+                pnlToolpath.Invalidate();
+            };
             pnlToolpath.MouseDown += delegate(object s, MouseEventArgs me) {
+                if (!pnlToolpath.Focused) pnlToolpath.Focus();
                 if (chkMill3D != null && chkMill3D.Checked && me.Button == MouseButtons.Left)
                 {
                     isDraggingMill3D = true;
                     lastMillDragPt = me.Location;
+                }
+                else if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle)
+                {
+                    isPanningMill = true;
+                    lastMillPanPt = me.Location;
                 }
             };
             pnlToolpath.MouseMove += delegate(object s, MouseEventArgs me) {
@@ -5453,8 +5497,20 @@ namespace NcStudioProbeGen
                     lastMillDragPt = me.Location;
                     pnlToolpath.Invalidate();
                 }
+                else if (isPanningMill)
+                {
+                    millPanX += (me.X - lastMillPanPt.X);
+                    millPanY += (me.Y - lastMillPanPt.Y);
+                    lastMillPanPt = me.Location;
+                    pnlToolpath.Invalidate();
+                }
             };
-            pnlToolpath.MouseUp += delegate { isDraggingMill3D = false; };
+            pnlToolpath.MouseUp += delegate { isDraggingMill3D = false; isPanningMill = false; };
+            pnlToolpath.MouseDoubleClick += delegate {
+                millZoom = 1.0; millPanX = 0.0; millPanY = 0.0;
+                millYaw = -0.65; millPitch = 0.62;
+                pnlToolpath.Invalidate();
+            };
             this.Controls.Add(pnlToolpath);
 
             chkMill3D = new CheckBox();
@@ -7251,7 +7307,9 @@ namespace NcStudioProbeGen
                 }
                 double mCx = (bMinX + bMaxX) * 0.5, mCy = (bMinY + bMaxY) * 0.5, mCz = (bMinZ + bMaxZ) * 0.5;
                 double maxD = Math.Max(Math.Max(10.0, bMaxX - bMinX), Math.Max(bMaxY - bMinY, (bMaxZ - bMinZ) * 2.0));
-                double mScale = Math.Min(W - 60, H - 64) / (maxD * 1.25);
+                double mScale = (Math.Min(W - 60, H - 64) / (maxD * 1.25)) * millZoom;
+                double mOx = W * 0.5 + millPanX;
+                double mOy = H * 0.5 + millPanY;
                 double cyaw = Math.Cos(millYaw), syaw = Math.Sin(millYaw), cp = Math.Cos(millPitch), sp = Math.Sin(millPitch);
 
                 using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
@@ -7272,15 +7330,15 @@ namespace NcStudioProbeGen
                             double x2 = s.X2 - mCx, y2 = s.Y2 - mCy, z2 = (s.Z2 - mCz) * 1.5;
                             double rx1 = x1 * cyaw - y1 * syaw, ry1 = x1 * syaw + y1 * cyaw, rz1 = z1 * cp + ry1 * sp;
                             double rx2 = x2 * cyaw - y2 * syaw, ry2 = x2 * syaw + y2 * cyaw, rz2 = z2 * cp + ry2 * sp;
-                            g.DrawLine(pn, (float)(W * 0.5 + rx1 * mScale), (float)(H * 0.5 - rz1 * mScale),
-                                           (float)(W * 0.5 + rx2 * mScale), (float)(H * 0.5 - rz2 * mScale));
+                            g.DrawLine(pn, (float)(mOx + rx1 * mScale), (float)(mOy - rz1 * mScale),
+                                           (float)(mOx + rx2 * mScale), (float)(mOy - rz2 * mScale));
                         }
                     }
                 }
                 // 3D origin cross
                 double ox0 = -mCx, oy0 = -mCy, oz0 = -mCz * 1.5;
                 double orx = ox0 * cyaw - oy0 * syaw, ory = ox0 * syaw + oy0 * cyaw, orz = oz0 * cp + ory * sp;
-                float sx0 = (float)(W * 0.5 + orx * mScale), sy0 = (float)(H * 0.5 - orz * mScale);
+                float sx0 = (float)(mOx + orx * mScale), sy0 = (float)(mOy - orz * mScale);
                 using (Pen zp = new Pen(Color.Gold, 2F))
                 {
                     g.DrawLine(zp, sx0 - 7, sy0, sx0 + 7, sy0);
@@ -7296,14 +7354,14 @@ namespace NcStudioProbeGen
                             ScanPoint pt = millProbePoints[i];
                             double px = pt.X - mCx, py = pt.Y - mCy, pz = (pt.Z - mCz) * 1.5;
                             double prx = px * cyaw - py * syaw, pry = px * syaw + py * cyaw, prz = pz * cp + pry * sp;
-                            float psx = (float)(W * 0.5 + prx * mScale), psy = (float)(H * 0.5 - prz * mScale);
+                            float psx = (float)(mOx + prx * mScale), psy = (float)(mOy - prz * mScale);
                             g.FillEllipse(bPt, psx - 4, psy - 4, 8, 8);
                             g.DrawEllipse(Pens.White, psx - 4, psy - 4, 8, 8);
                         }
                     }
                 }
                 using (Font fLeg = new Font("Segoe UI", 7.8F))
-                    g.DrawString("3D (тяните мышью) | Синий=деталь | Бирюзовый=рез | Жёлтый=заход/рампа | Пунктир=холостой", fLeg, Brushes.LightSlateGray, 8, H - 17);
+                    g.DrawString("3D: ЛКМ=вращ. | Колесо=зум | ПКМ=сдвиг | 2×клик=сброс", fLeg, Brushes.LightSlateGray, 8, H - 17);
                 return;
             }
 
@@ -7332,9 +7390,11 @@ namespace NcStudioProbeGen
             double spanX = Math.Max(5.0, maxX - minX);
             double spanY = Math.Max(5.0, maxY - minY);
             int pad = 28;
-            double scale = Math.Min((W - pad * 2) / spanX, (H - pad * 2 - 14) / spanY);
-            double ox = pad + ((W - pad * 2) - spanX * scale) * 0.5 - minX * scale;
-            double oy = pad + ((H - pad * 2 - 14) - spanY * scale) * 0.5 + maxY * scale;
+            double scale = Math.Min((W - pad * 2) / spanX, (H - pad * 2 - 14) / spanY) * millZoom;
+            double mCx2 = (minX + maxX) * 0.5;
+            double mCy2 = (minY + maxY) * 0.5;
+            double ox = pad + (W - pad * 2) * 0.5 - mCx2 * scale + millPanX;
+            double oy = pad + (H - pad * 2 - 14) * 0.5 + mCy2 * scale + millPanY;
 
             float x0s = (float)ox, y0s = (float)oy;
             using (Pen axPen = new Pen(Color.FromArgb(45, 58, 76), 1F))

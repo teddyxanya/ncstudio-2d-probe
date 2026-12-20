@@ -371,9 +371,13 @@ namespace NcStudioProbeGen
 
         private void InitUI()
         {
-            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v5.0.0";
+            this.Text = "NcStudio 5.5.60 — 3D-Щуп • КИМ • CAM  v5.0.1";
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            fullSize = new Size(
+                Math.Min(1180, Math.Max(980, wa.Width - 16)),
+                Math.Min(750, Math.Max(600, wa.Height - 16)));
             this.Size = fullSize;
-            this.MinimumSize = new Size(1120, 680);
+            this.MinimumSize = new Size(980, 600);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.KeyPreview = true;
             this.KeyDown += MainForm_KeyDown;
@@ -411,33 +415,33 @@ namespace NcStudioProbeGen
 
             Panel pnlTabsHost = new Panel();
             pnlTabsHost.Dock = DockStyle.Left;
-            pnlTabsHost.Width = 408;
+            pnlTabsHost.Width = 368;
             pnlTabsHost.BackColor = Color.FromArgb(17, 21, 28);
 
-            btnTabProbe = MakeTabBtn("1. 3D-Щуп", 0, 118);
+            btnTabProbe = MakeTabBtn("1. 3D-Щуп", 0, 104);
             btnTabProbe.Click += delegate { SwitchTab(0); };
-            indTabProbe = MakeTabIndicator(0, 118);
+            indTabProbe = MakeTabIndicator(0, 104);
 
-            btnTabCmm = MakeTabBtn("2. КИМ / 3D-Обмер", 118, 158);
+            btnTabCmm = MakeTabBtn("2. КИМ / Обмер", 104, 138);
             btnTabCmm.Click += delegate { SwitchTab(1); };
-            indTabCmm = MakeTabIndicator(118, 158);
+            indTabCmm = MakeTabIndicator(104, 138);
 
-            btnTabMill = MakeTabBtn("3. Фрезеровка", 276, 132);
+            btnTabMill = MakeTabBtn("3. Фрезеровка", 242, 126);
             btnTabMill.Click += delegate { SwitchTab(2); };
-            indTabMill = MakeTabIndicator(276, 132);
+            indTabMill = MakeTabIndicator(242, 126);
 
             pnlTabsHost.Controls.AddRange(new Control[] { btnTabProbe, indTabProbe, btnTabCmm, indTabCmm, btnTabMill, indTabMill });
 
             // Right System Pills + Live Probe LED
             pnlRightPills = new Panel();
             pnlRightPills.Dock = DockStyle.Right;
-            pnlRightPills.Width = 414;
+            pnlRightPills.Width = 382;
             pnlRightPills.BackColor = Color.FromArgb(17, 21, 28);
 
             btnProbeLed = new Button();
             btnProbeLed.Text = "○ ЩУП: ---";
             btnProbeLed.Location = new Point(4, 10);
-            btnProbeLed.Size = new Size(116, 30);
+            btnProbeLed.Size = new Size(108, 30);
             btnProbeLed.BackColor = Color.FromArgb(30, 36, 48);
             btnProbeLed.ForeColor = Color.FromArgb(160, 175, 198);
             btnProbeLed.FlatStyle = FlatStyle.Flat;
@@ -451,8 +455,8 @@ namespace NcStudioProbeGen
 
             btnBridgePill = new Button();
             btnBridgePill.Text = "○ Подкл. DLL";
-            btnBridgePill.Location = new Point(124, 10);
-            btnBridgePill.Size = new Size(126, 30);
+            btnBridgePill.Location = new Point(115, 10);
+            btnBridgePill.Size = new Size(118, 30);
             btnBridgePill.BackColor = Color.FromArgb(36, 44, 58);
             btnBridgePill.ForeColor = Color.FromArgb(200, 212, 232);
             btnBridgePill.FlatStyle = FlatStyle.Flat;
@@ -463,8 +467,8 @@ namespace NcStudioProbeGen
 
             btnSimBarToggle = new Button();
             btnSimBarToggle.Text = "SIM";
-            btnSimBarToggle.Location = new Point(254, 10);
-            btnSimBarToggle.Size = new Size(46, 30);
+            btnSimBarToggle.Location = new Point(236, 10);
+            btnSimBarToggle.Size = new Size(42, 30);
             btnSimBarToggle.BackColor = Color.FromArgb(36, 44, 58);
             btnSimBarToggle.ForeColor = Color.FromArgb(255, 209, 102);
             btnSimBarToggle.FlatStyle = FlatStyle.Flat;
@@ -478,8 +482,8 @@ namespace NcStudioProbeGen
 
             btnMiniToggle = new Button();
             btnMiniToggle.Text = "Мини";
-            btnMiniToggle.Location = new Point(304, 10);
-            btnMiniToggle.Size = new Size(50, 30);
+            btnMiniToggle.Location = new Point(281, 10);
+            btnMiniToggle.Size = new Size(46, 30);
             btnMiniToggle.BackColor = Color.FromArgb(36, 44, 58);
             btnMiniToggle.ForeColor = Color.FromArgb(215, 226, 245);
             btnMiniToggle.FlatStyle = FlatStyle.Flat;
@@ -490,8 +494,8 @@ namespace NcStudioProbeGen
 
             btnTopMostToggle = new Button();
             btnTopMostToggle.Text = "Поверх";
-            btnTopMostToggle.Location = new Point(358, 10);
-            btnTopMostToggle.Size = new Size(52, 30);
+            btnTopMostToggle.Location = new Point(330, 10);
+            btnTopMostToggle.Size = new Size(48, 30);
             btnTopMostToggle.BackColor = Color.FromArgb(36, 44, 58);
             btnTopMostToggle.ForeColor = Color.FromArgb(190, 202, 222);
             btnTopMostToggle.FlatStyle = FlatStyle.Flat;
@@ -532,6 +536,24 @@ namespace NcStudioProbeGen
             lblWcsBadge.Font = new Font("Consolas", 8.5F, FontStyle.Bold);
             lblWcsBadge.TextAlign = ContentAlignment.MiddleCenter;
             lblWcsBadge.Margin = new Padding(0);
+            lblWcsBadge.Cursor = Cursors.Hand;
+            lblWcsBadge.Click += delegate {
+                bool shift = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+                if (!shift && MessageBox.Show("Обнулить сразу обе рабочие оси X = 0.000 и Y = 0.000 в NcStudio?",
+                    "Обнуление X0 Y0", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+                string err;
+                if (ZeroCurrentAxis(3, out err))
+                {
+                    SetLiveActivity("● Оси X и Y обнулены (X0 Y0)", Color.FromArgb(126, 231, 135));
+                    StartBridgePollAsync();
+                }
+                else
+                {
+                    MessageBox.Show(err, "Обнуление X0 Y0", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+            mainTip.SetToolTip(lblWcsBadge, "Клик — обнулить сразу X=0 и Y=0 в текущей СК (Shift+клик — без вопроса).");
             tlpDro.Controls.Add(lblWcsBadge, 0, 0);
 
             tlpDro.Controls.Add(MakeDroCell("X", Color.FromArgb(248, 113, 113), 1, out lblDroX), 1, 0);
@@ -584,11 +606,11 @@ namespace NcStudioProbeGen
             lblFeedLive.TextAlign = ContentAlignment.MiddleCenter;
             lblFeedLive.BackColor = Color.FromArgb(24, 29, 38);
 
-            Button bPause = MakeQuickCtrlBtn("⏸", 134, 28, Color.FromArgb(52, 60, 76), "Пауза (PAUSE)");
-            bPause.Click += delegate { SendQuickKernelCmd("PAUSE", "⏸ Пауза отправлена", Color.FromArgb(255, 209, 102)); };
+            Button bPause = MakeQuickCtrlBtn("||", 134, 30, Color.FromArgb(52, 60, 76), "Пауза (PAUSE)");
+            bPause.Click += delegate { SendQuickKernelCmd("PAUSE", "|| Пауза отправлена", Color.FromArgb(255, 209, 102)); };
 
-            Button bResume = MakeQuickCtrlBtn("▶", 164, 28, Color.FromArgb(35, 118, 62), "Продолжить (RESUME)");
-            bResume.Click += delegate { SendQuickKernelCmd("RESUME", "▶ Продолжение отправлено", Color.FromArgb(126, 231, 135)); };
+            Button bResume = MakeQuickCtrlBtn("►", 166, 28, Color.FromArgb(35, 118, 62), "Продолжить (RESUME)");
+            bResume.Click += delegate { SendQuickKernelCmd("RESUME", "► Продолжение отправлено", Color.FromArgb(126, 231, 135)); };
 
             Button bF25 = MakeQuickCtrlBtn("25%", 198, 36, Color.FromArgb(40, 48, 64), "Подача 25%");
             bF25.Click += delegate { SendQuickKernelCmd("FEEDOVR 25", "Подача: 25%", Color.FromArgb(140, 200, 255)); };
@@ -599,7 +621,7 @@ namespace NcStudioProbeGen
             Button bF100 = MakeQuickCtrlBtn("100%", 274, 42, Color.FromArgb(40, 48, 64), "Подача 100%");
             bF100.Click += delegate { SendQuickKernelCmd("FEEDOVR 100", "Подача: 100%", Color.FromArgb(126, 231, 135)); };
 
-            Button bHome = MakeQuickCtrlBtn("⌂ X0Y0", 322, 62, Color.FromArgb(36, 72, 118), "Поднять Z на безопасную высоту и переехать в X0 Y0");
+            Button bHome = MakeQuickCtrlBtn("В X0Y0", 322, 62, Color.FromArgb(36, 72, 118), "Поднять Z на безопасную высоту и переехать в X0 Y0");
             bHome.Click += BtnQuickHomeXY_Click;
 
             Button bEStop = MakeQuickCtrlBtn("■ СТОП", 388, 76, Color.FromArgb(196, 38, 38), "Аварийный СТОП станка (F12)");
@@ -801,7 +823,7 @@ namespace NcStudioProbeGen
             bMiniLoad.Click += BtnLoadNc_Click;
 
             Button bMiniRun = new Button();
-            bMiniRun.Text = "▶ Пуск (DLL)";
+            bMiniRun.Text = "► Пуск (DLL)";
             bMiniRun.Location = new Point(8, 38);
             bMiniRun.Size = new Size(160, 26);
             bMiniRun.BackColor = Color.FromArgb(35, 134, 54);
@@ -1031,7 +1053,7 @@ namespace NcStudioProbeGen
             btnLoadNc.Click += BtnLoadNc_Click;
 
             Button btnRunDll = new Button();
-            btnRunDll.Text = "▶ Пуск (DLL)";
+            btnRunDll.Text = "► Пуск (DLL)";
             btnRunDll.Location = new Point(12, 56);
             btnRunDll.Size = new Size(256, 32);
             btnRunDll.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -1141,7 +1163,7 @@ namespace NcStudioProbeGen
                     "Обнуление " + axisName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     return;
                 string err;
-                if (SetWorkZeroAt(axisMask, 0.0, 0.0, 0.0, out err))
+                if (ZeroCurrentAxis(axisMask, out err))
                 {
                     SetLiveActivity("● Ось " + axisName + " обнулена (0.000)", Color.FromArgb(126, 231, 135));
                     StartBridgePollAsync();
@@ -1188,7 +1210,7 @@ namespace NcStudioProbeGen
                     if (r != null && r.StartsWith("OK"))
                         SetLiveActivity(okMsg, col);
                     else
-                        SetLiveActivity("⚠ " + cmd + ": " + (r ?? "нет связи с DLL"), Color.FromArgb(255, 110, 110));
+                        SetLiveActivity("[!] " + cmd + ": " + (r ?? "нет связи с DLL"), Color.FromArgb(255, 110, 110));
                 });
             });
         }
@@ -1203,7 +1225,7 @@ namespace NcStudioProbeGen
             string code = string.Format(CultureInfo.InvariantCulture,
                 "G90\nG00 Z{0:0.###}\nG00 X0 Y0\nM30\n", safeZ);
             string esc = code.Replace("\n", "\\n");
-            SendQuickKernelCmd("RUN " + esc, "▶ Переезд в X0 Y0...", Color.FromArgb(140, 200, 255));
+            SendQuickKernelCmd("RUN " + esc, "► Переезд в X0 Y0...", Color.FromArgb(140, 200, 255));
         }
 
         private void BtnMiniToggle_Click(object sender, EventArgs e)
@@ -2305,6 +2327,40 @@ namespace NcStudioProbeGen
             }
         }
 
+        public bool ZeroCurrentAxis(int axisMask, out string err)
+        {
+            err = "";
+            string ping = SendPipeCmd("PING");
+            if (ping == null || !ping.StartsWith("OK PONG"))
+            {
+                err = "DLL-мост не подключен (запустите NcStudio и нажмите «Подкл. DLL»)!";
+                return false;
+            }
+            if (!ping.Contains("WCS=1"))
+            {
+                err = "Перезапустите NcStudio, чтобы подгрузить новую NcProbeBridge.dll!";
+                return false;
+            }
+            string cmd = string.Format(CultureInfo.InvariantCulture, "SETWORK {0} 0.0000 0.0000 0.0000", axisMask);
+            string resp = SendPipeCmd(cmd);
+            if (resp != null && resp.StartsWith("OK SETWORK"))
+            {
+                string st = SendPipeCmd("STATE");
+                if (st != null && st.StartsWith("OK STATE "))
+                    ParseKernelState(st);
+                if (this.InvokeRequired)
+                    SafeBeginInvoke(delegate { UpdateDroDisplay(); });
+                else
+                    UpdateDroDisplay();
+                return true;
+            }
+            if (resp != null && resp.Contains("BUSY"))
+                err = "Станок сейчас выполняет движение (BUSY). Дождитесь остановки перед обнулением оси!";
+            else
+                err = "Ошибка SETWORK: " + (resp ?? "нет ответа от DLL");
+            return false;
+        }
+
         public bool SetWorkZeroAt(int axisMask, double originX, double originY, double originZ, out string err)
         {
             err = "";
@@ -2319,6 +2375,9 @@ namespace NcStudioProbeGen
                 err = "Перезапустите NcStudio, чтобы подгрузить новую NcProbeBridge.dll!";
                 return false;
             }
+            string stBefore = SendPipeCmd("STATE");
+            if (stBefore != null && stBefore.StartsWith("OK STATE "))
+                ParseKernelState(stBefore);
             double wx, wy, wz;
             if (!TryReadWorkCoords(out wx, out wy, out wz))
             {
@@ -2331,8 +2390,21 @@ namespace NcStudioProbeGen
             string cmd = string.Format(CultureInfo.InvariantCulture,
                 "SETWORK {0} {1:0.0000} {2:0.0000} {3:0.0000}", axisMask, nx, ny, nz);
             string resp = SendPipeCmd(cmd);
-            if (resp != null && resp.StartsWith("OK SETWORK")) return true;
-            err = "Ошибка SETWORK: " + (resp ?? "нет ответа");
+            if (resp != null && resp.StartsWith("OK SETWORK"))
+            {
+                string stAfter = SendPipeCmd("STATE");
+                if (stAfter != null && stAfter.StartsWith("OK STATE "))
+                    ParseKernelState(stAfter);
+                if (this.InvokeRequired)
+                    SafeBeginInvoke(delegate { UpdateDroDisplay(); });
+                else
+                    UpdateDroDisplay();
+                return true;
+            }
+            if (resp != null && resp.Contains("BUSY"))
+                err = "Станок сейчас выполняет движение (BUSY). Дождитесь остановки перед сменой координат!";
+            else
+                err = "Ошибка SETWORK: " + (resp ?? "нет ответа");
             return false;
         }
 
@@ -2587,12 +2659,12 @@ namespace NcStudioProbeGen
                 runModeSnap = currentMode;
                 probeRunStartedAt = DateTime.UtcNow;
                 lblStatus.Text = "DLL: поиск запущен! (передано в Фрез.)";
-                SetLiveActivity("▶ 3D-Щуп (" + currentMode + "): старт, жду движения осей...", Color.FromArgb(255, 209, 102));
+                SetLiveActivity("► 3D-Щуп (" + currentMode + "): старт, жду движения осей...", Color.FromArgb(255, 209, 102));
             }
             else
             {
                 lblStatus.Text = "DLL ошибка: " + ExplainRunError(resp);
-                SetLiveActivity("⚠ 3D-Щуп: ошибка запуска — " + ExplainRunError(resp), Color.FromArgb(255, 110, 110));
+                SetLiveActivity("[!] 3D-Щуп: ошибка запуска — " + ExplainRunError(resp), Color.FromArgb(255, 110, 110));
             }
             RefreshBridgeStatusQuiet();
         }
@@ -3088,7 +3160,7 @@ namespace NcStudioProbeGen
                                              : "быстрый поиск";
                                 Color col = (phase == "переезд") ? Color.FromArgb(140, 200, 255) : Color.FromArgb(255, 209, 102);
                                 string newTxt = string.Format(CultureInfo.InvariantCulture,
-                                    "▶ 3D-Щуп: {0} {1} (~{2:0} мм/мин)", phase, dir, speedDisp);
+                                    "► 3D-Щуп: {0} {1} (~{2:0} мм/мин)", phase, dir, speedDisp);
                                 if (lblLiveActivity != null && lblLiveActivity.Text != newTxt)
                                     SetLiveActivity(newTxt, col);
                             }
@@ -3706,12 +3778,67 @@ namespace NcStudioProbeGen
             millForm.LoadFeatureFromScan(featureId);
         }
 
+        public void RunUiSelfTest()
+        {
+            SwitchTab(1);
+            Application.DoEvents();
+            SwitchTab(2);
+            Application.DoEvents();
+            if (millForm != null) millForm.RunMillSelfTest();
+            SwitchTab(0);
+            Application.DoEvents();
+            BtnMiniToggle_Click(this, EventArgs.Empty);
+            Application.DoEvents();
+            BtnMiniToggle_Click(this, EventArgs.Empty);
+            Application.DoEvents();
+            this.Size = new Size(980, 600);
+            Application.DoEvents();
+            this.Size = fullSize;
+            Application.DoEvents();
+        }
+
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            bool selfTest = false;
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (string.Equals(args[i], "--selftest-ui", StringComparison.OrdinalIgnoreCase))
+                        selfTest = true;
+                }
+            }
+            MainForm form = new MainForm();
+            if (selfTest)
+            {
+                form.Shown += delegate {
+                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+                    t.Interval = 120;
+                    t.Tick += delegate {
+                        t.Stop();
+                        t.Dispose();
+                        try
+                        {
+                            form.RunUiSelfTest();
+                            Environment.Exit(0);
+                        }
+                        catch (Exception ex)
+                        {
+                            try
+                            {
+                                File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "selftest_error.log"), ex.ToString(), Encoding.UTF8);
+                            }
+                            catch { }
+                            Environment.Exit(2);
+                        }
+                    };
+                    t.Start();
+                };
+            }
+            Application.Run(form);
         }
     }
 
@@ -4088,6 +4215,7 @@ namespace NcStudioProbeGen
         private double viewPitch = 0.50;
         private double scanZoom = 1.0, scanPanX = 0.0, scanPanY = 0.0;
         private bool isDragging3D = false, isPanningScan = false;
+        private bool scanSplitterInit = false;
         private Point dragStartPt, lastScanPanPt;
         private System.Windows.Forms.Timer uiTimer;
         private volatile bool scanStopRequested = false;
@@ -4173,7 +4301,7 @@ namespace NcStudioProbeGen
         {
             this.Text = "КИМ-обмер элементов + 2D/3D сборка детали (NcStudio 5.5.60)";
             this.Size = new Size(1160, 650);
-            this.MinimumSize = new Size(1020, 580);
+            this.MinimumSize = new Size(940, 500);
             this.StartPosition = FormStartPosition.CenterParent;
             this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 234, 240);
@@ -4193,14 +4321,19 @@ namespace NcStudioProbeGen
 
             // === SPLIT CONTAINER (Left: CMM Controls + Points + Bottom Bar | Right: VisHeader + 2D/3D/Heatmap) ===
             SplitContainer splitScan = new SplitContainer();
+            splitScan.Size = new Size(1100, 580);
             splitScan.Dock = DockStyle.Fill;
             splitScan.Orientation = Orientation.Vertical;
             splitScan.SplitterWidth = 6;
             splitScan.BackColor = Color.FromArgb(22, 26, 34);
-            splitScan.Panel1MinSize = 520;
-            splitScan.Panel2MinSize = 260;
+            splitScan.SizeChanged += delegate {
+                if (!scanSplitterInit && splitScan.Width >= 600)
+                {
+                    scanSplitterInit = true;
+                    try { splitScan.SplitterDistance = Math.Max(360, Math.Min(730, splitScan.Width - 300)); } catch { }
+                }
+            };
             this.Controls.Add(splitScan);
-            try { splitScan.SplitterDistance = 768; } catch { }
 
             // === Group 1: Feature-Based CMM + Compass Probe Pad ===
             GroupBox gbMan = new GroupBox();
@@ -4266,13 +4399,13 @@ namespace NcStudioProbeGen
             btnDirYp = MakeCompassBtn("↑ Y+", 68, 78, 58, 26, Color.FromArgb(31, 92, 168));
             btnDirYp.Click += delegate { RunDirectionalTouch("Y", 1); };
 
-            btnDirZp = MakeCompassBtn("⬆ Z+", 128, 78, 58, 26, Color.FromArgb(52, 92, 74));
+            btnDirZp = MakeCompassBtn("▲ Z+", 128, 78, 58, 26, Color.FromArgb(52, 92, 74));
             btnDirZp.Click += delegate { RunDirectionalJog("Z", 1); };
 
             btnDirXm = MakeCompassBtn("← X-", 10, 106, 56, 26, Color.FromArgb(31, 92, 168));
             btnDirXm.Click += delegate { RunDirectionalTouch("X", -1); };
 
-            btnDirZm = MakeCompassBtn("⬇ Z-", 68, 106, 58, 26, Color.FromArgb(148, 86, 24));
+            btnDirZm = MakeCompassBtn("▼ Z-", 68, 106, 58, 26, Color.FromArgb(148, 86, 24));
             btnDirZm.Click += delegate { RunDirectionalTouch("Z", -1); };
 
             btnDirXp = MakeCompassBtn("X+ →", 128, 106, 58, 26, Color.FromArgb(31, 92, 168));
@@ -5003,7 +5136,7 @@ namespace NcStudioProbeGen
                         string dTag = ax + (dr > 0 ? "+" : "-");
                         SafeBeginInvoke(delegate {
                             lblDelta.Text = "Авто 4т.: " + (k + 1) + "/4 (" + dTag + ")...";
-                            main.SetLiveActivity("▶ КИМ: Авто 4т. " + (k + 1) + "/4 — ПОИСК " + dTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
+                            main.SetLiveActivity("► КИМ: Авто 4т. " + (k + 1) + "/4 — ПОИСК " + dTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
                         });
 
                         string gTouch = main.BuildSingleTouchAxisCode(pp, ax, dr);
@@ -5053,7 +5186,7 @@ namespace NcStudioProbeGen
                         if (hadError)
                         {
                             lblDelta.Text = errText;
-                            main.SetLiveActivity("⚠ КИМ: " + errText, Color.FromArgb(255, 110, 110));
+                            main.SetLiveActivity("[!] КИМ: " + errText, Color.FromArgb(255, 110, 110));
                             return;
                         }
                         MeasuredFeature doneF = GetActiveFeature();
@@ -5103,7 +5236,7 @@ namespace NcStudioProbeGen
             scanStopRequested = false;
             SetCompassEnabled(false);
             lblDelta.Text = "Переезд " + tag + "...";
-            main.SetLiveActivity("▶ КИМ: переезд " + tag + " (G01)...", Color.FromArgb(140, 200, 255));
+            main.SetLiveActivity("► КИМ: переезд " + tag + " (G01)...", Color.FromArgb(140, 200, 255));
             Thread th = new Thread(delegate() {
                 string err = "";
                 try
@@ -5111,7 +5244,7 @@ namespace NcStudioProbeGen
                     bool ok = RunAndWaitIdle(main.BuildJogMoveCode(pp, axis, rel), false, out err);
                     SafeBeginInvoke(delegate {
                         lblDelta.Text = ok ? ("Готово: " + tag) : err;
-                        main.SetLiveActivity(ok ? ("● КИМ: переезд " + tag + " готов") : ("⚠ КИМ: " + err), ok ? Color.FromArgb(126, 231, 135) : Color.FromArgb(255, 110, 110));
+                        main.SetLiveActivity(ok ? ("● КИМ: переезд " + tag + " готов") : ("[!] КИМ: " + err), ok ? Color.FromArgb(126, 231, 135) : Color.FromArgb(255, 110, 110));
                     });
                 }
                 finally
@@ -5160,7 +5293,7 @@ namespace NcStudioProbeGen
             scanStopRequested = false;
             SetCompassEnabled(false);
             lblDelta.Text = "Еду " + dirTag + " до касания...";
-            main.SetLiveActivity("▶ КИМ: ПОИСК " + dirTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
+            main.SetLiveActivity("► КИМ: ПОИСК " + dirTag + " (жду датчик!)", Color.FromArgb(255, 209, 102));
 
             Thread th = new Thread(delegate() {
                 string err = "";
@@ -5199,7 +5332,7 @@ namespace NcStudioProbeGen
                         string showErr = err;
                         SafeBeginInvoke(delegate {
                             lblDelta.Text = showErr;
-                            main.SetLiveActivity("⚠ КИМ: " + showErr, Color.FromArgb(255, 110, 110));
+                            main.SetLiveActivity("[!] КИМ: " + showErr, Color.FromArgb(255, 110, 110));
                         });
                     }
                 }
@@ -5284,7 +5417,7 @@ namespace NcStudioProbeGen
                             int curIdx = done + 1;
                             SafeBeginInvoke(delegate {
                                 lblProgress.Text = "Точка " + curIdx + " / " + total;
-                                main.SetLiveActivity("▶ КИМ: Сетка Z " + curIdx + "/" + total + " (жду датчик!)", Color.FromArgb(255, 209, 102));
+                                main.SetLiveActivity("► КИМ: Сетка Z " + curIdx + "/" + total + " (жду датчик!)", Color.FromArgb(255, 209, 102));
                             });
 
                             string gProbe = main.BuildSingleTouchZCode(pp, tx, ty, true);
@@ -5324,7 +5457,7 @@ namespace NcStudioProbeGen
                         else if (finErr.Length > 0)
                         {
                             lblProgress.Text = "Сбой на " + done + "/" + total + ": " + finErr;
-                            main.SetLiveActivity("⚠ КИМ: Сетка Z сбой — " + finErr, Color.FromArgb(255, 110, 110));
+                            main.SetLiveActivity("[!] КИМ: Сетка Z сбой — " + finErr, Color.FromArgb(255, 110, 110));
                         }
                         else
                         {
@@ -6002,6 +6135,7 @@ namespace NcStudioProbeGen
         private List<MeasuredFeature> cachedFeatures = new List<MeasuredFeature>();
         private int selectedContourFeatureId = -1;
         private bool suppressMillRegen = false;
+        private bool millSplitterInit = false;
 
         public MillForm(MainForm owner)
         {
@@ -6027,6 +6161,24 @@ namespace NcStudioProbeGen
         public void RequestStop()
         {
             millStopRequested = true;
+        }
+
+        public void RunMillSelfTest()
+        {
+            for (int op = 0; op < cbOp.Items.Count; op++)
+            {
+                cbOp.SelectedIndex = op;
+                Application.DoEvents();
+            }
+            cbOp.SelectedIndex = 0;
+            for (int g = 0; g < cbChGeom.Items.Count; g++)
+            {
+                cbChGeom.SelectedIndex = g;
+                Application.DoEvents();
+            }
+            cbChGeom.SelectedIndex = 0;
+            RegenerateMillCode();
+            Application.DoEvents();
         }
 
         public void StopAndDispose()
@@ -6141,7 +6293,7 @@ namespace NcStudioProbeGen
             pnlLeft.Controls.Add(gbSource);
 
             btnQuickProbe = new Button();
-            btnQuickProbe.Text = "⚡ Замерить щупом";
+            btnQuickProbe.Text = "► Замерить щупом";
             btnQuickProbe.Location = new Point(8, 18);
             btnQuickProbe.Size = new Size(154, 26);
             btnQuickProbe.BackColor = Color.FromArgb(35, 134, 54);
@@ -6330,7 +6482,7 @@ namespace NcStudioProbeGen
             pnlOpChamfer.Controls.Add(clbCmmTargets);
 
             btnRefreshCmmTargets = new Button();
-            btnRefreshCmmTargets.Text = "↻ Обновить список элементов из КИМ";
+            btnRefreshCmmTargets.Text = "Обновить список элементов из КИМ";
             btnRefreshCmmTargets.Location = new Point(8, 122);
             btnRefreshCmmTargets.Size = new Size(290, 22);
             btnRefreshCmmTargets.BackColor = Color.FromArgb(46, 98, 72);
@@ -6532,14 +6684,19 @@ namespace NcStudioProbeGen
             pnlRightHost.BringToFront();
 
             splitMill = new SplitContainer();
+            splitMill.Size = new Size(760, 580);
             splitMill.Dock = DockStyle.Fill;
             splitMill.Orientation = Orientation.Horizontal;
             splitMill.SplitterWidth = 6;
             splitMill.BackColor = Color.FromArgb(22, 26, 34);
-            splitMill.Panel1MinSize = 150;
-            splitMill.Panel2MinSize = 160;
+            splitMill.SizeChanged += delegate {
+                if (!millSplitterInit && splitMill.Height >= 320)
+                {
+                    millSplitterInit = true;
+                    try { splitMill.SplitterDistance = Math.Max(150, Math.Min(300, (int)(splitMill.Height * 0.50))); } catch { }
+                }
+            };
             pnlRightHost.Controls.Add(splitMill);
-            try { splitMill.SplitterDistance = 320; } catch { }
 
             // Panel 1: VisHeader (with 1:1 and 3D checkbox) + Toolpath Canvas
             Panel pnlMillVisHeader = new Panel();
@@ -6660,7 +6817,7 @@ namespace NcStudioProbeGen
             Button btnOpenNc = MakeMillBtnDock("Открыть в NcStudio", Color.FromArgb(31, 92, 168));
             btnOpenNc.Click += BtnMillOpenNc_Click;
 
-            Button btnRunDll = MakeMillBtnDock("▶ Выполнить (DLL)", Color.FromArgb(148, 86, 24));
+            Button btnRunDll = MakeMillBtnDock("► Выполнить (DLL)", Color.FromArgb(148, 86, 24));
             btnRunDll.Click += BtnMillRunDll_Click;
 
             Button btnStopDll = MakeMillBtnDock("■ СТОП", Color.FromArgb(196, 40, 40));
@@ -6801,7 +6958,7 @@ namespace NcStudioProbeGen
             }
             else
             {
-                btnQuickProbe.Text = "⚡ Замерить щупом";
+                btnQuickProbe.Text = "► Замерить щупом";
                 btnQuickProbe.BackColor = Color.FromArgb(35, 134, 54);
                 btnQuickProbe.Enabled = true;
             }
@@ -7648,7 +7805,7 @@ namespace NcStudioProbeGen
                 }
                 int estSec = (int)Math.Round(estMin * 60.0);
                 string timeStr = (estSec >= 60) ? ((estSec / 60) + "м" + (estSec % 60).ToString("00") + "с") : (estSec + "с");
-                string warn = (rpm <= 0) ? " | ⚠S=0" : "";
+                string warn = (rpm <= 0) ? " | [!]S=0" : "";
                 lblCodeStats.Text = string.Format(CultureInfo.InvariantCulture,
                     "{0} стр. | {1:0.0} КБ | {2:0.0} мм | ~{3}{4}", lines, kb, cutLen, timeStr, warn);
                 lblCodeStats.ForeColor = (rpm <= 0) ? Color.FromArgb(255, 195, 85) : Color.FromArgb(165, 188, 220);
@@ -9033,7 +9190,7 @@ namespace NcStudioProbeGen
                 return;
             }
             lblMillStatus.Text = (resp != null && resp.StartsWith("OK")) ? "DLL: фрезеровка запущена!" : ("DLL ошибка: " + main.ExplainRunError(resp));
-            main.SetLiveActivity((resp != null && resp.StartsWith("OK")) ? "▶ Фрезеровка запущена (DLL)..." : ("⚠ Фрезеровка: " + main.ExplainRunError(resp)),
+            main.SetLiveActivity((resp != null && resp.StartsWith("OK")) ? "► Фрезеровка запущена (DLL)..." : ("[!] Фрезеровка: " + main.ExplainRunError(resp)),
                 (resp != null && resp.StartsWith("OK")) ? Color.FromArgb(255, 209, 102) : Color.FromArgb(255, 110, 110));
         }
     }

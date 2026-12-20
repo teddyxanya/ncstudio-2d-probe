@@ -1,5 +1,36 @@
 # Changelog
 
+## v4.5.0 — 2026-12-20
+- **Глубокий аудит кода, потокобезопасности, математики траекторий и доработка UI/UX:**
+  - **`NcProbeBridge.cpp` / `NcProbeBridge.dll` (пересобрана x86):**
+    - Устранена race condition при выгрузке DLL (удалён `DeleteCriticalSection(&g_SimLock)` из `DLL_PROCESS_DETACH`).
+    - Исправлен `LeaveCriticalSection` в `__except` через флаг `locked`.
+    - Буфер команд и G-кода увеличен с 64 КБ до **512 КБ** (`ERR TOO_LARGE` вместо молчаливой обрезки).
+  - **`MainForm` (3D-Щуп):**
+    - Убраны фризы UI-потока: опрос DLL (`PING` / `ALARM`) переведён в `ThreadPool` с `SafeBeginInvoke`; поиск процесса `NcStudio` троттлится (1 раз в 1.25 с) с `Process.Dispose()`.
+    - `TryReadCtrlDouble` исключает ложные `0,0,0` при чтении координат (безопасный `SETWORK`).
+    - Исправлены ID наружных углов (`oc_xm_yp`..`oc_xp_ym`), убрана перезапись скрытых полей `in_xy`, добавлена защита от деления на 0 в `circ_3pt_*` и учёт `chkNoZero` в `edge_*`.
+    - `ParseD`/`ParsePosD`/`ParsePort` фильтруют `NaN`/`Infinity` и отрицательные значения с подсветкой невалидных полей; унифицирован дефолт `tbSlow = 25`.
+    - `BtnBridgeConnect_Click` переведён на `LoadLibraryW` + `Encoding.Unicode` и проверку `WaitForSingleObject` перед `VirtualFreeEx`.
+    - `SaveSettings()` вызывается при закрытии, сохраняются `currentMode` и `tbFileName` (с санитизацией пути); `LoadSettings()` использует `suppressParamUpdate`.
+    - Устранены утечки GDI+ (`PicDiagram_Paint`, кэш шрифтов `SelectMode`, `using` в `BtnCalib_Click`) и таймера `droTimer`.
+    - UI/UX: исправлены высоты панелей и `settingsFlow`, переработан мини-режим (`СТОП` закреплён внизу без скролла, статус DLL виден, возврат восстанавливает вкладку и `TopMost`), индикация `Z→XY` на диаграмме при `chkProbeZFirst`, `ToolTip` и горячая клавиша `F12` для экстренного `СТОП`.
+  - **`ScanForm` (КИМ / 3D-Обмер):**
+    - `FitCircle2D` защищён от вырожденного `det` и `NaN`/`Infinity`/аномальных диаметров; `Kind == 1` фильтрует `Z-`; `SummaryText()` вычисляет реальный `minD..maxD`.
+    - Устранены дублирование/обнуление фич `3D-Щуп`, лишние вызовы `UpdateLastScanData` и паразитный таймер `uiTimer`.
+    - Все фоновые потоки используют `SafeBeginInvoke` и потокобезопасный снимок `MainForm.ProbeParams`.
+    - Исправлены: перечитывание `startX/Y/Z` в `Авто 4т.`, инкремент `done` в `Сетке Z`, шаг `0.2 мм`, асинхронный `STOP`, блокировка кнопок во время сканирования.
+    - Экспорт CSV/XYZ/DXF обёрнут в `using` + `try/catch`; в DXF добавлены `$ACADVER AC1009`, `$INSUNITS 4` и экспорт контуров `Kind == 3`.
+    - UI/UX: подсветка выделенных точек в 2D/3D, фильтр тепловой карты по `Z-` с `LinearGradientBrush`, 3D-триада осей, кнопка сброса `1:1`, подтверждения на удаление/очистку и клавиша `Delete`.
+  - **`MillForm` (Фрезеровка):**
+    - Исправлены знаки дуг подвода/отхода в `GenerateChamfer` и `GenerateHelicalBore` (устранён разворот на 180°) и fallback при малом `rPath` в расточке.
+    - `ExecuteClosedPolyWithStrategy`: дорез первого сегмента `p0→p1` на полной глубине после рампы и ограничение `leadSize` для карманов.
+    - `GenerateFaceMill`: подъём на `safeZ` между Z-проходами и проверка `overX < toolD`.
+    - `GenerateChamfer` (мульти-фаска из КИМ): `localSafeZ` по высоте элемента и поддержка контуров `Kind == 3`; `EmitRapidZ`/`EmitCutZ` для синхронного 3D-превью.
+    - Внутренний замер щупом больше не затирает `tbBaseZ` глубиной погружения и центрируется по X перед касанием Y; `btnStopDll` ставит `millStopRequested = true` и шлёт `STOP` асинхронно.
+    - Проверка размера G-кода перед `RUN` (авто-fallback в файл при `> 480 КБ` / `ERR TOO_LARGE`).
+    - UI/UX: debounce `120 мс` при вводе параметров, строка статистики G-кода (`стр. | КБ | Рез мм | ⚠ S=0`), панорамирование ЛКМ в 2D, компактная панель кнопок действий.
+
 ## v4.4.0 — 2026-12-20
 - **Зум колесом мыши, панорамирование ПКМ и сброс двойным кликом в КИМ и Фрезеровке:**
   - В `pnlScanPlot` (2D чертёж, 3D сборка, карта Z) и `pnlToolpath` (2D и 3D траектория):

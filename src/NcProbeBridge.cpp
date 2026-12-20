@@ -44,6 +44,7 @@ static FnGetPortAlarmMessage g_GetPortAlarmMessage = NULL;
 static FnSetNcKernelHook     g_SetNcKernelHook     = NULL;
 static FnReleaseNcKernelHook g_ReleaseNcKernelHook = NULL;
 static volatile LONG         g_StopServer          = 0;
+static const size_t          MAX_CMD_BUF           = 524288;
 
 // Kernel hook state
 static bool          g_HookInstalled = false;
@@ -210,12 +211,14 @@ static int SehPing(int* outHasKernel, int* outIdle, int* outSimu, int* outSimVer
 static int SehSetSimPort(int port, int val)
 {
     if (port < 0 || port > 63) return -5;
+    bool locked = false;
     __try {
         if (!g_GetNcKernel || !g_SimulateInport) return -1;
         void* k = g_GetNcKernel();
         if (!k) return -2;
 
         EnterCriticalSection(&g_SimLock);
+        locked = true;
         if (!g_SimMasksInit) {
             unsigned __int64 pol = SehReadPolarity(k);
             // Match Ncui.dll 10007360 initialization so other ports stay idle
@@ -232,22 +235,25 @@ static int SehSetSimPort(int port, int val)
             g_SimClearMask |= bit;
         }
         g_SimulateInport(k, g_SimClearMask, g_SimSetMask);
+        locked = false;
         LeaveCriticalSection(&g_SimLock);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        LeaveCriticalSection(&g_SimLock);
+        if (locked) LeaveCriticalSection(&g_SimLock);
         return -4;
     }
 }
 
 static int SehResetSimPorts(bool toPolarity)
 {
+    bool locked = false;
     __try {
         if (!g_GetNcKernel || !g_SimulateInport) return -1;
         void* k = g_GetNcKernel();
         if (!k) return -2;
 
         EnterCriticalSection(&g_SimLock);
+        locked = true;
         if (toPolarity) {
             unsigned __int64 pol = SehReadPolarity(k);
             g_SimClearMask = ~pol;
@@ -258,10 +264,11 @@ static int SehResetSimPorts(bool toPolarity)
         }
         g_SimMasksInit = toPolarity;
         g_SimulateInport(k, g_SimClearMask, g_SimSetMask);
+        locked = false;
         LeaveCriticalSection(&g_SimLock);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        LeaveCriticalSection(&g_SimLock);
+        if (locked) LeaveCriticalSection(&g_SimLock);
         return -4;
     }
 }
@@ -487,12 +494,12 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
     }
 
     if (strncmp(cmd, "RUN ", 4) == 0) {
-        char* gcodeBuf = (char*)HeapAlloc(GetProcessHeap(), 0, 65536);
+        char* gcodeBuf = (char*)HeapAlloc(GetProcessHeap(), 0, MAX_CMD_BUF);
         if (!gcodeBuf) {
             _snprintf_s(resp, respSize, _TRUNCATE, "ERR OOM\n");
             return;
         }
-        DecodeEscaped(cmd + 4, gcodeBuf, 65536);
+        DecodeEscaped(cmd + 4, gcodeBuf, MAX_CMD_BUF);
         unsigned int ms = 0;
         int parseIdle = 1;
         int rc = SehRunGCode(gcodeBuf, &ms, &parseIdle);
@@ -517,7 +524,7 @@ static DWORD WINAPI BridgeThread(LPVOID)
 {
     InitNcCoreExports();
 
-    char* cmdBuf = (char*)HeapAlloc(GetProcessHeap(), 0, 65536);
+    char* cmdBuf = (char*)HeapAlloc(GetProcessHeap(), 0, MAX_CMD_BUF);
     char respBuf[512];
     if (!cmdBuf) return 1;
 
@@ -540,12 +547,24 @@ static DWORD WINAPI BridgeThread(LPVOID)
         if (connected) {
             DWORD total = 0;
             DWORD bytesRead = 0;
-            while (total + 1 < 65536) {
-                if (!ReadFile(hPipe, cmdBuf + total, 65535 - total, &bytesRead, NULL) || bytesRead == 0) {
+            bool foundNewline = false;
+            while (total + 1 < MAX_CMD_BUF) {
+                if (!ReadFile(hPipe, cmdBuf + total, (DWORD)(MAX_CMD_BUF - 1 - total), &bytesRead, NULL) || bytesRead == 0) {
                     break;
                 }
                 total += bytesRead;
-                if (memchr(cmdBuf, '\n', total) != NULL) break;
+                if (memchr(cmdBuf, '\n', total) != NULL) {
+                    foundNewline = true;
+                    break;
+                }
+            }
+            if (!foundNewline && total + 1 >= MAX_CMD_BUF) {
+                const char* err = "ERR TOO_LARGE\n";
+                DWORD written = 0;
+                WriteFile(hPipe, err, (DWORD)strlen(err), &written, NULL);
+                FlushFileBuffers(hPipe);
+                DisconnectNamedPipe(hPipe);
+                continue;
             }
             cmdBuf[total] = '\0';
             while (total > 0 && (cmdBuf[total - 1] == '\n' || cmdBuf[total - 1] == '\r')) {
@@ -581,7 +600,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID)
     } else if (ul_reason_for_call == DLL_PROCESS_DETACH) {
         InterlockedExchange(&g_StopServer, 1);
         SehTryRemoveHook();
-        DeleteCriticalSection(&g_SimLock);
     }
     return TRUE;
 }

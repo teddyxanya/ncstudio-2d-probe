@@ -4,7 +4,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Windows.Forms;
 
 namespace NcStudioProbeGen
@@ -12,71 +11,96 @@ namespace NcStudioProbeGen
     public class UnifiedWorkspaceForm : Form
     {
         private MainForm main;
-        private PartProject project = new PartProject();
         private ScanForm scanForm;
         private MillForm millForm;
-
+        private PartProject project = new PartProject();
+        private ToolLibrary toolLibrary = new ToolLibrary();
+        private CamGenResult lastGenResult = null;
         private bool isCamMode = true;
+        private bool inspectorWorkpieceMode = false; // false = Operation editor, true = Workpiece editor
+        private int activeCenterView = 0; // 0 = 2D, 1 = 3D, 2 = Z-map, 3 = G-code
+        private string activeFocusParam = "";
+        private int selectedOpIndex = 0;
         private bool suppressWpSync = false;
         private bool suppressOpList = false;
         private bool outerSplitInit = false;
         private bool rightSplitInit = false;
-        private int selectedOpIndex = 0;
-
-        // Left pane
-        private SplitContainer splitOuter;
-        private Button btnModeCmm, btnModeCam;
-        private Panel pnlCmmHost, pnlCamHost, pnlOpEditorHost;
-        private GroupBox gbWorkpiece, gbProjectOps;
-        private TextBox tbWpX, tbWpY, tbWpZ, tbWpWidthX, tbWpLengthY, tbWpThick, tbWpAngle;
-        private ComboBox cbWpOrigin, cbWpShape;
-        private CheckBox chkWpRot;
-        private Button btnWpProbeAngle;
-        private CheckedListBox lstProjectOps;
-        private ContextMenuStrip addOpMenu;
-
-        // Right pane (unified canvas + G-code)
-        private SplitContainer splitRight;
-        private ComboBox cbViewMode;
-        private CheckBox chkShowRest, chkZExag, chkShowKmm, chkWholeProject;
-        private BufferedPanel pnlCanvas;
-        private Label lblProjectStatus, lblProjectStats;
-        private TextBox tbProjectCode;
-        private ToolTip wsTip = new ToolTip();
-
-        // Viewport state
-        private double viewZoom = 1.0, viewPanX = 0.0, viewPanY = 0.0;
-        private double viewYaw = -0.65, viewPitch = 0.58;
-        private bool isDragging3D = false, isPanning = false;
-        private Point dragLastPt;
-
-        private CamGenResult lastGenResult = null;
+        private bool projectCodeDirty = true;
         private System.Windows.Forms.Timer regenTimer;
 
+        // Interactive 2D hit-testing
+        private class CanvasOpHit
+        {
+            public int OpIndex;
+            public RectangleF Bounds;
+            public CanvasOpHit(int idx, RectangleF b) { OpIndex = idx; Bounds = b; }
+        }
+        private List<CanvasOpHit> canvasOpHits = new List<CanvasOpHit>();
+
+        // Left pane controls
+        private SplitContainer splitOuter;
+        private SplitContainer splitCenterRight;
+        private Button btnModeCmm, btnModeCam;
+        private Panel pnlCmmHost, pnlCamHost;
+        private Button btnTreeWorkpiece, btnTreeTools;
+        private GroupBox gbWorkpiece;
+        private TextBox tbWpX, tbWpY, tbWpZ, tbWpWidthX, tbWpLengthY, tbWpThick, tbWpAngle;
+        private TextBox tbMachX, tbMachY, tbMachZ;
+        private ComboBox cbWpOrigin, cbWpShape;
+        private CheckBox chkWpRot, chkMachLimits;
+        private Button btnWpProbeAngle;
+        private CheckedListBox lstProjectOps;
+        private Panel pnlOpEditorHost;
+        private Panel pnlInspectorHost;
+
+        // Center pane controls (full-height canvas + tabbed G-code)
+        private ComboBox cbViewMode;
+        private Button btnView2D, btnView3D, btnViewZ, btnViewCode;
+        private CheckBox chkShowRest, chkShowDims, chkZExag, chkShowKmm, chkWholeProject, chkShowMachine;
+        private BufferedPanel pnlCanvas;
+        private Panel pnlCenterFill;
+        private TextBox tbProjectCode;
+        private Label lblProjectStatus, lblProjectStats;
+
+        // View interaction state
+        private double viewZoom = 1.0, viewPanX = 0.0, viewPanY = 0.0;
+        private double viewYaw = -0.65, viewPitch = 0.58;
+        private bool draggingPan = false, draggingRot = false;
+        private Point dragStart, dragDown;
+
+        // Public accessors
         public ScanForm ScanHostForm { get { return scanForm; } }
         public MillForm MillHostForm { get { return millForm; } }
         public PartProject Project { get { return project; } }
+        public ToolLibrary ToolLibrary { get { return toolLibrary; } }
         public bool IsCamMode { get { return isCamMode; } }
+        public bool IsWorkpieceInspectorActive { get { return inspectorWorkpieceMode; } }
+        public int ActiveCenterView { get { return activeCenterView; } }
+        public bool ShowDimensions { get { return chkShowDims != null && chkShowDims.Checked; } set { if (chkShowDims != null) chkShowDims.Checked = value; } }
 
         public UnifiedWorkspaceForm(MainForm owner)
         {
             main = owner;
-            CamOperation initialOp = CamOperation.CreateDefault(CamOpKind.Chamfer45);
-            project.AddOperation(initialOp);
-
-            InitWorkspaceUI();
+            BuildUI();
 
             regenTimer = new System.Windows.Forms.Timer();
-            regenTimer.Interval = 90;
+            regenTimer.Interval = 110;
             regenTimer.Tick += delegate {
                 regenTimer.Stop();
                 RefreshProjectGeneration();
             };
 
             SyncWorkpieceToUi();
-            RefreshOpsList(0);
-            millForm.LoadOperation(project.Operations[0], project.Workpiece);
-            SwitchSubMode(false);
+            if (project.Operations.Count > 0)
+            {
+                selectedOpIndex = 0;
+                RefreshOpsList(0);
+                millForm.SetToolLibrary(toolLibrary);
+                millForm.LoadOperation(project.Operations[0], project.Workpiece);
+            }
+            SwitchSubMode(true);
+            SelectInspectorMode(false);
+            SetCenterView(0);
             RefreshProjectGeneration();
         }
 
@@ -90,8 +114,7 @@ namespace NcStudioProbeGen
         {
             if (regenTimer != null)
             {
-                regenTimer.Stop();
-                regenTimer.Dispose();
+                try { regenTimer.Stop(); regenTimer.Dispose(); } catch { }
                 regenTimer = null;
             }
             if (lastGenResult != null && lastGenResult.RestBitmap != null)
@@ -99,9 +122,14 @@ namespace NcStudioProbeGen
                 lastGenResult.RestBitmap.Dispose();
                 lastGenResult.RestBitmap = null;
             }
-            if (scanForm != null && !scanForm.IsDisposed) scanForm.StopAndDispose();
-            if (millForm != null && !millForm.IsDisposed) millForm.StopAndDispose();
-            if (wsTip != null) { wsTip.Dispose(); wsTip = null; }
+            if (scanForm != null && !scanForm.IsDisposed)
+            {
+                try { scanForm.StopAndDispose(); } catch { }
+            }
+            if (millForm != null && !millForm.IsDisposed)
+            {
+                try { millForm.StopAndDispose(); } catch { }
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -113,98 +141,215 @@ namespace NcStudioProbeGen
         public void CollectSettingsDict(Dictionary<string, string> dst)
         {
             if (dst == null) return;
-            if (millForm != null && !millForm.IsDisposed)
-            {
-                millForm.FlushPendingEdits();
-                millForm.CollectSettingsDict(dst);
-            }
-            dst["mill_part_thick"] = project.Workpiece.Thickness.ToString("0.###", CultureInfo.InvariantCulture);
-            dst["mill_part_angle"] = project.Workpiece.AngleDeg.ToString("0.00", CultureInfo.InvariantCulture);
-            dst["mill_apply_angle"] = project.Workpiece.ApplyRotation ? "1" : "0";
+            SyncUiToWorkpiece();
+            toolLibrary.SaveToDict(dst);
+            if (millForm != null && !millForm.IsDisposed) millForm.CollectSettingsDict(dst);
+            dst["wp_w"] = project.Workpiece.WidthX.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["wp_l"] = project.Workpiece.LengthY.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["wp_h"] = project.Workpiece.Thickness.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["wp_origin"] = project.Workpiece.OriginMode.ToString();
+            dst["wp_shape"] = project.Workpiece.Shape.ToString();
+            dst["mach_lim_en"] = project.Workpiece.EnableMachineLimits ? "1" : "0";
+            dst["mach_x"] = project.Workpiece.MachineMaxX.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["mach_y"] = project.Workpiece.MachineMaxY.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["mach_z"] = project.Workpiece.MachineMaxZ.ToString("0.###", CultureInfo.InvariantCulture);
+            dst["ws_show_dims"] = (chkShowDims != null && chkShowDims.Checked) ? "1" : "0";
+            if (chkShowMachine != null) dst["ws_show_mach"] = chkShowMachine.Checked ? "1" : "0";
+            if (chkShowRest != null) dst["mill_show_rest"] = chkShowRest.Checked ? "1" : "0";
+            if (chkWholeProject != null) dst["ws_whole_proj"] = chkWholeProject.Checked ? "1" : "0";
         }
 
         public void ApplySettingsDict(Dictionary<string, string> src)
         {
-            if (millForm == null || millForm.IsDisposed || src == null || src.Count == 0) return;
-            millForm.ApplySettingsDict(src);
-            if (project.Operations.Count > 0 && millForm.BoundOperation != null)
+            if (src == null) return;
+            toolLibrary.LoadFromDict(src);
+            if (millForm != null && !millForm.IsDisposed)
             {
-                project.Operations[0] = millForm.BoundOperation;
-                if (millForm.BoundWorkpiece != null)
-                    project.Workpiece = millForm.BoundWorkpiece.Clone();
-
-                // Explicitly preserve workpiece keys even in HostedMode
-                string v;
-                double d;
-                if (src.TryGetValue("mill_part_thick", out v) && double.TryParse(v.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d >= 0.1)
-                    project.Workpiece.Thickness = d;
-                if (src.TryGetValue("mill_part_angle", out v) && double.TryParse(v.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d))
-                    project.Workpiece.AngleDeg = d;
-                if (src.TryGetValue("mill_apply_angle", out v))
-                    project.Workpiece.ApplyRotation = (v == "1");
-
-                selectedOpIndex = 0;
-                SyncWorkpieceToUi();
-                RefreshOpsList(0);
-                millForm.LoadOperation(project.Operations[0], project.Workpiece);
-                RefreshProjectGeneration();
+                millForm.SetToolLibrary(toolLibrary);
+                millForm.ApplySettingsDict(src);
             }
+            string v;
+            double d;
+            int iv;
+            if (src.TryGetValue("wp_w", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.5)
+                project.Workpiece.WidthX = d;
+            if (src.TryGetValue("wp_l", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.5)
+                project.Workpiece.LengthY = d;
+            if (src.TryGetValue("wp_h", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.1)
+                project.Workpiece.Thickness = d;
+            if (src.TryGetValue("wp_origin", out v) && int.TryParse(v, out iv))
+                project.Workpiece.OriginMode = (iv == 1) ? 1 : 0;
+            if (src.TryGetValue("wp_shape", out v) && int.TryParse(v, out iv))
+                project.Workpiece.Shape = (iv == 1) ? 1 : 0;
+            if (src.TryGetValue("mach_lim_en", out v))
+                project.Workpiece.EnableMachineLimits = (v != "0");
+            if (src.TryGetValue("mach_x", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+                project.Workpiece.MachineMaxX = d;
+            if (src.TryGetValue("mach_y", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+                project.Workpiece.MachineMaxY = d;
+            if (src.TryGetValue("mach_z", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+                project.Workpiece.MachineMaxZ = d;
+            if (src.TryGetValue("ws_show_dims", out v) && chkShowDims != null)
+                chkShowDims.Checked = (v != "0");
+            if (src.TryGetValue("ws_show_mach", out v) && chkShowMachine != null)
+                chkShowMachine.Checked = (v != "0");
+            if (src.TryGetValue("mill_show_rest", out v) && chkShowRest != null)
+                chkShowRest.Checked = (v != "0");
+            if (src.TryGetValue("ws_whole_proj", out v) && chkWholeProject != null)
+                chkWholeProject.Checked = (v != "0");
+            if (btnTreeTools != null)
+                btnTreeTools.Text = "Инструменты (" + toolLibrary.Tools.Count + ")";
+            SyncWorkpieceToUi();
+            RefreshProjectGeneration();
         }
 
         public void SwitchSubMode(bool camMode)
         {
             isCamMode = camMode;
-            if (pnlCmmHost != null) pnlCmmHost.Visible = !camMode;
-            if (pnlCamHost != null) pnlCamHost.Visible = camMode;
-            if (btnModeCmm != null && btnModeCam != null)
+            MainForm.SetRedraw(this, false);
+            this.SuspendLayout();
+            try
             {
-                btnModeCmm.BackColor = !camMode ? Color.FromArgb(37, 99, 235) : Color.FromArgb(30, 36, 48);
-                btnModeCmm.ForeColor = !camMode ? Color.White : Color.FromArgb(175, 190, 212);
-                btnModeCam.BackColor = camMode ? Color.FromArgb(35, 134, 54) : Color.FromArgb(30, 36, 48);
-                btnModeCam.ForeColor = camMode ? Color.White : Color.FromArgb(175, 190, 212);
+                if (pnlCmmHost != null) pnlCmmHost.Visible = !camMode;
+                if (pnlCamHost != null) pnlCamHost.Visible = camMode;
+                if (splitCenterRight != null)
+                    splitCenterRight.Panel2Collapsed = !camMode;
+
+                if (btnModeCmm != null)
+                {
+                    btnModeCmm.BackColor = !camMode ? Color.FromArgb(35, 118, 72) : Color.FromArgb(34, 40, 52);
+                    btnModeCmm.ForeColor = !camMode ? Color.White : Color.FromArgb(170, 185, 208);
+                }
+                if (btnModeCam != null)
+                {
+                    btnModeCam.BackColor = camMode ? Color.FromArgb(31, 92, 168) : Color.FromArgb(34, 40, 52);
+                    btnModeCam.ForeColor = camMode ? Color.White : Color.FromArgb(170, 185, 208);
+                }
+                if (splitOuter != null && splitOuter.Width >= 700)
+                {
+                    try
+                    {
+                        int target = camMode ? 242 : 362;
+                        int maxAllow = splitOuter.Width - splitOuter.Panel2MinSize - splitOuter.SplitterWidth;
+                        int clamped = Math.Max(splitOuter.Panel1MinSize, Math.Min(target, maxAllow));
+                        if (Math.Abs(splitOuter.SplitterDistance - clamped) > 1)
+                            splitOuter.SplitterDistance = clamped;
+                    }
+                    catch { }
+                }
+                if (camMode && millForm != null && !millForm.IsDisposed)
+                    millForm.RefreshCmmTargetsList(true);
             }
-            if (camMode)
+            finally
             {
-                millForm.RefreshSourcesQuiet();
-                RelayoutCamHost();
+                this.ResumeLayout(true);
+                MainForm.SetRedraw(this, true);
             }
-            if (pnlCanvas != null) pnlCanvas.Invalidate();
         }
 
-        private void InitWorkspaceUI()
+        public void SelectInspectorMode(bool showWorkpiece)
+        {
+            if (inspectorWorkpieceMode == showWorkpiece &&
+                gbWorkpiece != null && gbWorkpiece.Visible == showWorkpiece) return;
+            inspectorWorkpieceMode = showWorkpiece;
+            MainForm.SetRedraw(pnlInspectorHost, false);
+            try
+            {
+                if (gbWorkpiece != null) gbWorkpiece.Visible = showWorkpiece;
+                if (pnlOpEditorHost != null) pnlOpEditorHost.Visible = !showWorkpiece;
+                if (btnTreeWorkpiece != null)
+                {
+                    btnTreeWorkpiece.BackColor = showWorkpiece ? Color.FromArgb(38, 92, 62) : Color.FromArgb(30, 36, 48);
+                    btnTreeWorkpiece.FlatAppearance.BorderColor = showWorkpiece ? Color.FromArgb(126, 231, 135) : Color.FromArgb(58, 70, 92);
+                }
+                if (showWorkpiece && gbWorkpiece != null)
+                    gbWorkpiece.BringToFront();
+                else if (!showWorkpiece && pnlOpEditorHost != null)
+                {
+                    pnlOpEditorHost.BringToFront();
+                    if (millForm != null && !millForm.IsDisposed) millForm.RelayoutLeftPanel();
+                }
+            }
+            finally
+            {
+                MainForm.SetRedraw(pnlInspectorHost, true);
+            }
+        }
+
+        public void SetCenterView(int mode)
+        {
+            activeCenterView = Math.Max(0, Math.Min(3, mode));
+            if (cbViewMode != null && activeCenterView <= 2 && cbViewMode.SelectedIndex != activeCenterView)
+                cbViewMode.SelectedIndex = activeCenterView;
+
+            bool isCode = (activeCenterView == 3);
+            if (isCode && projectCodeDirty && tbProjectCode != null)
+            {
+                tbProjectCode.Text = (lastGenResult != null ? lastGenResult.GCode : "") ?? "";
+                projectCodeDirty = false;
+            }
+
+            MainForm.SetRedraw(pnlCenterFill, false);
+            try
+            {
+                if (pnlCanvas != null) pnlCanvas.Visible = !isCode;
+                if (tbProjectCode != null) tbProjectCode.Visible = isCode;
+                if (chkZExag != null) chkZExag.Enabled = (activeCenterView == 1 || activeCenterView == 2);
+                if (chkShowRest != null) chkShowRest.Enabled = (activeCenterView == 0 || activeCenterView == 1);
+                if (chkShowDims != null) chkShowDims.Enabled = (activeCenterView == 0);
+
+                StyleViewTab(btnView2D, activeCenterView == 0, Color.FromArgb(31, 92, 168));
+                StyleViewTab(btnView3D, activeCenterView == 1, Color.FromArgb(31, 92, 168));
+                StyleViewTab(btnViewZ, activeCenterView == 2, Color.FromArgb(35, 118, 72));
+                StyleViewTab(btnViewCode, activeCenterView == 3, Color.FromArgb(148, 92, 28));
+            }
+            finally
+            {
+                MainForm.SetRedraw(pnlCenterFill, true);
+            }
+        }
+
+        private static void StyleViewTab(Button b, bool active, Color activeBg)
+        {
+            if (b == null) return;
+            b.BackColor = active ? activeBg : Color.FromArgb(34, 40, 52);
+            b.ForeColor = active ? Color.White : Color.FromArgb(172, 186, 208);
+        }
+
+        private void BuildUI()
         {
             this.Text = "Единое рабочее пространство: КИМ • Проект • Фрезеровка";
             this.DoubleBuffered = true;
             this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 234, 240);
-            this.Font = new Font("Segoe UI", 8.8F);
+            this.Font = new Font("Segoe UI", 8.6F);
 
+            // Outer split: [Zone 1: Tree / CMM] | [Zone 2+3: Center Canvas + Right Inspector]
             splitOuter = new SplitContainer();
-            splitOuter.Size = new Size(1100, 600);
+            splitOuter.Size = new Size(1200, 620);
             splitOuter.Dock = DockStyle.Fill;
             splitOuter.Orientation = Orientation.Vertical;
             splitOuter.FixedPanel = FixedPanel.Panel1;
-            splitOuter.SplitterWidth = 6;
-            splitOuter.Panel1MinSize = 355;
-            splitOuter.Panel2MinSize = 420;
-            splitOuter.BackColor = Color.FromArgb(22, 26, 34);
+            splitOuter.SplitterWidth = 5;
+            splitOuter.Panel1MinSize = 200;
+            splitOuter.Panel2MinSize = 520;
+            splitOuter.BackColor = Color.FromArgb(16, 20, 27);
             splitOuter.SizeChanged += delegate {
                 if (!outerSplitInit && splitOuter.Width >= 820)
                 {
                     outerSplitInit = true;
                     try
                     {
-                        int desired = Math.Max(362, Math.Min(386, (int)(splitOuter.Width * 0.32)));
-                        if (splitOuter.Width - desired - splitOuter.SplitterWidth < splitOuter.Panel2MinSize)
-                            desired = splitOuter.Width - splitOuter.Panel2MinSize - splitOuter.SplitterWidth;
-                        splitOuter.SplitterDistance = Math.Max(splitOuter.Panel1MinSize, desired);
+                        int desired = isCamMode ? 242 : 362;
+                        int maxAllow = splitOuter.Width - splitOuter.Panel2MinSize - splitOuter.SplitterWidth;
+                        splitOuter.SplitterDistance = Math.Max(splitOuter.Panel1MinSize, Math.Min(desired, maxAllow));
                     }
                     catch { }
                 }
             };
             this.Controls.Add(splitOuter);
 
-            // === LEFT PANE: Sub-Mode Switcher + CMM Host / CAM Project Host ===
+            // === ZONE 1: Sub-Mode Switcher + CMM / Project Tree ===
             Panel pnlSubModes = new Panel();
             pnlSubModes.Dock = DockStyle.Top;
             pnlSubModes.Height = 32;
@@ -215,26 +360,26 @@ namespace NcStudioProbeGen
             tlpModes.Dock = DockStyle.Fill;
             tlpModes.ColumnCount = 2;
             tlpModes.RowCount = 1;
-            tlpModes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44F));
-            tlpModes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56F));
+            tlpModes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46F));
+            tlpModes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54F));
             tlpModes.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             btnModeCmm = new Button();
-            btnModeCmm.Text = "КИМ / Обмер";
+            btnModeCmm.Text = "КИМ";
             btnModeCmm.Dock = DockStyle.Fill;
             btnModeCmm.Margin = new Padding(0, 0, 3, 0);
             btnModeCmm.FlatStyle = FlatStyle.Flat;
             btnModeCmm.FlatAppearance.BorderSize = 0;
-            btnModeCmm.Font = new Font("Segoe UI", 8.6F, FontStyle.Bold);
+            btnModeCmm.Font = new Font("Segoe UI", 8.4F, FontStyle.Bold);
             btnModeCmm.Click += delegate { SwitchSubMode(false); };
 
             btnModeCam = new Button();
-            btnModeCam.Text = "Проект и Фрезеровка";
+            btnModeCam.Text = "Проект";
             btnModeCam.Dock = DockStyle.Fill;
             btnModeCam.Margin = new Padding(0);
             btnModeCam.FlatStyle = FlatStyle.Flat;
             btnModeCam.FlatAppearance.BorderSize = 0;
-            btnModeCam.Font = new Font("Segoe UI", 8.6F, FontStyle.Bold);
+            btnModeCam.Font = new Font("Segoe UI", 8.4F, FontStyle.Bold);
             btnModeCam.Click += delegate { SwitchSubMode(true); };
 
             tlpModes.Controls.Add(btnModeCmm, 0, 0);
@@ -251,11 +396,7 @@ namespace NcStudioProbeGen
             scanForm.FormBorderStyle = FormBorderStyle.None;
             scanForm.Dock = DockStyle.Fill;
             scanForm.ScanDataChanged += delegate {
-                if (cbViewMode != null && cbViewMode.SelectedIndex == 2)
-                {
-                    // Keep heatmap responsive when Z-grid scans run
-                }
-                if (pnlCanvas != null) pnlCanvas.Invalidate();
+                if (pnlCanvas != null && pnlCanvas.Visible) pnlCanvas.Invalidate();
             };
             scanForm.TransferToWorkpieceRequested += delegate(MeasuredFeature f) {
                 TransferKmmFeatureToWorkpiece(f);
@@ -269,285 +410,154 @@ namespace NcStudioProbeGen
             pnlCamHost = new Panel();
             pnlCamHost.Dock = DockStyle.Fill;
             pnlCamHost.BackColor = Color.FromArgb(24, 29, 38);
-            pnlCamHost.AutoScroll = true;
-            pnlCamHost.Padding = new Padding(0, 0, 0, 12);
+            pnlCamHost.Padding = new Padding(4);
 
+            // Build Zone 2 + Zone 3 first so Inspector host exists
+            BuildCenterAndInspector();
+            BuildProjectTree();
             BuildWorkpieceCard();
-            BuildProjectOpsCard();
             BuildOpEditorHost();
 
             splitOuter.Panel1.Controls.Add(pnlCamHost);
             splitOuter.Panel1.Controls.Add(pnlCmmHost);
             splitOuter.Panel1.Controls.Add(pnlSubModes);
-
-            // === RIGHT PANE: Unified 2D/3D/Heatmap + Combined G-code ===
-            BuildRightUnifiedPane();
         }
 
-        private Label MakeLbl(string text, int x, int y, int w)
+        private void BuildProjectTree()
         {
-            Label l = new Label();
-            l.Text = text;
-            l.Location = new Point(x, y);
-            l.Size = new Size(w, 16);
-            l.ForeColor = Color.FromArgb(190, 202, 220);
-            l.Font = new Font("Segoe UI", 7.8F);
-            return l;
-        }
+            // Top node buttons: Workpiece & Tool Library
+            Panel pnlTreeTop = new Panel();
+            pnlTreeTop.Dock = DockStyle.Top;
+            pnlTreeTop.Height = 68;
+            pnlTreeTop.BackColor = Color.FromArgb(24, 29, 38);
 
-        private TextBox MakeWpTb(string def, int x, int y, int w)
-        {
-            TextBox tb = new TextBox();
-            tb.Text = def;
-            tb.Location = new Point(x, y);
-            tb.Size = new Size(w, 21);
-            tb.BackColor = Color.FromArgb(20, 24, 32);
-            tb.ForeColor = Color.White;
-            tb.BorderStyle = BorderStyle.FixedSingle;
-            tb.TextChanged += delegate {
-                if (!suppressWpSync)
-                {
-                    SyncUiToWorkpiece();
-                    ScheduleProjectRegen();
-                }
-            };
-            return tb;
-        }
+            btnTreeWorkpiece = new Button();
+            btnTreeWorkpiece.Dock = DockStyle.Top;
+            btnTreeWorkpiece.Height = 32;
+            btnTreeWorkpiece.TextAlign = ContentAlignment.MiddleLeft;
+            btnTreeWorkpiece.Padding = new Padding(6, 0, 0, 0);
+            btnTreeWorkpiece.FlatStyle = FlatStyle.Flat;
+            btnTreeWorkpiece.FlatAppearance.BorderSize = 1;
+            btnTreeWorkpiece.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnTreeWorkpiece.ForeColor = Color.FromArgb(146, 238, 155);
+            btnTreeWorkpiece.Text = "Заготовка: 100×60 H10";
+            btnTreeWorkpiece.Click += delegate { SelectInspectorMode(true); };
 
-        private void BuildWorkpieceCard()
-        {
-            gbWorkpiece = new GroupBox();
-            gbWorkpiece.Text = "Заготовка и база G54";
-            gbWorkpiece.ForeColor = Color.FromArgb(126, 231, 135);
-            gbWorkpiece.Location = new Point(8, 6);
-            gbWorkpiece.Size = new Size(322, 214);
-            gbWorkpiece.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            gbWorkpiece.BackColor = Color.FromArgb(32, 38, 50);
-            pnlCamHost.Controls.Add(gbWorkpiece);
+            btnTreeTools = new Button();
+            btnTreeTools.Dock = DockStyle.Bottom;
+            btnTreeTools.Height = 30;
+            btnTreeTools.TextAlign = ContentAlignment.MiddleLeft;
+            btnTreeTools.Padding = new Padding(6, 0, 0, 0);
+            btnTreeTools.BackColor = Color.FromArgb(30, 36, 48);
+            btnTreeTools.FlatStyle = FlatStyle.Flat;
+            btnTreeTools.FlatAppearance.BorderColor = Color.FromArgb(58, 70, 92);
+            btnTreeTools.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnTreeTools.ForeColor = Color.FromArgb(165, 210, 255);
+            btnTreeTools.Text = "Инструменты (" + toolLibrary.Tools.Count + ")";
+            btnTreeTools.Click += delegate { OpenToolLibraryDialog(); };
 
-            gbWorkpiece.Controls.Add(MakeLbl("G54 X:", 8, 21, 44));
-            tbWpX = MakeWpTb("0.000", 52, 18, 60);
-            gbWorkpiece.Controls.Add(tbWpX);
+            pnlTreeTop.Controls.Add(btnTreeTools);
+            pnlTreeTop.Controls.Add(btnTreeWorkpiece);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Y:", 116, 21, 18));
-            tbWpY = MakeWpTb("0.000", 134, 18, 60);
-            gbWorkpiece.Controls.Add(tbWpY);
+            // Quick-Add grid (3x3 compact buttons)
+            Panel pnlAddWrap = new Panel();
+            pnlAddWrap.Dock = DockStyle.Top;
+            pnlAddWrap.Height = 96;
+            pnlAddWrap.Padding = new Padding(0, 6, 0, 2);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Z верха:", 198, 21, 52));
-            tbWpZ = MakeWpTb("0.000", 250, 18, 64);
-            gbWorkpiece.Controls.Add(tbWpZ);
+            Label lOps = new Label();
+            lOps.Text = "ОПЕРАЦИИ ПРОЕКТА:";
+            lOps.Dock = DockStyle.Top;
+            lOps.Height = 16;
+            lOps.ForeColor = Color.FromArgb(255, 209, 102);
+            lOps.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Привязка X/Y:", 8, 47, 86));
-            cbWpOrigin = new ComboBox();
-            cbWpOrigin.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbWpOrigin.Location = new Point(96, 44);
-            cbWpOrigin.Size = new Size(218, 22);
-            cbWpOrigin.BackColor = Color.FromArgb(20, 24, 32);
-            cbWpOrigin.ForeColor = Color.White;
-            cbWpOrigin.Items.AddRange(new object[] { "Центр заготовки", "Левый нижний угол" });
-            cbWpOrigin.SelectedIndex = 0;
-            cbWpOrigin.SelectedIndexChanged += delegate {
-                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
-            };
-            gbWorkpiece.Controls.Add(cbWpOrigin);
+            TableLayoutPanel tlpAdd = new TableLayoutPanel();
+            tlpAdd.Dock = DockStyle.Fill;
+            tlpAdd.ColumnCount = 3;
+            tlpAdd.RowCount = 3;
+            for (int c = 0; c < 3; c++) tlpAdd.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
+            for (int r = 0; r < 3; r++) tlpAdd.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33F));
 
-            gbWorkpiece.Controls.Add(MakeLbl("Форма:", 8, 74, 48));
-            cbWpShape = new ComboBox();
-            cbWpShape.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbWpShape.Location = new Point(56, 71);
-            cbWpShape.Size = new Size(124, 22);
-            cbWpShape.BackColor = Color.FromArgb(20, 24, 32);
-            cbWpShape.ForeColor = Color.White;
-            cbWpShape.Items.AddRange(new object[] { "Прямоугольник", "Цилиндр / Круг" });
-            cbWpShape.SelectedIndex = 0;
-            cbWpShape.SelectedIndexChanged += delegate {
-                if (tbWpLengthY != null) tbWpLengthY.Enabled = (cbWpShape.SelectedIndex == 0);
-                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
-            };
-            gbWorkpiece.Controls.Add(cbWpShape);
+            AddQuickOpBtn(tlpAdd, "+Отв.", CamOpKind.HoleSingle, 0, 0);
+            AddQuickOpBtn(tlpAdd, "+Сетка", CamOpKind.HoleGrid, 1, 0);
+            AddQuickOpBtn(tlpAdd, "+Круг", CamOpKind.HoleCircle, 2, 0);
+            AddQuickOpBtn(tlpAdd, "+Паз", CamOpKind.Slot, 0, 1);
+            AddQuickOpBtn(tlpAdd, "+Карм.", CamOpKind.RectPocket, 1, 1);
+            AddQuickOpBtn(tlpAdd, "+Фаска", CamOpKind.Chamfer45, 2, 1);
+            AddQuickOpBtn(tlpAdd, "+Торц.", CamOpKind.FaceMill, 0, 2);
+            AddQuickOpBtn(tlpAdd, "+Конт.", CamOpKind.Contour, 1, 2);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Толщина H:", 186, 74, 68));
-            tbWpThick = MakeWpTb("10.0", 254, 71, 60);
-            gbWorkpiece.Controls.Add(tbWpThick);
+            Button bDxf = new Button();
+            bDxf.Text = "+DXF";
+            bDxf.Dock = DockStyle.Fill;
+            bDxf.Margin = new Padding(1);
+            bDxf.BackColor = Color.FromArgb(72, 54, 118);
+            bDxf.ForeColor = Color.White;
+            bDxf.FlatStyle = FlatStyle.Flat;
+            bDxf.FlatAppearance.BorderSize = 0;
+            bDxf.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
+            bDxf.Click += delegate { ImportDxfViaDialog(); };
+            tlpAdd.Controls.Add(bDxf, 2, 2);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Габарит X / Ø:", 8, 102, 82));
-            tbWpWidthX = MakeWpTb("100.0", 90, 99, 64);
-            gbWorkpiece.Controls.Add(tbWpWidthX);
+            pnlAddWrap.Controls.Add(tlpAdd);
+            pnlAddWrap.Controls.Add(lOps);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Габарит Y:", 162, 102, 64));
-            tbWpLengthY = MakeWpTb("60.0", 228, 99, 86);
-            gbWorkpiece.Controls.Add(tbWpLengthY);
+            // List action bar at bottom of tree
+            Panel pnlOpActions = new Panel();
+            pnlOpActions.Dock = DockStyle.Bottom;
+            pnlOpActions.Height = 30;
+            pnlOpActions.Padding = new Padding(0, 4, 0, 0);
 
-            chkWpRot = new CheckBox();
-            chkWpRot.Text = "Поворот ∠ (°):";
-            chkWpRot.Checked = false;
-            chkWpRot.Location = new Point(8, 128);
-            chkWpRot.Size = new Size(106, 22);
-            chkWpRot.Font = new Font("Segoe UI", 7.8F);
-            chkWpRot.ForeColor = Color.FromArgb(228, 236, 250);
-            chkWpRot.CheckedChanged += delegate {
-                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
-            };
-            gbWorkpiece.Controls.Add(chkWpRot);
+            TableLayoutPanel tlpListAct = new TableLayoutPanel();
+            tlpListAct.Dock = DockStyle.Fill;
+            tlpListAct.ColumnCount = 4;
+            tlpListAct.RowCount = 1;
+            tlpListAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
+            tlpListAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
+            tlpListAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30F));
+            tlpListAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30F));
+            tlpListAct.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            tbWpAngle = MakeWpTb("0.00", 116, 128, 56);
-            gbWorkpiece.Controls.Add(tbWpAngle);
+            Button btnUp = MakeMiniActBtn("▲", Color.FromArgb(46, 56, 74));
+            btnUp.Click += delegate { MoveSelectedOperation(-1); };
+            Button btnDown = MakeMiniActBtn("▼", Color.FromArgb(46, 56, 74));
+            btnDown.Click += delegate { MoveSelectedOperation(1); };
+            Button btnDup = MakeMiniActBtn("Дубл.", Color.FromArgb(46, 72, 112));
+            btnDup.Click += delegate { DuplicateSelectedOperation(); };
+            Button btnDel = MakeMiniActBtn("Удал.", Color.FromArgb(118, 48, 56));
+            btnDel.Click += delegate { DeleteSelectedOperation(); };
 
-            btnWpProbeAngle = new Button();
-            btnWpProbeAngle.Text = "Замер ∠";
-            btnWpProbeAngle.Location = new Point(176, 127);
-            btnWpProbeAngle.Size = new Size(72, 23);
-            btnWpProbeAngle.BackColor = Color.FromArgb(35, 96, 118);
-            btnWpProbeAngle.ForeColor = Color.White;
-            btnWpProbeAngle.FlatStyle = FlatStyle.Flat;
-            btnWpProbeAngle.Font = new Font("Segoe UI", 7.7F, FontStyle.Bold);
-            btnWpProbeAngle.Click += delegate {
-                millForm.ProbeAngleInteractive(this, delegate(double ang, bool en) {
-                    ApplyProbedPartAngle(ang, en);
-                });
-            };
-            gbWorkpiece.Controls.Add(btnWpProbeAngle);
+            tlpListAct.Controls.Add(btnUp, 0, 0);
+            tlpListAct.Controls.Add(btnDown, 1, 0);
+            tlpListAct.Controls.Add(btnDup, 2, 0);
+            tlpListAct.Controls.Add(btnDel, 3, 0);
+            pnlOpActions.Controls.Add(tlpListAct);
 
-            Button btnWpReset = new Button();
-            btnWpReset.Text = "0,0,0";
-            btnWpReset.Location = new Point(252, 127);
-            btnWpReset.Size = new Size(62, 23);
-            btnWpReset.BackColor = Color.FromArgb(46, 56, 74);
-            btnWpReset.ForeColor = Color.White;
-            btnWpReset.FlatStyle = FlatStyle.Flat;
-            btnWpReset.Font = new Font("Segoe UI", 7.7F, FontStyle.Bold);
-            btnWpReset.Click += delegate {
-                suppressWpSync = true;
-                project.Workpiece.BaseX = 0.0;
-                project.Workpiece.BaseY = 0.0;
-                project.Workpiece.ZTop = 0.0;
-                SyncWorkpieceToUi();
-                suppressWpSync = false;
-                millForm.SyncWorkpieceToControls();
-                RefreshProjectGeneration();
-            };
-            gbWorkpiece.Controls.Add(btnWpReset);
-
-            // Row of workpiece transfer buttons
-            Button btnWpDro = MakeWpSmallBtn("Взять DRO", 8, 158, 92, Color.FromArgb(38, 72, 118));
-            btnWpDro.Click += delegate {
-                double dx, dy, dz;
-                if (main != null && main.TryGetLiveDro(out dx, out dy, out dz))
-                {
-                    suppressWpSync = true;
-                    project.Workpiece.BaseX = dx;
-                    project.Workpiece.BaseY = dy;
-                    project.Workpiece.ZTop = dz;
-                    SyncWorkpieceToUi();
-                    suppressWpSync = false;
-                    millForm.SyncWorkpieceToControls();
-                    RefreshProjectGeneration();
-                }
-                else
-                {
-                    MessageBox.Show("DLL-мост не подключён — не удалось прочитать DRO.", "Взять DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-            };
-
-            Button btnWpCorners = MakeWpSmallBtn("По углам", 104, 158, 96, Color.FromArgb(35, 96, 118));
-            btnWpCorners.Click += BtnWpCorners_Click;
-
-            Button btnWpFromKmm = MakeWpSmallBtn("Из обмера КИМ", 204, 158, 110, Color.FromArgb(46, 98, 72));
-            btnWpFromKmm.Click += delegate {
-                MeasuredFeature f = (scanForm != null) ? scanForm.ActiveFeature : null;
-                if (f == null || !f.Valid)
-                {
-                    List<MeasuredFeature> list = main.GetLastFeatures();
-                    for (int i = list.Count - 1; i >= 0; i--)
-                        if (list[i].Valid) { f = list[i]; break; }
-                }
-                if (f == null || !f.Valid)
-                {
-                    MessageBox.Show("Нет замеренного элемента в КИМ. Сначала обмерьте деталь во вкладке «КИМ / Обмер».", "Из обмера КИМ", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                TransferKmmFeatureToWorkpiece(f);
-            };
-
-            Label lWpHint = MakeLbl("Габариты и угол едины для всех операций проекта", 8, 188, 306);
-            lWpHint.ForeColor = Color.FromArgb(150, 175, 205);
-            lWpHint.Font = new Font("Segoe UI", 7.4F);
-
-            gbWorkpiece.Controls.AddRange(new Control[] { btnWpDro, btnWpCorners, btnWpFromKmm, lWpHint });
-        }
-
-        private Button MakeWpSmallBtn(string txt, int x, int y, int w, Color bg)
-        {
-            Button b = new Button();
-            b.Text = txt;
-            b.Location = new Point(x, y);
-            b.Size = new Size(w, 25);
-            b.BackColor = bg;
-            b.ForeColor = Color.White;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderSize = 0;
-            b.Font = new Font("Segoe UI", 7.7F, FontStyle.Bold);
-            return b;
-        }
-
-        private void BuildProjectOpsCard()
-        {
-            gbProjectOps = new GroupBox();
-            gbProjectOps.Text = "Операции проекта";
-            gbProjectOps.ForeColor = Color.FromArgb(255, 209, 102);
-            gbProjectOps.Location = new Point(8, 226);
-            gbProjectOps.Size = new Size(322, 138);
-            gbProjectOps.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            gbProjectOps.BackColor = Color.FromArgb(32, 38, 50);
-            pnlCamHost.Controls.Add(gbProjectOps);
-
-            addOpMenu = new ContextMenuStrip();
-            addOpMenu.Items.Add("Отверстие одиночное", null, delegate { AddNewOperation(CamOpKind.HoleSingle); });
-            addOpMenu.Items.Add("Сетка отверстий (X×Y)", null, delegate { AddNewOperation(CamOpKind.HoleGrid); });
-            addOpMenu.Items.Add("Отверстия по окружности (PCD)", null, delegate { AddNewOperation(CamOpKind.HoleCircle); });
-            addOpMenu.Items.Add("Паз (прямой / под углом)", null, delegate { AddNewOperation(CamOpKind.Slot); });
-            addOpMenu.Items.Add("Прямоугольный карман", null, delegate { AddNewOperation(CamOpKind.RectPocket); });
-            addOpMenu.Items.Add("Фаска 45°", null, delegate { AddNewOperation(CamOpKind.Chamfer45); });
-            addOpMenu.Items.Add("Торцовка плоскости", null, delegate { AddNewOperation(CamOpKind.FaceMill); });
-            addOpMenu.Items.Add("Произвольный контур", null, delegate { AddNewOperation(CamOpKind.Contour); });
-            addOpMenu.Items.Add(new ToolStripSeparator());
-            addOpMenu.Items.Add("Импорт DXF в проект...", null, delegate { ImportDxfViaDialog(); });
-
-            Button btnAddOp = MakeWpSmallBtn("+ Добавить ▾", 8, 18, 96, Color.FromArgb(35, 134, 54));
-            btnAddOp.Click += delegate { addOpMenu.Show(btnAddOp, new Point(0, btnAddOp.Height)); };
-
-            Button btnDupOp = MakeWpSmallBtn("Дубл.", 108, 18, 54, Color.FromArgb(46, 72, 112));
-            btnDupOp.Click += delegate { DuplicateSelectedOperation(); };
-
-            Button btnUpOp = MakeWpSmallBtn("▲", 166, 18, 36, Color.FromArgb(46, 56, 74));
-            btnUpOp.Click += delegate { MoveSelectedOperation(-1); };
-
-            Button btnDownOp = MakeWpSmallBtn("▼", 206, 18, 36, Color.FromArgb(46, 56, 74));
-            btnDownOp.Click += delegate { MoveSelectedOperation(1); };
-
-            Button btnDelOp = MakeWpSmallBtn("Удалить", 246, 18, 68, Color.FromArgb(118, 48, 56));
-            btnDelOp.Click += delegate { DeleteSelectedOperation(); };
-
+            // Operations list (fills remaining tree height!)
             lstProjectOps = new CheckedListBox();
-            lstProjectOps.Location = new Point(8, 48);
-            lstProjectOps.Size = new Size(306, 82);
-            lstProjectOps.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lstProjectOps.Dock = DockStyle.Fill;
             lstProjectOps.CheckOnClick = false;
             lstProjectOps.IntegralHeight = false;
-            lstProjectOps.BackColor = Color.FromArgb(18, 22, 29);
+            lstProjectOps.BackColor = Color.FromArgb(17, 21, 28);
             lstProjectOps.ForeColor = Color.White;
             lstProjectOps.BorderStyle = BorderStyle.FixedSingle;
             lstProjectOps.Font = new Font("Segoe UI", 8.2F);
             lstProjectOps.SelectedIndexChanged += delegate {
                 if (suppressOpList) return;
                 int idx = lstProjectOps.SelectedIndex;
-                if (idx >= 0 && idx < project.Operations.Count && idx != selectedOpIndex)
+                if (idx >= 0 && idx < project.Operations.Count)
                 {
-                    if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
-                    selectedOpIndex = idx;
-                    millForm.LoadOperation(project.Operations[idx], project.Workpiece);
-                    if (chkWholeProject != null && !chkWholeProject.Checked)
-                        RefreshProjectGeneration();
+                    if (idx != selectedOpIndex)
+                    {
+                        if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+                        selectedOpIndex = idx;
+                        millForm.LoadOperation(project.Operations[idx], project.Workpiece);
+                        if (chkWholeProject != null && !chkWholeProject.Checked)
+                            RefreshProjectGeneration();
+                    }
+                    SelectInspectorMode(false);
+                    if (pnlCanvas != null) pnlCanvas.Invalidate();
                 }
             };
             lstProjectOps.ItemCheck += delegate(object s, ItemCheckEventArgs ice) {
@@ -560,269 +570,333 @@ namespace NcStudioProbeGen
                 }
             };
 
-            gbProjectOps.Controls.AddRange(new Control[] { btnAddOp, btnDupOp, btnUpOp, btnDownOp, btnDelOp, lstProjectOps });
+            // Add Dock controls in WinForms order: Fill first, then Top/Bottom
+            pnlCamHost.Controls.Add(lstProjectOps);
+            pnlCamHost.Controls.Add(pnlOpActions);
+            pnlCamHost.Controls.Add(pnlAddWrap);
+            pnlCamHost.Controls.Add(pnlTreeTop);
         }
 
-        private void BuildOpEditorHost()
+        private void AddQuickOpBtn(TableLayoutPanel tlp, string text, CamOpKind kind, int col, int row)
         {
-            pnlOpEditorHost = new Panel();
-            pnlOpEditorHost.Location = new Point(4, 370);
-            pnlOpEditorHost.Size = new Size(330, 560);
-            pnlOpEditorHost.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            pnlOpEditorHost.BackColor = Color.FromArgb(31, 37, 50);
-            pnlCamHost.Controls.Add(pnlOpEditorHost);
-
-            millForm = new MillForm(main);
-            millForm.HostedMode = true;
-            millForm.TopLevel = false;
-            millForm.FormBorderStyle = FormBorderStyle.None;
-            millForm.Dock = DockStyle.Fill;
-            millForm.OperationChanged += delegate {
-                UpdateSelectedOpListTitle();
-                ScheduleProjectRegen();
-            };
-            millForm.ContentHeightChanged += delegate {
-                RelayoutCamHost();
-            };
-            pnlOpEditorHost.Controls.Add(millForm);
-            millForm.Show();
+            Button b = new Button();
+            b.Text = text;
+            b.Dock = DockStyle.Fill;
+            b.Margin = new Padding(1);
+            b.BackColor = Color.FromArgb(35, 82, 118);
+            b.ForeColor = Color.White;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
+            b.Click += delegate { AddNewOperation(kind); };
+            tlp.Controls.Add(b, col, row);
         }
 
-        private void RelayoutCamHost()
+        private Button MakeMiniActBtn(string text, Color bg)
         {
-            if (pnlOpEditorHost == null || millForm == null || gbProjectOps == null) return;
-            int targetTop = gbProjectOps.Bottom + 6;
-            int targetH = Math.Max(340, millForm.GetContentBottom());
-            if (pnlOpEditorHost.Top != targetTop) pnlOpEditorHost.Top = targetTop;
-            if (pnlOpEditorHost.Height != targetH) pnlOpEditorHost.Height = targetH;
+            Button b = new Button();
+            b.Text = text;
+            b.Dock = DockStyle.Fill;
+            b.Margin = new Padding(1, 0, 1, 0);
+            b.BackColor = bg;
+            b.ForeColor = Color.White;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            return b;
         }
 
-        public void InvalidateCanvas()
+        private void BuildCenterAndInspector()
         {
-            if (pnlCanvas != null && !pnlCanvas.IsDisposed) pnlCanvas.Invalidate();
-        }
-
-        private void BuildRightUnifiedPane()
-        {
-            splitRight = new SplitContainer();
-            splitRight.Size = new Size(720, 560);
-            splitRight.Dock = DockStyle.Fill;
-            splitRight.Orientation = Orientation.Horizontal;
-            splitRight.FixedPanel = FixedPanel.Panel2;
-            splitRight.SplitterWidth = 6;
-            splitRight.Panel1MinSize = 180;
-            splitRight.Panel2MinSize = 150;
-            splitRight.BackColor = Color.FromArgb(22, 26, 34);
-            splitRight.SizeChanged += delegate {
-                if (!rightSplitInit && splitRight.Height >= 360)
+            splitCenterRight = new SplitContainer();
+            splitCenterRight.Size = new Size(940, 620);
+            splitCenterRight.Dock = DockStyle.Fill;
+            splitCenterRight.Orientation = Orientation.Vertical;
+            splitCenterRight.FixedPanel = FixedPanel.Panel2;
+            splitCenterRight.SplitterWidth = 5;
+            splitCenterRight.Panel1MinSize = 310;
+            splitCenterRight.Panel2MinSize = 328;
+            splitCenterRight.BackColor = Color.FromArgb(16, 20, 27);
+            splitCenterRight.SizeChanged += delegate {
+                if (!rightSplitInit && splitCenterRight.Width >= 680)
                 {
                     rightSplitInit = true;
                     try
                     {
-                        int desiredBottom = Math.Max(180, Math.Min(230, (int)(splitRight.Height * 0.40)));
-                        int dist = splitRight.Height - desiredBottom - splitRight.SplitterWidth;
-                        splitRight.SplitterDistance = Math.Max(splitRight.Panel1MinSize, dist);
+                        int rightW = 344;
+                        int dist = splitCenterRight.Width - rightW - splitCenterRight.SplitterWidth;
+                        splitCenterRight.SplitterDistance = Math.Max(splitCenterRight.Panel1MinSize, dist);
                     }
                     catch { }
                 }
             };
-            splitOuter.Panel2.Padding = new Padding(4, 6, 8, 8);
-            splitOuter.Panel2.Controls.Add(splitRight);
+            splitOuter.Panel2.Controls.Add(splitCenterRight);
 
-            // Top: View Header + Unified Canvas
+            // === ZONE 2: CENTER FULL-HEIGHT CANVAS + TABBED G-CODE (2 non-overlapping header rows!) ===
             Panel pnlVisHeader = new Panel();
             pnlVisHeader.Dock = DockStyle.Top;
-            pnlVisHeader.Height = 30;
-            pnlVisHeader.BackColor = Color.FromArgb(26, 32, 44);
-            pnlVisHeader.Padding = new Padding(4, 3, 4, 3);
+            pnlVisHeader.Height = 56;
+            pnlVisHeader.BackColor = Color.FromArgb(24, 30, 42);
+            pnlVisHeader.Padding = new Padding(4, 3, 4, 2);
 
-            cbViewMode = new ComboBox();
-            cbViewMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbViewMode.Dock = DockStyle.Fill;
-            cbViewMode.BackColor = Color.FromArgb(20, 24, 32);
-            cbViewMode.ForeColor = Color.White;
-            cbViewMode.Items.AddRange(new object[] {
-                "2D Проект + КИМ",
-                "3D Сборка + Траектория",
-                "Тепловая карта Z (КИМ)"
-            });
-            cbViewMode.SelectedIndex = 0;
-            cbViewMode.SelectedIndexChanged += delegate {
-                if (chkZExag != null) chkZExag.Enabled = (cbViewMode.SelectedIndex == 1 || cbViewMode.SelectedIndex == 2);
-                if (pnlCanvas != null) pnlCanvas.Invalidate();
-            };
+            Panel pnlVisRow1 = new Panel();
+            pnlVisRow1.Dock = DockStyle.Top;
+            pnlVisRow1.Height = 26;
 
-            FlowLayoutPanel flpVisRight = new FlowLayoutPanel();
-            flpVisRight.Dock = DockStyle.Right;
-            flpVisRight.Width = 392;
-            flpVisRight.FlowDirection = FlowDirection.LeftToRight;
-            flpVisRight.WrapContents = false;
-            flpVisRight.Padding = new Padding(4, 1, 0, 0);
+            FlowLayoutPanel flpTabs = new FlowLayoutPanel();
+            flpTabs.Dock = DockStyle.Left;
+            flpTabs.Width = 310;
+            flpTabs.FlowDirection = FlowDirection.LeftToRight;
+            flpTabs.WrapContents = false;
 
-            chkShowRest = MakeHeaderChk("Недорез", true, 74, Color.FromArgb(255, 145, 125));
-            chkZExag = MakeHeaderChk("Z×3", false, 48, Color.FromArgb(200, 220, 245));
-            chkZExag.Enabled = false;
-            chkShowKmm = MakeHeaderChk("Показать КИМ", true, 106, Color.FromArgb(140, 225, 180));
-            chkWholeProject = MakeHeaderChk("Весь проект", true, 96, Color.FromArgb(255, 215, 130));
-            chkWholeProject.CheckedChanged += delegate { RefreshProjectGeneration(); };
+            btnView2D = MakeViewTabBtn("2D Чертёж", 74, delegate { SetCenterView(0); });
+            btnView3D = MakeViewTabBtn("3D Сборка", 74, delegate { SetCenterView(1); });
+            btnViewZ = MakeViewTabBtn("Карта Z", 62, delegate { SetCenterView(2); });
+            btnViewCode = MakeViewTabBtn("G-код (.nc)", 84, delegate { SetCenterView(3); });
+            flpTabs.Controls.AddRange(new Control[] { btnView2D, btnView3D, btnViewZ, btnViewCode });
 
             Button btnResetView = new Button();
             btnResetView.Text = "1:1";
-            btnResetView.Size = new Size(40, 22);
-            btnResetView.Margin = new Padding(2, 0, 0, 0);
+            btnResetView.Dock = DockStyle.Right;
+            btnResetView.Width = 40;
             btnResetView.BackColor = Color.FromArgb(46, 56, 74);
             btnResetView.ForeColor = Color.White;
             btnResetView.FlatStyle = FlatStyle.Flat;
             btnResetView.FlatAppearance.BorderSize = 0;
-            btnResetView.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnResetView.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnResetView.Click += delegate {
                 viewZoom = 1.0; viewPanX = 0.0; viewPanY = 0.0;
                 viewYaw = -0.65; viewPitch = 0.58;
                 if (pnlCanvas != null) pnlCanvas.Invalidate();
             };
 
-            flpVisRight.Controls.AddRange(new Control[] { chkShowRest, chkZExag, chkShowKmm, chkWholeProject, btnResetView });
-            pnlVisHeader.Controls.Add(cbViewMode);
-            pnlVisHeader.Controls.Add(flpVisRight);
+            // Hidden synced ComboBox for compatibility with SelfTestSuite
+            cbViewMode = new ComboBox();
+            cbViewMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbViewMode.Items.AddRange(new object[] { "2D", "3D", "Z-map" });
+            cbViewMode.SelectedIndex = 0;
+            cbViewMode.Visible = false;
+            cbViewMode.SelectedIndexChanged += delegate {
+                if (cbViewMode.SelectedIndex >= 0 && cbViewMode.SelectedIndex <= 2 && activeCenterView != cbViewMode.SelectedIndex)
+                    SetCenterView(cbViewMode.SelectedIndex);
+            };
+            pnlVisRow1.Controls.Add(cbViewMode);
+            pnlVisRow1.Controls.Add(btnResetView);
+            pnlVisRow1.Controls.Add(flpTabs);
+
+            FlowLayoutPanel flpVisRow2 = new FlowLayoutPanel();
+            flpVisRow2.Dock = DockStyle.Bottom;
+            flpVisRow2.Height = 24;
+            flpVisRow2.FlowDirection = FlowDirection.LeftToRight;
+            flpVisRow2.WrapContents = false;
+            flpVisRow2.Padding = new Padding(2, 1, 0, 0);
+
+            chkShowDims = MakeHeaderChk("Размеры", true, 74, Color.FromArgb(120, 218, 255));
+            chkShowRest = MakeHeaderChk("Недорез", true, 72, Color.FromArgb(255, 145, 125));
+            chkShowMachine = MakeHeaderChk("Станок", true, 66, Color.FromArgb(255, 215, 130));
+            chkZExag = MakeHeaderChk("Z×3", false, 46, Color.FromArgb(200, 220, 245));
+            chkShowKmm = MakeHeaderChk("КИМ", true, 50, Color.FromArgb(140, 225, 180));
+            chkWholeProject = MakeHeaderChk("Весь проект", true, 92, Color.FromArgb(255, 215, 130));
+            chkWholeProject.CheckedChanged += delegate { RefreshProjectGeneration(); };
+
+            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkShowKmm, chkWholeProject });
+            pnlVisHeader.Controls.Add(flpVisRow2);
+            pnlVisHeader.Controls.Add(pnlVisRow1);
+
+            // Bottom compact status & action bar (single-line truncated labels, zero wrapping!)
+            Panel pnlBottom = new Panel();
+            pnlBottom.Dock = DockStyle.Bottom;
+            pnlBottom.Height = 60;
+            pnlBottom.BackColor = Color.FromArgb(22, 27, 36);
+            pnlBottom.Padding = new Padding(6, 3, 6, 4);
+
+            TableLayoutPanel tlpStatus = new TableLayoutPanel();
+            tlpStatus.Dock = DockStyle.Top;
+            tlpStatus.Height = 20;
+            tlpStatus.ColumnCount = 2;
+            tlpStatus.RowCount = 1;
+            tlpStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46F));
+            tlpStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54F));
+
+            lblProjectStatus = new Label();
+            lblProjectStatus.Dock = DockStyle.Fill;
+            lblProjectStatus.AutoEllipsis = true;
+            lblProjectStatus.ForeColor = Color.FromArgb(126, 231, 135);
+            lblProjectStatus.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            lblProjectStatus.TextAlign = ContentAlignment.MiddleLeft;
+            lblProjectStatus.Text = "Готово";
+
+            lblProjectStats = new Label();
+            lblProjectStats.Dock = DockStyle.Fill;
+            lblProjectStats.AutoEllipsis = true;
+            lblProjectStats.ForeColor = Color.FromArgb(170, 195, 225);
+            lblProjectStats.Font = new Font("Consolas", 7.4F);
+            lblProjectStats.TextAlign = ContentAlignment.MiddleRight;
+            lblProjectStats.Text = "";
+
+            tlpStatus.Controls.Add(lblProjectStatus, 0, 0);
+            tlpStatus.Controls.Add(lblProjectStats, 1, 0);
+
+            TableLayoutPanel tlpActions = new TableLayoutPanel();
+            tlpActions.Dock = DockStyle.Bottom;
+            tlpActions.Height = 29;
+            tlpActions.ColumnCount = 5;
+            tlpActions.RowCount = 1;
+            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 21F));
+            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24F));
+            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 17F));
+            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16F));
+
+            Button btnSave = MakeActionBtn("Сохранить .nc", Color.FromArgb(52, 62, 82));
+            btnSave.Click += BtnSaveNc_Click;
+            Button btnOpenNc = MakeActionBtn("Открыть в NcStudio", Color.FromArgb(31, 92, 168));
+            btnOpenNc.Click += BtnOpenNc_Click;
+            Button btnRunDll = MakeActionBtn("► Пуск (DLL)", Color.FromArgb(35, 134, 54));
+            btnRunDll.Click += BtnRunDll_Click;
+            Button btnCopyCode = MakeActionBtn("Копир. код", Color.FromArgb(52, 62, 82));
+            btnCopyCode.Click += delegate {
+                string txt = (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
+                if (!string.IsNullOrEmpty(txt))
+                {
+                    Clipboard.SetText(txt);
+                    lblProjectStatus.Text = "G-код скопирован в буфер";
+                }
+            };
+            Button btnStop = MakeActionBtn("■ СТОП", Color.FromArgb(182, 42, 42));
+            btnStop.Click += delegate { if (main != null) main.TriggerEmergencyStopAll(); };
+
+            tlpActions.Controls.Add(btnSave, 0, 0);
+            tlpActions.Controls.Add(btnOpenNc, 1, 0);
+            tlpActions.Controls.Add(btnRunDll, 2, 0);
+            tlpActions.Controls.Add(btnCopyCode, 3, 0);
+            tlpActions.Controls.Add(btnStop, 4, 0);
+
+            pnlBottom.Controls.Add(tlpActions);
+            pnlBottom.Controls.Add(tlpStatus);
+
+            // Center fill host: swaps Canvas vs G-code
+            pnlCenterFill = new Panel();
+            pnlCenterFill.Dock = DockStyle.Fill;
+            pnlCenterFill.BackColor = Color.FromArgb(16, 20, 27);
 
             pnlCanvas = new BufferedPanel();
             pnlCanvas.Dock = DockStyle.Fill;
-            pnlCanvas.BackColor = Color.FromArgb(16, 20, 27);
-            pnlCanvas.BorderStyle = BorderStyle.FixedSingle;
+            pnlCanvas.BackColor = Color.FromArgb(15, 19, 26);
             pnlCanvas.Paint += PnlCanvas_Paint;
             pnlCanvas.MouseEnter += delegate { if (!pnlCanvas.Focused && !(this.ActiveControl is TextBox)) pnlCanvas.Focus(); };
             pnlCanvas.MouseWheel += delegate(object s, MouseEventArgs me) {
                 double factor = (me.Delta > 0) ? 1.15 : (1.0 / 1.15);
-                viewZoom *= factor;
-                if (viewZoom < 0.2) viewZoom = 0.2;
-                if (viewZoom > 25.0) viewZoom = 25.0;
+                viewZoom = Math.Max(0.2, Math.Min(25.0, viewZoom * factor));
                 pnlCanvas.Invalidate();
             };
             pnlCanvas.MouseDown += delegate(object s, MouseEventArgs me) {
-                if (!pnlCanvas.Focused) pnlCanvas.Focus();
-                if (cbViewMode.SelectedIndex == 1 && me.Button == MouseButtons.Left)
+                dragStart = me.Location;
+                dragDown = me.Location;
+                if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle) draggingPan = true;
+                else if (me.Button == MouseButtons.Left)
                 {
-                    isDragging3D = true;
-                    dragLastPt = me.Location;
-                }
-                else if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle || (cbViewMode.SelectedIndex != 1 && me.Button == MouseButtons.Left))
-                {
-                    isPanning = true;
-                    dragLastPt = me.Location;
+                    if (activeCenterView == 1 || activeCenterView == 2) draggingRot = true;
+                    else draggingPan = true;
                 }
             };
             pnlCanvas.MouseMove += delegate(object s, MouseEventArgs me) {
-                if (isDragging3D)
+                int dx = me.X - dragStart.X, dy = me.Y - dragStart.Y;
+                dragStart = me.Location;
+                if (draggingPan) { viewPanX += dx; viewPanY += dy; pnlCanvas.Invalidate(); }
+                else if (draggingRot)
                 {
-                    viewYaw += (me.X - dragLastPt.X) * 0.011;
-                    viewPitch += (me.Y - dragLastPt.Y) * 0.011;
-                    if (viewPitch > 1.48) viewPitch = 1.48;
-                    if (viewPitch < -1.48) viewPitch = -1.48;
-                    dragLastPt = me.Location;
-                    pnlCanvas.Invalidate();
-                }
-                else if (isPanning)
-                {
-                    viewPanX += (me.X - dragLastPt.X);
-                    viewPanY += (me.Y - dragLastPt.Y);
-                    dragLastPt = me.Location;
+                    viewYaw += dx * 0.012;
+                    viewPitch = Math.Max(-1.45, Math.Min(1.45, viewPitch + dy * 0.012));
                     pnlCanvas.Invalidate();
                 }
             };
-            pnlCanvas.MouseUp += delegate { isDragging3D = false; isPanning = false; };
-            pnlCanvas.MouseDoubleClick += delegate {
+            pnlCanvas.MouseUp += delegate(object s, MouseEventArgs me) {
+                bool wasClick = (me.Button == MouseButtons.Left &&
+                    Math.Abs(me.X - dragDown.X) <= 5 && Math.Abs(me.Y - dragDown.Y) <= 5);
+                draggingPan = false;
+                draggingRot = false;
+                if (wasClick && activeCenterView == 0 && isCamMode)
+                    HandleCanvasClickSelect(me.Location);
+            };
+            pnlCanvas.DoubleClick += delegate {
                 viewZoom = 1.0; viewPanX = 0.0; viewPanY = 0.0;
                 viewYaw = -0.65; viewPitch = 0.58;
                 pnlCanvas.Invalidate();
             };
 
-            splitRight.Panel1.Controls.Add(pnlCanvas);
-            splitRight.Panel1.Controls.Add(pnlVisHeader);
-
-            // Bottom: 4-button action bar + Status/Stats + G-code
-            TableLayoutPanel tlpActions = new TableLayoutPanel();
-            tlpActions.Dock = DockStyle.Top;
-            tlpActions.Height = 36;
-            tlpActions.ColumnCount = 4;
-            tlpActions.RowCount = 1;
-            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
-            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29F));
-            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26F));
-            tlpActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
-            tlpActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tlpActions.Padding = new Padding(0, 2, 0, 2);
-
-            Button btnSave = MakeActionBtn("Сохранить .nc", Color.FromArgb(35, 134, 54));
-            btnSave.Click += BtnSaveNc_Click;
-
-            Button btnOpenNc = MakeActionBtn("Открыть в NcStudio", Color.FromArgb(31, 92, 168));
-            btnOpenNc.Click += BtnOpenNc_Click;
-
-            Button btnRunDll = MakeActionBtn("► Выполнить (DLL)", Color.FromArgb(148, 86, 24));
-            btnRunDll.Click += BtnRunDll_Click;
-
-            Button btnCopy = MakeActionBtn("Копировать", Color.FromArgb(52, 60, 76));
-            btnCopy.Margin = new Padding(0, 2, 0, 2);
-            btnCopy.Click += delegate {
-                FlushAllPendingEdits();
-                try { Clipboard.SetText(tbProjectCode.Text); lblProjectStatus.Text = "G-код проекта скопирован"; } catch { }
-            };
-
-            tlpActions.Controls.Add(btnSave, 0, 0);
-            tlpActions.Controls.Add(btnOpenNc, 1, 0);
-            tlpActions.Controls.Add(btnRunDll, 2, 0);
-            tlpActions.Controls.Add(btnCopy, 3, 0);
-
-            TableLayoutPanel tlpStatus = new TableLayoutPanel();
-            tlpStatus.Dock = DockStyle.Top;
-            tlpStatus.Height = 22;
-            tlpStatus.ColumnCount = 2;
-            tlpStatus.RowCount = 1;
-            tlpStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
-            tlpStatus.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
-            tlpStatus.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-
-            lblProjectStatus = new Label();
-            lblProjectStatus.Dock = DockStyle.Fill;
-            lblProjectStatus.ForeColor = Color.FromArgb(126, 231, 135);
-            lblProjectStatus.Text = "Готово";
-            lblProjectStatus.TextAlign = ContentAlignment.MiddleLeft;
-            lblProjectStatus.AutoEllipsis = true;
-
-            lblProjectStats = new Label();
-            lblProjectStats.Dock = DockStyle.Fill;
-            lblProjectStats.ForeColor = Color.FromArgb(165, 188, 220);
-            lblProjectStats.Font = new Font("Consolas", 8.0F);
-            lblProjectStats.TextAlign = ContentAlignment.MiddleRight;
-            lblProjectStats.AutoEllipsis = true;
-
-            tlpStatus.Controls.Add(lblProjectStatus, 0, 0);
-            tlpStatus.Controls.Add(lblProjectStats, 1, 0);
-
             tbProjectCode = new TextBox();
             tbProjectCode.Dock = DockStyle.Fill;
             tbProjectCode.Multiline = true;
             tbProjectCode.ReadOnly = true;
-            tbProjectCode.WordWrap = false;
+            tbProjectCode.Visible = false;
             tbProjectCode.ScrollBars = ScrollBars.Both;
+            tbProjectCode.WordWrap = false;
             tbProjectCode.Font = new Font("Consolas", 8.8F);
-            tbProjectCode.BackColor = Color.FromArgb(14, 18, 25);
+            tbProjectCode.BackColor = Color.FromArgb(13, 17, 23);
             tbProjectCode.ForeColor = Color.FromArgb(166, 227, 161);
+            tbProjectCode.BorderStyle = BorderStyle.None;
 
-            splitRight.Panel2.Controls.Add(tbProjectCode);
-            splitRight.Panel2.Controls.Add(tlpStatus);
-            splitRight.Panel2.Controls.Add(tlpActions);
+            pnlCenterFill.Controls.Add(pnlCanvas);
+            pnlCenterFill.Controls.Add(tbProjectCode);
+
+            splitCenterRight.Panel1.Controls.Add(pnlCenterFill);
+            splitCenterRight.Panel1.Controls.Add(pnlBottom);
+            splitCenterRight.Panel1.Controls.Add(pnlVisHeader);
+
+            // === ZONE 3: RIGHT CONTEXT INSPECTOR ===
+            pnlInspectorHost = new Panel();
+            pnlInspectorHost.Dock = DockStyle.Fill;
+            pnlInspectorHost.BackColor = Color.FromArgb(26, 31, 42);
+            pnlInspectorHost.Padding = new Padding(4);
+            splitCenterRight.Panel2.Controls.Add(pnlInspectorHost);
         }
 
-        private CheckBox MakeHeaderChk(string txt, bool chk, int w, Color fg)
+        private void HandleCanvasClickSelect(Point pt)
+        {
+            for (int i = canvasOpHits.Count - 1; i >= 0; i--)
+            {
+                if (canvasOpHits[i].Bounds.Contains(pt))
+                {
+                    int opIdx = canvasOpHits[i].OpIndex;
+                    if (opIdx >= 0 && opIdx < project.Operations.Count)
+                    {
+                        if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+                        selectedOpIndex = opIdx;
+                        suppressOpList = true;
+                        if (opIdx < lstProjectOps.Items.Count) lstProjectOps.SelectedIndex = opIdx;
+                        suppressOpList = false;
+                        millForm.LoadOperation(project.Operations[opIdx], project.Workpiece);
+                        SelectInspectorMode(false);
+                        pnlCanvas.Invalidate();
+                        return;
+                    }
+                }
+            }
+        }
+
+        private Button MakeViewTabBtn(string text, int w, EventHandler onClick)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Size = new Size(w, 24);
+            b.Margin = new Padding(0, 0, 2, 0);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            b.Click += onClick;
+            return b;
+        }
+
+        private CheckBox MakeHeaderChk(string txt, bool check, int w, Color fg)
         {
             CheckBox cb = new CheckBox();
             cb.Text = txt;
-            cb.Checked = chk;
+            cb.Checked = check;
             cb.Size = new Size(w, 22);
-            cb.Margin = new Padding(2, 0, 2, 0);
+            cb.Margin = new Padding(0, 0, 2, 0);
             cb.ForeColor = fg;
-            cb.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            cb.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             cb.CheckedChanged += delegate { if (pnlCanvas != null) pnlCanvas.Invalidate(); };
             return cb;
         }
@@ -832,30 +906,276 @@ namespace NcStudioProbeGen
             Button b = new Button();
             b.Text = txt;
             b.Dock = DockStyle.Fill;
-            b.Margin = new Padding(0, 2, 5, 2);
+            b.Margin = new Padding(1, 0, 1, 0);
             b.BackColor = bg;
             b.ForeColor = Color.White;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = 0;
-            b.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            b.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             return b;
         }
 
-        private static double ParseD(TextBox tb, double def)
+        private void BuildWorkpieceCard()
         {
-            if (tb == null) return def;
+            gbWorkpiece = new GroupBox();
+            gbWorkpiece.Text = "Заготовка и база G54";
+            gbWorkpiece.ForeColor = Color.FromArgb(126, 231, 135);
+            gbWorkpiece.Dock = DockStyle.Fill;
+            gbWorkpiece.BackColor = Color.FromArgb(30, 36, 48);
+            gbWorkpiece.Visible = false;
+            pnlInspectorHost.Controls.Add(gbWorkpiece);
+
+            gbWorkpiece.Controls.Add(MakeLbl("G54 X:", 10, 27, 44));
+            tbWpX = MakeWpTb("0.000", 56, 24, 62, "wpX");
+            gbWorkpiece.Controls.Add(tbWpX);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Y:", 124, 27, 18));
+            tbWpY = MakeWpTb("0.000", 142, 24, 62, "wpY");
+            gbWorkpiece.Controls.Add(tbWpY);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Z верха:", 208, 27, 50));
+            tbWpZ = MakeWpTb("0.000", 258, 24, 58, "wpZ");
+            gbWorkpiece.Controls.Add(tbWpZ);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Привязка X/Y:", 10, 58, 86));
+            cbWpOrigin = new ComboBox();
+            cbWpOrigin.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbWpOrigin.Location = new Point(98, 55);
+            cbWpOrigin.Size = new Size(218, 22);
+            cbWpOrigin.BackColor = Color.FromArgb(20, 24, 32);
+            cbWpOrigin.ForeColor = Color.White;
+            cbWpOrigin.Items.AddRange(new object[] { "Центр заготовки", "Левый нижний угол" });
+            cbWpOrigin.SelectedIndex = 0;
+            cbWpOrigin.SelectedIndexChanged += delegate {
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            gbWorkpiece.Controls.Add(cbWpOrigin);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Форма:", 10, 90, 48));
+            cbWpShape = new ComboBox();
+            cbWpShape.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbWpShape.Location = new Point(58, 87);
+            cbWpShape.Size = new Size(124, 22);
+            cbWpShape.BackColor = Color.FromArgb(20, 24, 32);
+            cbWpShape.ForeColor = Color.White;
+            cbWpShape.Items.AddRange(new object[] { "Прямоугольник", "Цилиндр / Круг" });
+            cbWpShape.SelectedIndex = 0;
+            cbWpShape.SelectedIndexChanged += delegate {
+                if (tbWpLengthY != null) tbWpLengthY.Enabled = (cbWpShape.SelectedIndex == 0);
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            gbWorkpiece.Controls.Add(cbWpShape);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Толщина H:", 188, 90, 68));
+            tbWpThick = MakeWpTb("10.0", 258, 87, 58, "wpH");
+            gbWorkpiece.Controls.Add(tbWpThick);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Габарит X / Ø:", 10, 122, 86));
+            tbWpWidthX = MakeWpTb("100.0", 98, 119, 64, "wpW");
+            gbWorkpiece.Controls.Add(tbWpWidthX);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Габарит Y:", 172, 122, 64));
+            tbWpLengthY = MakeWpTb("60.0", 238, 119, 78, "wpL");
+            gbWorkpiece.Controls.Add(tbWpLengthY);
+
+            chkWpRot = new CheckBox();
+            chkWpRot.Text = "Поворот ∠ (°):";
+            chkWpRot.Checked = false;
+            chkWpRot.Location = new Point(10, 152);
+            chkWpRot.Size = new Size(106, 22);
+            chkWpRot.Font = new Font("Segoe UI", 7.8F);
+            chkWpRot.ForeColor = Color.FromArgb(228, 236, 250);
+            chkWpRot.CheckedChanged += delegate {
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            gbWorkpiece.Controls.Add(chkWpRot);
+
+            tbWpAngle = MakeWpTb("0.00", 118, 152, 56, "wpAng");
+            gbWorkpiece.Controls.Add(tbWpAngle);
+
+            btnWpProbeAngle = MakeWpSmallBtn("Замер ∠", 178, 151, 70, Color.FromArgb(35, 96, 118));
+            btnWpProbeAngle.Click += delegate {
+                millForm.ProbeAngleInteractive(this, delegate(double ang, bool en) {
+                    ApplyProbedPartAngle(ang, en);
+                });
+            };
+            gbWorkpiece.Controls.Add(btnWpProbeAngle);
+
+            Button btnWpReset = MakeWpSmallBtn("0,0,0", 252, 151, 64, Color.FromArgb(46, 56, 74));
+            btnWpReset.Click += delegate {
+                suppressWpSync = true;
+                project.Workpiece.BaseX = 0.0; project.Workpiece.BaseY = 0.0; project.Workpiece.ZTop = 0.0;
+                project.Workpiece.AngleDeg = 0.0; project.Workpiece.ApplyRotation = false;
+                suppressWpSync = false;
+                SyncWorkpieceToUi();
+                ScheduleProjectRegen();
+            };
+            gbWorkpiece.Controls.Add(btnWpReset);
+
+            Button btnWpDro = MakeWpSmallBtn("Взять DRO", 10, 186, 98, Color.FromArgb(46, 72, 112));
+            btnWpDro.Click += delegate {
+                double dx, dy, dz;
+                if (main.TryGetLiveDro(out dx, out dy, out dz))
+                {
+                    project.Workpiece.BaseX = dx; project.Workpiece.BaseY = dy; project.Workpiece.ZTop = dz;
+                    SyncWorkpieceToUi();
+                    ScheduleProjectRegen();
+                }
+                else MessageBox.Show("DLL-мост не подключён — не удалось прочитать DRO.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            gbWorkpiece.Controls.Add(btnWpDro);
+
+            Button btnWpCorners = MakeWpSmallBtn("По углам", 112, 186, 98, Color.FromArgb(35, 96, 118));
+            btnWpCorners.Click += delegate {
+                bool isInt; List<ScanPoint> cPts; MeasuredFeature feat;
+                if (!ScanForm.ShowCornersDialog(this, main, false, "Применить к заготовке", out isInt, out cPts, out feat)) return;
+                if (feat == null || !feat.Valid) return;
+                project.Workpiece.Shape = 0;
+                project.Workpiece.WidthX = feat.WidthX;
+                project.Workpiece.LengthY = feat.WidthY;
+                project.Workpiece.OriginMode = 0;
+                project.Workpiece.BaseX = feat.CenterX;
+                project.Workpiece.BaseY = feat.CenterY;
+                project.Workpiece.ZTop = feat.ZTop;
+                project.Workpiece.AngleDeg = feat.AngleDeg;
+                project.Workpiece.ApplyRotation = (Math.Abs(feat.AngleDeg) > 0.05);
+                SyncWorkpieceToUi();
+                RefreshProjectGeneration();
+            };
+            gbWorkpiece.Controls.Add(btnWpCorners);
+
+            Button btnWpProbe = MakeWpSmallBtn("Обмер КИМ", 214, 186, 102, Color.FromArgb(35, 118, 72));
+            btnWpProbe.Click += delegate { SwitchSubMode(false); };
+            gbWorkpiece.Controls.Add(btnWpProbe);
+
+            // CNC Machine travel limits
+            chkMachLimits = new CheckBox();
+            chkMachLimits.Text = "Поле станка (мм):";
+            chkMachLimits.Checked = true;
+            chkMachLimits.Location = new Point(10, 222);
+            chkMachLimits.Size = new Size(134, 22);
+            chkMachLimits.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
+            chkMachLimits.ForeColor = Color.FromArgb(255, 215, 130);
+            chkMachLimits.CheckedChanged += delegate {
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            gbWorkpiece.Controls.Add(chkMachLimits);
+
+            gbWorkpiece.Controls.Add(MakeLbl("X:", 10, 249, 18));
+            tbMachX = MakeWpTb("300", 28, 246, 68, "machX");
+            gbWorkpiece.Controls.Add(tbMachX);
+            gbWorkpiece.Controls.Add(MakeLbl("Y:", 108, 249, 18));
+            tbMachY = MakeWpTb("400", 126, 246, 68, "machY");
+            gbWorkpiece.Controls.Add(tbMachY);
+            gbWorkpiece.Controls.Add(MakeLbl("Z:", 206, 249, 18));
+            tbMachZ = MakeWpTb("100", 224, 246, 68, "machZ");
+            gbWorkpiece.Controls.Add(tbMachZ);
+
+            Label lHelp = new Label();
+            lHelp.Text = "Совет: кликните по операции в дереве слева\r\nили прямо по элементу на 2D-чертеже,\r\nчтобы редактировать её параметры здесь.";
+            lHelp.Location = new Point(10, 282);
+            lHelp.Size = new Size(306, 52);
+            lHelp.ForeColor = Color.FromArgb(148, 170, 200);
+            lHelp.Font = new Font("Segoe UI", 8.0F);
+            gbWorkpiece.Controls.Add(lHelp);
+        }
+
+        private void BuildOpEditorHost()
+        {
+            pnlOpEditorHost = new Panel();
+            pnlOpEditorHost.Dock = DockStyle.Fill;
+            pnlOpEditorHost.BackColor = Color.FromArgb(31, 37, 50);
+            pnlInspectorHost.Controls.Add(pnlOpEditorHost);
+
+            millForm = new MillForm(main);
+            millForm.HostedMode = true;
+            millForm.TopLevel = false;
+            millForm.FormBorderStyle = FormBorderStyle.None;
+            millForm.Dock = DockStyle.Fill;
+            millForm.SetToolLibrary(toolLibrary);
+            millForm.OperationChanged += delegate {
+                UpdateSelectedOpListTitle();
+                ScheduleProjectRegen();
+            };
+            millForm.ActiveParamChanged += delegate(string pName) {
+                activeFocusParam = pName ?? "";
+                if (pnlCanvas != null && activeCenterView == 0) pnlCanvas.Invalidate();
+            };
+            millForm.ToolLibraryRequested += delegate { OpenToolLibraryDialog(); };
+            pnlOpEditorHost.Controls.Add(millForm);
+            millForm.Show();
+        }
+
+        private void OpenToolLibraryDialog()
+        {
+            using (ToolLibraryDialog dlg = new ToolLibraryDialog(toolLibrary))
+            {
+                dlg.ShowDialog(this);
+            }
+            if (btnTreeTools != null) btnTreeTools.Text = "Инструменты (" + toolLibrary.Tools.Count + ")";
+            if (millForm != null && !millForm.IsDisposed) millForm.RefreshToolPresetDropdown();
+            RefreshOpsList(selectedOpIndex);
+        }
+
+        private Label MakeLbl(string txt, int x, int y, int w)
+        {
+            Label l = new Label();
+            l.Text = txt;
+            l.Location = new Point(x, y);
+            l.Size = new Size(w, 16);
+            l.ForeColor = Color.FromArgb(200, 212, 228);
+            l.Font = new Font("Segoe UI", 7.8F);
+            return l;
+        }
+
+        private TextBox MakeWpTb(string def, int x, int y, int w, string focusName)
+        {
+            TextBox tb = new TextBox();
+            tb.Text = def;
+            tb.Location = new Point(x, y);
+            tb.Size = new Size(w, 21);
+            tb.BackColor = Color.FromArgb(16, 20, 27);
+            tb.ForeColor = Color.White;
+            tb.BorderStyle = BorderStyle.FixedSingle;
+            tb.Font = new Font("Consolas", 8.2F);
+            tb.TextChanged += delegate {
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            tb.Enter += delegate { activeFocusParam = focusName; if (pnlCanvas != null && activeCenterView == 0) pnlCanvas.Invalidate(); };
+            tb.Leave += delegate { activeFocusParam = ""; if (pnlCanvas != null && activeCenterView == 0) pnlCanvas.Invalidate(); };
+            return tb;
+        }
+
+        private Button MakeWpSmallBtn(string txt, int x, int y, int w, Color bg)
+        {
+            Button b = new Button();
+            b.Text = txt;
+            b.Location = new Point(x, y);
+            b.Size = new Size(w, 24);
+            b.BackColor = bg;
+            b.ForeColor = Color.White;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            return b;
+        }
+
+        private static double ParseD(TextBox tb, double fallback)
+        {
+            if (tb == null) return fallback;
+            string s = (tb.Text ?? "").Trim().Replace(',', '.');
             double v;
-            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
-            return def;
+            return fallback;
         }
 
         public void SyncWorkpieceToUi()
         {
-            WorkpieceSpec wp = project.Workpiece;
             suppressWpSync = true;
             try
             {
+                WorkpieceSpec wp = project.Workpiece;
                 if (tbWpX != null) tbWpX.Text = wp.BaseX.ToString("0.000", CultureInfo.InvariantCulture);
                 if (tbWpY != null) tbWpY.Text = wp.BaseY.ToString("0.000", CultureInfo.InvariantCulture);
                 if (tbWpZ != null) tbWpZ.Text = wp.ZTop.ToString("0.000", CultureInfo.InvariantCulture);
@@ -870,8 +1190,24 @@ namespace NcStudioProbeGen
                 if (tbWpThick != null) tbWpThick.Text = wp.Thickness.ToString("0.###", CultureInfo.InvariantCulture);
                 if (tbWpAngle != null) tbWpAngle.Text = wp.AngleDeg.ToString("0.00", CultureInfo.InvariantCulture);
                 if (chkWpRot != null) chkWpRot.Checked = wp.ApplyRotation;
+                if (chkMachLimits != null) chkMachLimits.Checked = wp.EnableMachineLimits;
+                if (tbMachX != null) tbMachX.Text = wp.MachineMaxX.ToString("0.#", CultureInfo.InvariantCulture);
+                if (tbMachY != null) tbMachY.Text = wp.MachineMaxY.ToString("0.#", CultureInfo.InvariantCulture);
+                if (tbMachZ != null) tbMachZ.Text = wp.MachineMaxZ.ToString("0.#", CultureInfo.InvariantCulture);
+                UpdateTreeWorkpieceLabel();
             }
             finally { suppressWpSync = false; }
+            if (millForm != null && !millForm.IsDisposed) millForm.SyncWorkpieceToControls();
+        }
+
+        private void UpdateTreeWorkpieceLabel()
+        {
+            if (btnTreeWorkpiece == null) return;
+            WorkpieceSpec wp = project.Workpiece;
+            if (wp.Shape == 1)
+                btnTreeWorkpiece.Text = string.Format(CultureInfo.InvariantCulture, "Заготовка: Ø{0:0.#} H{1:0.#}", wp.WidthX, wp.Thickness);
+            else
+                btnTreeWorkpiece.Text = string.Format(CultureInfo.InvariantCulture, "Заготовка: {0:0.#}×{1:0.#} H{2:0.#}", wp.WidthX, wp.LengthY, wp.Thickness);
         }
 
         private void SyncUiToWorkpiece()
@@ -884,13 +1220,19 @@ namespace NcStudioProbeGen
             if (cbWpShape != null) wp.Shape = (cbWpShape.SelectedIndex == 1) ? 1 : 0;
             wp.WidthX = Math.Max(1.0, ParseD(tbWpWidthX, wp.WidthX));
             wp.LengthY = Math.Max(1.0, ParseD(tbWpLengthY, wp.LengthY));
-            if (wp.Shape == 1) wp.LengthY = wp.WidthX;
             wp.Thickness = Math.Max(0.1, ParseD(tbWpThick, wp.Thickness));
             wp.AngleDeg = ParseD(tbWpAngle, wp.AngleDeg);
             if (chkWpRot != null) wp.ApplyRotation = chkWpRot.Checked;
-
+            if (chkMachLimits != null) wp.EnableMachineLimits = chkMachLimits.Checked;
+            wp.MachineMaxX = Math.Max(10.0, ParseD(tbMachX, wp.MachineMaxX));
+            wp.MachineMaxY = Math.Max(10.0, ParseD(tbMachY, wp.MachineMaxY));
+            wp.MachineMaxZ = Math.Max(5.0, ParseD(tbMachZ, wp.MachineMaxZ));
+            UpdateTreeWorkpieceLabel();
             if (millForm != null && !millForm.IsDisposed)
-                millForm.BoundWorkpiece = wp;
+            {
+                millForm.SetWorkpieceContext(wp);
+                millForm.SyncWorkpieceToControls();
+            }
         }
 
         public void RefreshOpsList(int selectIdx)
@@ -903,19 +1245,15 @@ namespace NcStudioProbeGen
                 for (int i = 0; i < project.Operations.Count; i++)
                 {
                     CamOperation op = project.Operations[i];
-                    lstProjectOps.Items.Add((i + 1) + ". " + op.DisplayTitle(), op.Enabled);
+                    string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
+                    lstProjectOps.Items.Add((i + 1) + ". " + op.DisplayTitle() + tBadge, op.Enabled);
                 }
-                if (project.Operations.Count > 0)
+                if (selectIdx >= 0 && selectIdx < lstProjectOps.Items.Count)
                 {
-                    if (selectIdx < 0) selectIdx = 0;
-                    if (selectIdx >= project.Operations.Count) selectIdx = project.Operations.Count - 1;
                     selectedOpIndex = selectIdx;
                     lstProjectOps.SelectedIndex = selectIdx;
                 }
-                else
-                {
-                    selectedOpIndex = -1;
-                }
+                else selectedOpIndex = -1;
             }
             finally { suppressOpList = false; }
         }
@@ -924,16 +1262,15 @@ namespace NcStudioProbeGen
         {
             if (lstProjectOps == null || selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
             if (selectedOpIndex >= lstProjectOps.Items.Count) return;
-            string wanted = (selectedOpIndex + 1) + ". " + project.Operations[selectedOpIndex].DisplayTitle();
-            if (!string.Equals(lstProjectOps.Items[selectedOpIndex].ToString(), wanted, StringComparison.Ordinal))
+            suppressOpList = true;
+            try
             {
-                int curSel = lstProjectOps.SelectedIndex;
-                suppressOpList = true;
-                lstProjectOps.Items[selectedOpIndex] = wanted;
-                if (curSel >= 0 && curSel < lstProjectOps.Items.Count)
-                    lstProjectOps.SelectedIndex = curSel;
-                suppressOpList = false;
+                CamOperation op = project.Operations[selectedOpIndex];
+                string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
+                lstProjectOps.Items[selectedOpIndex] = (selectedOpIndex + 1) + ". " + op.DisplayTitle() + tBadge;
+                lstProjectOps.SetItemChecked(selectedOpIndex, op.Enabled);
             }
+            finally { suppressOpList = false; }
         }
 
         private void FlushAllPendingEdits()
@@ -959,6 +1296,7 @@ namespace NcStudioProbeGen
             int idx = project.Operations.Count - 1;
             RefreshOpsList(idx);
             millForm.LoadOperation(op, project.Workpiece);
+            SelectInspectorMode(false);
             RefreshProjectGeneration();
         }
 
@@ -973,6 +1311,7 @@ namespace NcStudioProbeGen
             int idx = project.Operations.Count - 1;
             RefreshOpsList(idx);
             millForm.LoadOperation(copy, project.Workpiece);
+            SelectInspectorMode(false);
             RefreshProjectGeneration();
         }
 
@@ -998,7 +1337,11 @@ namespace NcStudioProbeGen
             int nextIdx = Math.Min(selectedOpIndex, project.Operations.Count - 1);
             RefreshOpsList(nextIdx);
             if (nextIdx >= 0)
+            {
                 millForm.LoadOperation(project.Operations[nextIdx], project.Workpiece);
+                SelectInspectorMode(false);
+            }
+            else SelectInspectorMode(true);
             RefreshProjectGeneration();
         }
 
@@ -1009,7 +1352,7 @@ namespace NcStudioProbeGen
                 ofd.Filter = "AutoCAD ASCII DXF (*.dxf)|*.dxf|Все файлы (*.*)|*.*";
                 if (main != null) ofd.InitialDirectory = main.GetAppDir();
                 if (ofd.ShowDialog(this) != DialogResult.OK) return;
-                bool shift = (MessageBox.Show("Сдвинуть контуры DXF к локальному нулю (0,0)?\r\n«Да» — выровнять левый нижний угол в (0,0).\r\n«Нет» — сохранить исходные координаты DXF.",
+                bool shift = (MessageBox.Show("Сдвинуть контуры DXF к локальному нулю (0,0)?",
                     "Импорт DXF в проект", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
                 DxfImportResult res = DxfImporter.ParseFile(ofd.FileName, shift);
                 if (!res.Success)
@@ -1031,23 +1374,14 @@ namespace NcStudioProbeGen
             {
                 CamOperation op = CamOperation.CreateDefault(CamOpKind.Contour);
                 op.Contour = dxf.Contours[i].Clone();
-                op.Name = dxf.Contours[i].Name;
+                op.Name = string.IsNullOrEmpty(op.Contour.Name) ? ("DXF Контур #" + (i + 1)) : op.Contour.Name;
+                op.OriginMode = shifted ? 1 : 0;
                 project.AddOperation(op);
             }
-            SwitchSubMode(true);
             RefreshOpsList(firstAdded);
             millForm.LoadOperation(project.Operations[firstAdded], project.Workpiece);
+            SelectInspectorMode(false);
             RefreshProjectGeneration();
-        }
-
-        private void BtnWpCorners_Click(object sender, EventArgs e)
-        {
-            bool isInt;
-            List<ScanPoint> list;
-            MeasuredFeature nf;
-            if (!ScanForm.ShowCornersDialog(this, main, false, "Применить к заготовке", out isInt, out list, out nf))
-                return;
-            TransferKmmFeatureToWorkpiece(nf);
         }
 
         public void TransferKmmFeatureToWorkpiece(MeasuredFeature f)
@@ -1055,8 +1389,8 @@ namespace NcStudioProbeGen
             if (f == null || !f.Valid) return;
             project.TransferFeatureToWorkpiece(f);
             SyncWorkpieceToUi();
-            millForm.SyncWorkpieceToControls();
             SwitchSubMode(true);
+            SelectInspectorMode(true);
             RefreshProjectGeneration();
             if (lblProjectStatus != null)
                 lblProjectStatus.Text = "Заготовка обновлена из КИМ: " + f.Name;
@@ -1064,42 +1398,40 @@ namespace NcStudioProbeGen
 
         public void TransferKmmFeatureToOperation(MeasuredFeature f)
         {
-            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
             if (f == null || !f.Valid)
             {
-                // Fallback: import scan contour if no valid single feature
-                List<ScanPoint> pts = main.GetLastScanPoints();
-                if (pts != null && pts.Count >= 2)
-                {
-                    CamOperation cop = CamOperation.CreateDefault(CamOpKind.Contour);
-                    cop.Contour = new ContourPath();
-                    cop.Contour.Name = "КИМ Контур";
-                    cop.Contour.Closed = true;
-                    for (int i = 0; i < pts.Count; i++)
-                    {
-                        if (pts[i].DirTag == "Z-") continue;
-                        double lx, ly;
-                        project.ToWorkpieceLocal(pts[i].X, pts[i].Y, out lx, out ly);
-                        cop.Contour.Vertices.Add(new ContourVertex(lx, ly, 0.0));
-                    }
-                    cop.Contour.StripDuplicateVertices(1e-4);
-                    project.AddOperation(cop);
-                    int idxC = project.Operations.Count - 1;
-                    SwitchSubMode(true);
-                    RefreshOpsList(idxC);
-                    millForm.LoadOperation(cop, project.Workpiece);
-                    RefreshProjectGeneration();
-                }
+                SwitchSubMode(true);
+                RefreshProjectGeneration();
                 return;
             }
-
-            if (f.Kind == 2)
+            if (f.Kind == 3 && main != null)
             {
-                TransferKmmFeatureToWorkpiece(f);
+                List<ScanPoint> pts = main.GetLastScanPoints();
+                CamOperation cop = CamOperation.CreateDefault(CamOpKind.Contour);
+                cop.Name = f.Name + " (КИМ)";
+                cop.Contour = new ContourPath();
+                cop.Contour.Name = cop.Name;
+                cop.Contour.Closed = false;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    if (pts[i].FeatureId != f.Id || pts[i].DirTag == "Z-") continue;
+                    double lx, ly;
+                    project.ToWorkpieceLocal(pts[i].X, pts[i].Y, out lx, out ly);
+                    cop.Contour.Vertices.Add(new ContourVertex(lx, ly, 0.0));
+                }
+                cop.Contour.StripDuplicateVertices(1e-4);
+                project.AddOperation(cop);
+                int idxC = project.Operations.Count - 1;
+                SwitchSubMode(true);
+                RefreshOpsList(idxC);
+                millForm.LoadOperation(cop, project.Workpiece);
+                SelectInspectorMode(false);
+                RefreshProjectGeneration();
                 return;
             }
+            if (f.Kind == 2) { TransferKmmFeatureToWorkpiece(f); return; }
 
-            List<ScanPoint> scanPts = main.GetLastScanPoints();
+            List<ScanPoint> scanPts = (main != null) ? main.GetLastScanPoints() : new List<ScanPoint>();
             CamOperation op = project.AddOrUpdateOperationFromKmm(f, scanPts);
             if (op == null) return;
             int idx = project.Operations.IndexOf(op);
@@ -1107,9 +1439,10 @@ namespace NcStudioProbeGen
             SwitchSubMode(true);
             RefreshOpsList(idx);
             millForm.LoadOperation(op, project.Workpiece);
+            SelectInspectorMode(false);
             RefreshProjectGeneration();
             if (lblProjectStatus != null)
-                lblProjectStatus.Text = "В проект добавлена/обновлена операция из КИМ: " + op.DisplayTitle();
+                lblProjectStatus.Text = "Из КИМ: " + op.DisplayTitle();
         }
 
         public void ApplyProbedPartAngle(double angleDeg, bool enableRotation)
@@ -1130,11 +1463,15 @@ namespace NcStudioProbeGen
             regenTimer.Start();
         }
 
+        public void InvalidateCanvas()
+        {
+            if (pnlCanvas != null && !pnlCanvas.IsDisposed) pnlCanvas.Invalidate();
+        }
+
         public void RefreshProjectGeneration()
         {
             List<MeasuredFeature> feats = (main != null) ? main.GetLastFeatures() : new List<MeasuredFeature>();
             List<ScanPoint> pts = (main != null) ? main.GetLastScanPoints() : new List<ScanPoint>();
-
             int singleIdx = (chkWholeProject != null && !chkWholeProject.Checked) ? selectedOpIndex : -1;
 
             if (lastGenResult != null && lastGenResult.RestBitmap != null)
@@ -1144,16 +1481,24 @@ namespace NcStudioProbeGen
             }
             lastGenResult = CamProjectGenerator.Generate(project, feats, pts, singleIdx);
 
-            if (tbProjectCode != null) tbProjectCode.Text = lastGenResult.GCode ?? "";
+            if (activeCenterView == 3 && tbProjectCode != null)
+            {
+                tbProjectCode.Text = lastGenResult.GCode ?? "";
+                projectCodeDirty = false;
+            }
+            else
+            {
+                projectCodeDirty = true;
+            }
             if (lblProjectStatus != null)
             {
                 string st = lastGenResult.HasError ? lastGenResult.ErrorSummary : lastGenResult.StatusText;
                 if (project.Workpiece.ApplyRotation && Math.Abs(project.Workpiece.AngleDeg) > 1e-4 && !st.Contains("∠="))
                     st += string.Format(CultureInfo.InvariantCulture, " | ∠={0:0.00}°", project.Workpiece.AngleDeg);
-                if (lastGenResult.DepthWarning)
-                    st += " | ⚠ Рез > H!";
+                if (lastGenResult.DepthWarning) st += " | ⚠ Рез > H!";
+                if (lastGenResult.MachineLimitWarning) st += " | ⚠ >Станок!";
                 lblProjectStatus.Text = st;
-                lblProjectStatus.ForeColor = lastGenResult.HasError
+                lblProjectStatus.ForeColor = (lastGenResult.HasError || lastGenResult.MachineLimitWarning)
                     ? Color.FromArgb(255, 110, 110)
                     : (lastGenResult.DepthWarning ? Color.FromArgb(255, 195, 85) : Color.FromArgb(126, 231, 135));
             }
@@ -1161,15 +1506,61 @@ namespace NcStudioProbeGen
             {
                 string warn = lastGenResult.AnyZeroRpm ? " | [!]S=0" : "";
                 if (lastGenResult.DepthWarning) warn += " | ⚠ >H";
+                if (lastGenResult.MachineLimitWarning) warn += " | ⚠ >Станок";
                 if (lastGenResult.ArcMismatchCount > 0) warn += " | ArcErr=" + lastGenResult.ArcMismatchCount;
                 string covStr = (lastGenResult.CoveragePct >= 0.0)
-                    ? string.Format(CultureInfo.InvariantCulture, " | Покр: {0:0.0}% | Недор: {1:0.0}%", lastGenResult.CoveragePct, lastGenResult.RestPct)
+                    ? string.Format(CultureInfo.InvariantCulture, " | {0:0}%/{1:0}%", lastGenResult.CoveragePct, lastGenResult.RestPct)
                     : "";
                 lblProjectStats.Text = string.Format(CultureInfo.InvariantCulture,
-                    "{0} стр. | {1:0.0} КБ | {2:0.0} мм | ~{3}{4}{5}",
+                    "{0}стр {1:0.0}КБ {2:0}мм ~{3}{4}{5}",
                     lastGenResult.LineCount, lastGenResult.SizeKb, lastGenResult.CutLengthMm, lastGenResult.EstTimeText, warn, covStr);
             }
-            if (pnlCanvas != null) pnlCanvas.Invalidate();
+            if (pnlCanvas != null && pnlCanvas.Visible) pnlCanvas.Invalidate();
+        }
+
+        // === LIVE 2D ENGINEERING DIMENSION LINE HELPER (ShopMill style) ===
+        private void DrawDimLine(Graphics g, float x1, float y1, float x2, float y2, string text, bool highlight, bool vertical, Font f)
+        {
+            Color col = highlight ? Color.FromArgb(255, 165, 38) : Color.FromArgb(100, 210, 240);
+            using (Pen pen = new Pen(col, highlight ? 1.8F : 1.0F))
+            using (Brush bTxt = new SolidBrush(col))
+            using (Brush bBg = new SolidBrush(Color.FromArgb(215, 15, 19, 26)))
+            {
+                g.DrawLine(pen, x1, y1, x2, y2);
+                float sz = 5.0F;
+                if (!vertical)
+                {
+                    if (Math.Abs(x2 - x1) > 12)
+                    {
+                        float lx = Math.Min(x1, x2), rx = Math.Max(x1, x2);
+                        g.DrawLine(pen, lx, y1, lx + sz, y1 - sz * 0.45F);
+                        g.DrawLine(pen, lx, y1, lx + sz, y1 + sz * 0.45F);
+                        g.DrawLine(pen, rx, y2, rx - sz, y2 - sz * 0.45F);
+                        g.DrawLine(pen, rx, y2, rx - sz, y2 + sz * 0.45F);
+                    }
+                    SizeF ms = g.MeasureString(text, f);
+                    float mx = (x1 + x2 - ms.Width) * 0.5F;
+                    float my = y1 - ms.Height * 0.5F;
+                    g.FillRectangle(bBg, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
+                    g.DrawString(text, f, bTxt, mx, my);
+                }
+                else
+                {
+                    if (Math.Abs(y2 - y1) > 12)
+                    {
+                        float ty = Math.Min(y1, y2), by = Math.Max(y1, y2);
+                        g.DrawLine(pen, x1, ty, x1 - sz * 0.45F, ty + sz);
+                        g.DrawLine(pen, x1, ty, x1 + sz * 0.45F, ty + sz);
+                        g.DrawLine(pen, x2, by, x2 - sz * 0.45F, by - sz);
+                        g.DrawLine(pen, x2, by, x2 + sz * 0.45F, by - sz);
+                    }
+                    SizeF ms = g.MeasureString(text, f);
+                    float mx = x1 - ms.Width * 0.5F;
+                    float my = (y1 + y2 - ms.Height) * 0.5F;
+                    g.FillRectangle(bBg, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
+                    g.DrawString(text, f, bTxt, mx, my);
+                }
+            }
         }
 
         private void PnlCanvas_Paint(object sender, PaintEventArgs e)
@@ -1180,33 +1571,19 @@ namespace NcStudioProbeGen
             int H = pnlCanvas.ClientSize.Height;
             if (W < 40 || H < 40) return;
 
-            int vm = (cbViewMode != null) ? cbViewMode.SelectedIndex : 0;
-            bool zExag = (chkZExag != null && chkZExag.Checked);
-            if (vm == 2)
+            if (activeCenterView == 2)
             {
                 if (scanForm != null)
-                    scanForm.RenderPlot(g, W, H, 2, zExag, viewZoom, viewPanX, viewPanY, viewYaw, viewPitch);
+                    scanForm.RenderPlot(g, W, H, 2, chkZExag != null && chkZExag.Checked, viewZoom, viewPanX, viewPanY, viewYaw, viewPitch);
                 return;
-            }
-
-            if (millForm != null && millForm.IsMillProbing && millForm.MillProbePoints.Count > 0)
-            {
-                // Live probing overlay
-                List<ScanPoint> mpts = millForm.MillProbePoints;
-                using (Font fPt = new Font("Consolas", 8.2F, FontStyle.Bold))
-                {
-                    g.DrawString("Идёт замер щупом: снято точек " + mpts.Count, fPt, Brushes.Gold, 10, 8);
-                }
             }
 
             WorkpieceSpec wp = project.Workpiece;
             List<ToolpathSeg> segs = (lastGenResult != null && lastGenResult.PreviewSegs != null)
                 ? lastGenResult.PreviewSegs : new List<ToolpathSeg>();
 
-            // Compute unified bounds: Workpiece + Toolpath + (optional KMM)
             double minX = 0, maxX = 0, minY = 0, maxY = 0, minZ = Math.Min(0.0, wp.ZTop - wp.Thickness), maxZ = Math.Max(0.0, wp.ZTop);
             bool hasAny = false;
-
             double sx0, sy0, sx1, sy1;
             wp.GetLocalStockBounds(out sx0, out sy0, out sx1, out sy1);
             double rad = wp.AngleDeg * Math.PI / 180.0;
@@ -1224,10 +1601,8 @@ namespace NcStudioProbeGen
                     if (ry < minY) minY = ry; if (ry > maxY) maxY = ry;
                 }
             }
-            // Include G54 (0,0)
             if (0 < minX) minX = 0; if (0 > maxX) maxX = 0;
             if (0 < minY) minY = 0; if (0 > maxY) maxY = 0;
-
             for (int i = 0; i < segs.Count; i++)
             {
                 ToolpathSeg s = segs[i];
@@ -1238,28 +1613,23 @@ namespace NcStudioProbeGen
                 if (s.Z1 < minZ) minZ = s.Z1; if (s.Z1 > maxZ) maxZ = s.Z1;
                 if (s.Z2 < minZ) minZ = s.Z2; if (s.Z2 > maxZ) maxZ = s.Z2;
             }
-
             bool showKmm = (chkShowKmm != null && chkShowKmm.Checked && scanForm != null);
-            if (showKmm)
-                scanForm.ComputeKmmBounds(ref minX, ref maxX, ref minY, ref maxY, ref minZ, ref maxZ, ref hasAny);
+            if (showKmm) scanForm.ComputeKmmBounds(ref minX, ref maxX, ref minY, ref maxY, ref minZ, ref maxZ, ref hasAny);
 
             string hud = string.Format(CultureInfo.InvariantCulture,
-                "Заготовка: {0:0.#}×{1:0.#} H={2:0.#} | База: ({3:0.##}, {4:0.##}, Z{5:0.##}) | Опер.: {6}",
+                "{0:0.#}×{1:0.#} H={2:0.#} | База: ({3:0.##}, {4:0.##}, Z{5:0.##}) | Опер.: {6}",
                 wp.WidthX, wp.LengthY, wp.Thickness, wp.BaseX, wp.BaseY, wp.ZTop,
                 (lastGenResult != null) ? lastGenResult.EnabledOpCount : 0);
             if (rotActive) hud += string.Format(CultureInfo.InvariantCulture, " | ∠={0:0.00}°", wp.AngleDeg);
             if (lastGenResult != null && lastGenResult.CoveragePct >= 0.0)
                 hud += string.Format(CultureInfo.InvariantCulture, " | Покр: {0:0.0}%", lastGenResult.CoveragePct);
 
-            if (vm == 1)
+            if (activeCenterView == 1)
             {
                 // 3D Assembly + Toolpath
                 double mCx = (minX + maxX) * 0.5, mCy = (minY + maxY) * 0.5, mCz = (minZ + maxZ) * 0.5;
-                double zMul = zExag ? 3.0 : 1.5;
-                double spanX = Math.Max(10.0, maxX - minX);
-                double spanY = Math.Max(10.0, maxY - minY);
-                double spanZ = Math.Max(4.0, (maxZ - minZ) * zMul);
-                double maxD = Math.Max(Math.Max(spanX, spanY), spanZ);
+                double zMul = (chkZExag != null && chkZExag.Checked) ? 3.0 : 1.5;
+                double maxD = Math.Max(Math.Max(10.0, maxX - minX), Math.Max(maxY - minY, (maxZ - minZ) * zMul));
                 double mScale = (Math.Min(W - 60, H - 64) / (maxD * 1.25)) * viewZoom;
                 double mOx = W * 0.5 + viewPanX, mOy = H * 0.5 + viewPanY;
                 double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw), cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
@@ -1270,7 +1640,6 @@ namespace NcStudioProbeGen
                     return new PointF((float)(mOx + rx * mScale), (float)(mOy - rz * mScale));
                 };
 
-                // Rest bitmap
                 if (chkShowRest != null && chkShowRest.Checked && lastGenResult != null && lastGenResult.RestBitmap != null)
                 {
                     double tlx, tly, trx, try_, blx, bly;
@@ -1280,7 +1649,6 @@ namespace NcStudioProbeGen
                     g.DrawImage(lastGenResult.RestBitmap, new PointF[] { proj3(tlx, tly, wp.ZTop), proj3(trx, try_, wp.ZTop), proj3(blx, bly, wp.ZTop) });
                 }
 
-                // Workpiece 3D wireframe
                 double zBot = wp.ZTop - wp.Thickness;
                 using (Pen wpPen = new Pen(Color.FromArgb(135, 95, 165, 255), 1.3F))
                 {
@@ -1306,165 +1674,352 @@ namespace NcStudioProbeGen
                     else
                     {
                         double r = Math.Max(0.5, wp.WidthX * 0.5);
-                        int nSeg = 36;
                         PointF prevT = new PointF(), prevB = new PointF();
-                        for (int si = 0; si <= nSeg; si++)
+                        for (int si = 0; si <= 36; si++)
                         {
-                            double a = (2.0 * Math.PI * si) / nSeg;
-                            PointF curT = proj3(wp.BaseX + r * Math.Cos(a), wp.BaseY + r * Math.Sin(a), wp.ZTop);
-                            PointF curB = proj3(wp.BaseX + r * Math.Cos(a), wp.BaseY + r * Math.Sin(a), zBot);
+                            double a = (2.0 * Math.PI * si) / 36;
+                            double rx, ry;
+                            CamProjectGenerator.RotateXY(wp.BaseX + r * Math.Cos(a), wp.BaseY + r * Math.Sin(a), wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
+                            PointF curT = proj3(rx, ry, wp.ZTop), curB = proj3(rx, ry, zBot);
                             if (si > 0) { g.DrawLine(wpPen, prevT, curT); g.DrawLine(wpPen, prevB, curB); }
-                            if (si < nSeg && (si % (nSeg / 4) == 0)) g.DrawLine(wpPen, curT, curB);
+                            if (si < 36 && si % 9 == 0) g.DrawLine(wpPen, curT, curB);
                             prevT = curT; prevB = curB;
                         }
                     }
                 }
-
-                if (showKmm)
-                    scanForm.DrawKmmOverlay3D(g, proj3);
-
-                MillForm.DrawToolpathPasses3D(g, segs, mCx, mCy, mCz, zMul, mScale, mOx, mOy, cyaw, syaw, cp, sp);
-
+                if (showKmm) scanForm.DrawKmmOverlay3D(g, proj3);
+                using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
+                using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
+                using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
+                using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.1F))
+                {
+                    rapidPen.DashStyle = DashStyle.Dash;
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
+                        Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
+                        for (int i = 0; i < segs.Count; i++)
+                        {
+                            ToolpathSeg s = segs[i];
+                            if (s.Kind != want) continue;
+                            g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(s.X2, s.Y2, s.Z2));
+                        }
+                    }
+                }
                 PointF pG54 = proj3(0, 0, 0);
                 using (Pen zp = new Pen(Color.Gold, 2F))
-                using (Font fG54 = new Font("Consolas", 7.6F, FontStyle.Bold))
+                using (Font fG = new Font("Consolas", 7.6F, FontStyle.Bold))
                 {
                     g.DrawLine(zp, pG54.X - 7, pG54.Y, pG54.X + 7, pG54.Y);
                     g.DrawLine(zp, pG54.X, pG54.Y - 7, pG54.X, pG54.Y + 7);
-                    g.DrawString("G54 0,0", fG54, Brushes.Gold, pG54.X + 7, pG54.Y - 12);
+                    g.DrawString("G54 0,0", fG, Brushes.Gold, pG54.X + 7, pG54.Y - 12);
                 }
-
-                using (Font fAx = new Font("Consolas", 7.8F, FontStyle.Bold))
-                {
-                    float tx = W - 44, ty = H - 40, tl = 22;
-                    double ax = 1 * cyaw, ay = 1 * syaw, az = ay * sp;
-                    g.DrawLine(Pens.IndianRed, tx, ty, tx + (float)(ax * tl), ty - (float)(az * tl));
-                    g.DrawString("X", fAx, Brushes.IndianRed, tx + (float)(ax * (tl + 5)) - 3, ty - (float)(az * (tl + 5)) - 6);
-                    ax = -1 * syaw; ay = 1 * cyaw; az = ay * sp;
-                    g.DrawLine(Pens.LightGreen, tx, ty, tx + (float)(ax * tl), ty - (float)(az * tl));
-                    g.DrawString("Y", fAx, Brushes.LightGreen, tx + (float)(ax * (tl + 5)) - 3, ty - (float)(az * (tl + 5)) - 6);
-                    az = 1 * cp;
-                    g.DrawLine(Pens.DeepSkyBlue, tx, ty, tx, ty - (float)(az * tl));
-                    g.DrawString("Z", fAx, Brushes.DeepSkyBlue, tx - 3, ty - (float)(az * (tl + 5)) - 6);
-                }
+                using (Font fHud = new Font("Consolas", 8.0F, FontStyle.Bold))
+                using (Brush bHud = new SolidBrush(Color.FromArgb(200, 225, 255)))
+                    g.DrawString(hud, fHud, bHud, 8, 6);
+                return;
             }
-            else
+
+            // === 2D INTERACTIVE BLUEPRINT + LIVE DIMENSION CALLOUTS ===
+            canvasOpHits.Clear();
+            double pad = 52.0;
+            double spX = Math.Max(10.0, maxX - minX);
+            double spY = Math.Max(10.0, maxY - minY);
+            double scale = Math.Min((W - pad * 2) / spX, (H - pad * 2 - 22) / spY) * viewZoom;
+            if (scale < 0.05) scale = 0.05;
+            double midX = (minX + maxX) * 0.5, midY = (minY + maxY) * 0.5;
+            double ox = W * 0.5 - midX * scale + viewPanX;
+            double oy = (H - 18) * 0.5 + midY * scale + viewPanY;
+
+            // Subtle coordinate grid
+            using (Pen gridPen = new Pen(Color.FromArgb(24, 31, 44), 1F))
             {
-                // 2D Project + KMM
-                double spanX = Math.Max(5.0, maxX - minX);
-                double spanY = Math.Max(5.0, maxY - minY);
-                int pad = 28;
-                double scale = Math.Min((W - pad * 2) / spanX, (H - pad * 2 - 14) / spanY) * viewZoom;
-                double mCx2 = (minX + maxX) * 0.5, mCy2 = (minY + maxY) * 0.5;
-                double ox = pad + (W - pad * 2) * 0.5 - mCx2 * scale + viewPanX;
-                double oy = pad + (H - pad * 2 - 14) * 0.5 + mCy2 * scale + viewPanY;
+                double gridStep = (scale > 6.0) ? 5.0 : (scale > 2.2 ? 10.0 : (scale > 0.8 ? 20.0 : 50.0));
+                double gx0 = Math.Floor((minX - 20) / gridStep) * gridStep;
+                double gx1 = Math.Ceiling((maxX + 20) / gridStep) * gridStep;
+                for (double gx = gx0; gx <= gx1; gx += gridStep)
+                    g.DrawLine(gridPen, (float)(ox + gx * scale), 0, (float)(ox + gx * scale), H);
+                double gy0 = Math.Floor((minY - 20) / gridStep) * gridStep;
+                double gy1 = Math.Ceiling((maxY + 20) / gridStep) * gridStep;
+                for (double gy = gy0; gy <= gy1; gy += gridStep)
+                    g.DrawLine(gridPen, 0, (float)(oy - gy * scale), W, (float)(oy - gy * scale));
+            }
 
-                float x0s = (float)ox, y0s = (float)oy;
-                using (Pen axPen = new Pen(Color.FromArgb(45, 58, 76), 1F))
+            // World axes
+            using (Pen axPen = new Pen(Color.FromArgb(52, 66, 86), 1F))
+            {
+                g.DrawLine(axPen, (float)ox, 6, (float)ox, H - 20);
+                g.DrawLine(axPen, 6, (float)oy, W - 6, (float)oy);
+            }
+
+            if (chkShowRest != null && chkShowRest.Checked && lastGenResult != null && lastGenResult.RestBitmap != null)
+            {
+                double tlx, tly, trx, try_, blx, bly;
+                CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out tlx, out tly);
+                CamProjectGenerator.RotateXY(lastGenResult.RestWorldX1, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out trx, out try_);
+                CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY0, wp.BaseX, wp.BaseY, cA, sA, rotActive, out blx, out bly);
+                g.DrawImage(lastGenResult.RestBitmap, new PointF[] {
+                    new PointF((float)(ox + tlx * scale), (float)(oy - tly * scale)),
+                    new PointF((float)(ox + trx * scale), (float)(oy - try_ * scale)),
+                    new PointF((float)(ox + blx * scale), (float)(oy - bly * scale))
+                });
+            }
+
+            // Workpiece outline
+            PointF[] wpScr = new PointF[4];
+            for (int i = 0; i < 4; i++)
+            {
+                double rx, ry;
+                CamProjectGenerator.RotateXY(stockCorners[i, 0], stockCorners[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
+                wpScr[i] = new PointF((float)(ox + rx * scale), (float)(oy - ry * scale));
+            }
+            using (Pen wpPen = new Pen(Color.FromArgb(145, 100, 175, 255), 1.6F))
+            {
+                wpPen.DashStyle = DashStyle.Dash;
+                if (wp.Shape == 0) g.DrawPolygon(wpPen, wpScr);
+                else
                 {
-                    g.DrawLine(axPen, x0s, 6, x0s, H - 20);
-                    g.DrawLine(axPen, 6, y0s, W - 6, y0s);
-                }
-
-                if (chkShowRest != null && chkShowRest.Checked && lastGenResult != null && lastGenResult.RestBitmap != null)
-                {
-                    double tlx, tly, trx, try_, blx, bly;
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out tlx, out tly);
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX1, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out trx, out try_);
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY0, wp.BaseX, wp.BaseY, cA, sA, rotActive, out blx, out bly);
-                    g.DrawImage(lastGenResult.RestBitmap, new PointF[] {
-                        new PointF((float)(ox + tlx * scale), (float)(oy - tly * scale)),
-                        new PointF((float)(ox + trx * scale), (float)(oy - try_ * scale)),
-                        new PointF((float)(ox + blx * scale), (float)(oy - bly * scale))
-                    });
-                }
-
-                // Workpiece 2D outline (rotated)
-                using (Pen wpPen = new Pen(Color.FromArgb(145, 100, 175, 255), 1.6F))
-                {
-                    wpPen.DashStyle = DashStyle.Dash;
-                    if (wp.Shape == 0)
-                    {
-                        PointF[] poly = new PointF[4];
-                        for (int i = 0; i < 4; i++)
-                        {
-                            double rx, ry;
-                            CamProjectGenerator.RotateXY(stockCorners[i, 0], stockCorners[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
-                            poly[i] = new PointF((float)(ox + rx * scale), (float)(oy - ry * scale));
-                        }
-                        g.DrawPolygon(wpPen, poly);
-                    }
-                    else
-                    {
-                        float cxp = (float)(ox + wp.BaseX * scale), cyp = (float)(oy - wp.BaseY * scale);
-                        float rp = (float)(Math.Max(0.5, wp.WidthX * 0.5) * scale);
-                        g.DrawEllipse(wpPen, cxp - rp, cyp - rp, rp * 2, rp * 2);
-                    }
-                }
-
-                if (showKmm)
-                    scanForm.DrawKmmOverlay2D(g, ox, oy, scale);
-
-                MillForm.DrawToolpathPasses2D(g, segs, ox, oy, scale);
-
-                using (Pen zeroPen = new Pen(Color.Gold, 2F))
-                using (Font fG54 = new Font("Consolas", 7.6F, FontStyle.Bold))
-                {
-                    g.DrawLine(zeroPen, x0s - 7, y0s, x0s + 7, y0s);
-                    g.DrawLine(zeroPen, x0s, y0s - 7, x0s, y0s + 7);
-                    g.DrawString("G54 0,0", fG54, Brushes.Gold, x0s + 7, y0s - 12);
+                    float rr = (float)(wp.WidthX * 0.5 * scale);
+                    g.DrawEllipse(wpPen, (float)(ox + wp.BaseX * scale) - rr, (float)(oy - wp.BaseY * scale) - rr, rr * 2, rr * 2);
                 }
             }
 
+            // Clickable operation markers (hit-test boxes)
+            for (int oi = 0; oi < project.Operations.Count; oi++)
+            {
+                CamOperation op = project.Operations[oi];
+                double cxL = wp.BaseX + op.OffsetX;
+                double cyL = wp.BaseY + op.OffsetY;
+                double hw = 6.0, hh = 6.0;
+                if (op.Kind == CamOpKind.HoleSingle) { hw = hh = Math.Max(4.0, op.HoleD * 0.5); }
+                else if (op.Kind == CamOpKind.HoleGrid)
+                {
+                    double gw = Math.Max(0, (op.CountX - 1) * op.StepX);
+                    double gh = Math.Max(0, (op.CountY - 1) * op.StepY);
+                    cxL += gw * 0.5; cyL += gh * 0.5;
+                    hw = gw * 0.5 + Math.Max(4.0, op.HoleD * 0.5);
+                    hh = gh * 0.5 + Math.Max(4.0, op.HoleD * 0.5);
+                }
+                else if (op.Kind == CamOpKind.HoleCircle) { hw = hh = Math.Max(6.0, op.CircleDiameter * 0.5 + op.HoleD * 0.5); }
+                else if (op.Kind == CamOpKind.RectPocket || op.Kind == CamOpKind.FaceMill || op.Kind == CamOpKind.Chamfer45)
+                {
+                    hw = Math.Max(4.0, op.WidthX * 0.5);
+                    hh = Math.Max(4.0, op.WidthY * 0.5);
+                    if (op.OriginMode == 1) { cxL += hw; cyL += hh; }
+                }
+                else if (op.Kind == CamOpKind.Slot)
+                {
+                    hw = Math.Max(4.0, op.SlotLength * 0.5);
+                    hh = Math.Max(4.0, op.SlotWidth * 0.5);
+                    if (op.OriginMode == 1) cxL += hw;
+                }
+                double rCx, rCy;
+                CamProjectGenerator.RotateXY(cxL, cyL, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rCx, out rCy);
+                RectangleF rect = new RectangleF(
+                    (float)(ox + (rCx - hw) * scale) - 4,
+                    (float)(oy - (rCy + hh) * scale) - 4,
+                    (float)(hw * 2 * scale) + 8,
+                    (float)(hh * 2 * scale) + 8);
+                canvasOpHits.Add(new CanvasOpHit(oi, rect));
+                if (oi == selectedOpIndex && isCamMode && !inspectorWorkpieceMode)
+                {
+                    using (Pen selPen = new Pen(Color.FromArgb(180, 255, 195, 65), 1.4F))
+                    {
+                        selPen.DashStyle = DashStyle.Dot;
+                        g.DrawRectangle(selPen, rect.X, rect.Y, rect.Width, rect.Height);
+                    }
+                }
+            }
+
+            if (showKmm)
+            {
+                scanForm.DrawKmmOverlay2D(g, ox, oy, scale);
+            }
+
+            // Toolpath segments
+            using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.9F))
+            using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
+            using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.7F))
+            using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.0F))
+            {
+                rapidPen.DashStyle = DashStyle.Dash;
+                for (int pass = 0; pass < 4; pass++)
+                {
+                    int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
+                    Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
+                    for (int i = 0; i < segs.Count; i++)
+                    {
+                        ToolpathSeg s = segs[i];
+                        if (s.Kind != want) continue;
+                        g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                       (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                    }
+                }
+            }
+
+            // Live engineering dimension callouts (ShopMill style with proper extension lines outside part)
+            if (chkShowDims != null && chkShowDims.Checked && !rotActive)
+            {
+                using (Font fDim = new Font("Consolas", 7.8F, FontStyle.Bold))
+                using (Pen extPen = new Pen(Color.FromArgb(115, 100, 210, 240), 1.0F))
+                {
+                    extPen.DashStyle = DashStyle.Dot;
+                    float wx0 = (float)(ox + sx0 * scale), wx1 = (float)(ox + sx1 * scale);
+                    float wy0 = (float)(oy - sy0 * scale), wy1 = (float)(oy - sy1 * scale);
+
+                    // Overall X below workpiece
+                    g.DrawLine(extPen, wx0, wy0, wx0, wy0 + 26);
+                    g.DrawLine(extPen, wx1, wy0, wx1, wy0 + 26);
+                    DrawDimLine(g, wx0, wy0 + 22, wx1, wy0 + 22,
+                        string.Format(CultureInfo.InvariantCulture, "X={0:0.#}", wp.WidthX), activeFocusParam == "wpW", false, fDim);
+
+                    // Overall Y right of workpiece
+                    g.DrawLine(extPen, wx1, wy1, wx1 + 32, wy1);
+                    g.DrawLine(extPen, wx1, wy0, wx1 + 32, wy0);
+                    DrawDimLine(g, wx1 + 26, wy1, wx1 + 26, wy0,
+                        string.Format(CultureInfo.InvariantCulture, "Y={0:0.#}", wp.LengthY), activeFocusParam == "wpL", true, fDim);
+
+                    if (selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count)
+                    {
+                        CamOperation sop = project.Operations[selectedOpIndex];
+                        double geomCx = wp.BaseX + sop.OffsetX;
+                        double geomCy = wp.BaseY + sop.OffsetY;
+                        if (sop.Kind == CamOpKind.HoleGrid)
+                        {
+                            geomCx += Math.Max(0, (sop.CountX - 1) * sop.StepX) * 0.5;
+                            geomCy += Math.Max(0, (sop.CountY - 1) * sop.StepY) * 0.5;
+                        }
+                        else if (sop.OriginMode == 1 && (sop.Kind == CamOpKind.RectPocket || sop.Kind == CamOpKind.FaceMill || sop.Kind == CamOpKind.Chamfer45))
+                        {
+                            geomCx += sop.WidthX * 0.5;
+                            geomCy += sop.WidthY * 0.5;
+                        }
+                        else if (sop.OriginMode == 1 && sop.Kind == CamOpKind.Slot)
+                        {
+                            geomCx += sop.SlotLength * 0.5;
+                        }
+
+                        float sxOp = (float)(ox + geomCx * scale);
+                        float syOp = (float)(oy - geomCy * scale);
+
+                        // Crosshair at operation geometric center
+                        using (Pen cpPen = new Pen(Color.FromArgb(200, 255, 195, 65), 1.2F))
+                        {
+                            g.DrawLine(cpPen, sxOp - 5, syOp, sxOp + 5, syOp);
+                            g.DrawLine(cpPen, sxOp, syOp - 5, sxOp, syOp + 5);
+                        }
+
+                        // X distance from left edge (ABOVE top edge so it never overlaps the toolpath!)
+                        if (Math.Abs(geomCx - sx0) > 0.5)
+                        {
+                            float yDimTop = wy1 - 22;
+                            g.DrawLine(extPen, wx0, wy1, wx0, yDimTop - 4);
+                            g.DrawLine(extPen, sxOp, syOp, sxOp, yDimTop - 4);
+                            DrawDimLine(g, wx0, yDimTop, sxOp, yDimTop,
+                                string.Format(CultureInfo.InvariantCulture, "X={0:0.#}", geomCx - sx0), activeFocusParam == "offsetX", false, fDim);
+                        }
+                        // Y distance from bottom edge (LEFT of left edge so it never overlaps the toolpath!)
+                        if (Math.Abs(geomCy - sy0) > 0.5)
+                        {
+                            float xDimLeft = wx0 - 28;
+                            g.DrawLine(extPen, wx0, wy0, xDimLeft - 4, wy0);
+                            g.DrawLine(extPen, sxOp, syOp, xDimLeft - 4, syOp);
+                            DrawDimLine(g, xDimLeft, wy0, xDimLeft, syOp,
+                                string.Format(CultureInfo.InvariantCulture, "Y={0:0.#}", geomCy - sy0), activeFocusParam == "offsetY", true, fDim);
+                        }
+                        if (sop.Kind == CamOpKind.HoleSingle)
+                        {
+                            float rPx = (float)(sop.HoleD * 0.5 * scale);
+                            DrawDimLine(g, sxOp - rPx, syOp + rPx + 14, sxOp + rPx, syOp + rPx + 14,
+                                string.Format(CultureInfo.InvariantCulture, "Ø{0:0.#}", sop.HoleD), activeFocusParam == "diam", false, fDim);
+                        }
+                        else if (sop.Kind == CamOpKind.HoleGrid && sop.CountX > 1)
+                        {
+                            float x1p = (float)(ox + (wp.BaseX + sop.OffsetX) * scale);
+                            float x2p = (float)(ox + (wp.BaseX + sop.OffsetX + sop.StepX) * scale);
+                            float y1p = (float)(oy - (wp.BaseY + sop.OffsetY) * scale);
+                            DrawDimLine(g, x1p, y1p + 18, x2p, y1p + 18,
+                                string.Format(CultureInfo.InvariantCulture, "ΔX={0:0.#}", sop.StepX), activeFocusParam == "stepX", false, fDim);
+                        }
+                    }
+                }
+            }
+
+            // Optional CNC Machine travel envelope overlay
+            if (chkShowMachine != null && chkShowMachine.Checked && wp.EnableMachineLimits)
+            {
+                float mx0 = (float)(ox + 0 * scale);
+                float my0 = (float)(oy - 0 * scale);
+                float mw = (float)(wp.MachineMaxX * scale);
+                float mh = (float)(wp.MachineMaxY * scale);
+                bool over = (lastGenResult != null && lastGenResult.MachineLimitWarning);
+                Color mCol = over ? Color.FromArgb(200, 255, 95, 95) : Color.FromArgb(85, 255, 215, 130);
+                using (Pen mPen = new Pen(mCol, over ? 1.8F : 1.1F))
+                using (Font fM = new Font("Consolas", 7.4F))
+                using (Brush bM = new SolidBrush(mCol))
+                {
+                    mPen.DashStyle = DashStyle.DashDot;
+                    g.DrawRectangle(mPen, mx0, my0 - mh, mw, mh);
+                    g.DrawString(string.Format(CultureInfo.InvariantCulture, "Станок {0:0}×{1:0}", wp.MachineMaxX, wp.MachineMaxY),
+                        fM, bM, mx0 + 4, my0 - mh + 3);
+                }
+            }
+
+            // G54 (0,0) marker
+            float gx0s = (float)ox, gy0s = (float)oy;
+            using (Pen zp = new Pen(Color.Gold, 2F))
+            using (Font fG = new Font("Consolas", 7.6F, FontStyle.Bold))
+            {
+                g.DrawLine(zp, gx0s - 7, gy0s, gx0s + 7, gy0s);
+                g.DrawLine(zp, gx0s, gy0s - 7, gx0s, gy0s + 7);
+                g.DrawString("G54 0,0", fG, Brushes.Gold, gx0s + 7, gy0s - 12);
+            }
             using (Font fHud = new Font("Consolas", 8.0F, FontStyle.Bold))
             using (Brush bHud = new SolidBrush(Color.FromArgb(200, 225, 255)))
                 g.DrawString(hud, fHud, bHud, 8, 6);
-            using (Font fLeg = new Font("Segoe UI", 7.6F))
-                g.DrawString("Пунктир-синий=заготовка | Синий=контур | Бирюзовый=рез | Жёлтый=заход | G54 0,0", fLeg, Brushes.LightSlateGray, 8, H - 17);
+            using (Font fLeg = new Font("Segoe UI", 7.5F))
+                g.DrawString("Клик=выбрать операцию | Колесо=зум | ПКМ/ЛКМ=сдвиг | 2×клик=сброс", fLeg, Brushes.LightSlateGray, 8, H - 17);
+        }
+
+        private string SaveProjectFile(string path)
+        {
+            FlushAllPendingEdits();
+            string code = (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
+            main.SaveGCodeToFile(path, code);
+            lblProjectStatus.Text = "Сохранено: " + Path.GetFileName(path);
+            return path;
         }
 
         private void BtnSaveNc_Click(object sender, EventArgs e)
         {
-            FlushAllPendingEdits();
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
-                sfd.Filter = "NcStudio G-code (*.nc)|*.nc";
-                sfd.InitialDirectory = main.GetAppDir();
-                sfd.FileName = "project_part.nc";
+                sfd.Filter = "NcStudio NC (*.nc)|*.nc|Все файлы (*.*)|*.*";
+                sfd.FileName = "project_cam.nc";
+                if (main != null) sfd.InitialDirectory = main.GetAppDir();
                 if (sfd.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    main.SaveGCodeToFile(sfd.FileName, tbProjectCode.Text);
-                    lblProjectStatus.Text = "Сохранено: " + Path.GetFileName(sfd.FileName);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Ошибка записи файла:\r\n" + ex.Message, "Сохранение G-кода", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                try { SaveProjectFile(sfd.FileName); }
+                catch (Exception ex) { MessageBox.Show("Ошибка записи файла: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
 
         private void BtnOpenNc_Click(object sender, EventArgs e)
         {
-            FlushAllPendingEdits();
             try
             {
                 string full = Path.Combine(main.GetAppDir(), "project_part.nc");
-                main.SaveGCodeToFile(full, tbProjectCode.Text);
+                SaveProjectFile(full);
                 string msg;
                 main.OpenFileInNcStudio(full, out msg);
                 if (msg.Length > 0) lblProjectStatus.Text = msg;
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Ошибка записи/открытия файла:\r\n" + ex.Message, "Открытие в NcStudio", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch (Exception ex) { MessageBox.Show("Ошибка: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         private void BtnRunDll_Click(object sender, EventArgs e)
         {
             FlushAllPendingEdits();
-            string code = tbProjectCode.Text ?? "";
+            string code = (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
             if (code.Contains("' ERROR:"))
             {
                 MessageBox.Show("В программе обнаружена ошибка (' ERROR:).\r\nИсправьте параметры операций перед запуском!",
@@ -1476,9 +2031,15 @@ namespace NcStudioProbeGen
                 MessageBox.Show("Нет включённых операций в проекте!", "Запуск", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            if (lastGenResult != null && lastGenResult.MachineLimitWarning)
+            {
+                if (MessageBox.Show(lastGenResult.MachineLimitText + "\r\n\r\nВсё равно запустить обработку?",
+                    "Выход за габариты станка", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+            }
             if (lastGenResult != null && lastGenResult.AnyZeroRpm)
             {
-                if (MessageBox.Show("В одной из операций обороты S = 0 (шпиндель ВЫКЛЮЧЕН)!\r\nЗапустить траекторию без вращения шпинделя?",
+                if (MessageBox.Show("В одной из операций обороты S = 0!\r\nЗапустить траекторию без вращения шпинделя?",
                     "Шпиндель выключен", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                     return;
             }

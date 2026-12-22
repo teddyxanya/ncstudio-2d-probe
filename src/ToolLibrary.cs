@@ -1,0 +1,372 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.Text;
+using System.Windows.Forms;
+
+namespace NcStudioProbeGen
+{
+    public class ToolPreset
+    {
+        public int Number = 1;
+        public string Name = "Фреза Ø6";
+        public ToolCategory Category = ToolCategory.FlatEndMill;
+        public double Diameter = 6.0;
+        public double TipDiameter = 0.0;
+        public double Rpm = 12000.0;
+        public double FeedXY = 600.0;
+        public double FeedZ = 200.0;
+        public double FeedEntry = 300.0;
+        public double PassZ = 1.0;
+        public double StepPct = 60.0;
+
+        public ToolPreset Clone()
+        {
+            ToolPreset t = new ToolPreset();
+            t.Number = Number;
+            t.Name = Name;
+            t.Category = Category;
+            t.Diameter = Diameter;
+            t.TipDiameter = TipDiameter;
+            t.Rpm = Rpm;
+            t.FeedXY = FeedXY;
+            t.FeedZ = FeedZ;
+            t.FeedEntry = FeedEntry;
+            t.PassZ = PassZ;
+            t.StepPct = StepPct;
+            return t;
+        }
+
+        public string DisplayLabel()
+        {
+            return string.Format(CultureInfo.InvariantCulture, "T{0}: {1} (Ø{2:0.#})", Number, Name, Diameter);
+        }
+
+        public string Serialize()
+        {
+            string safeName = (Name ?? "").Replace("|", "/").Replace(";", ",").Replace("\r", " ").Replace("\n", " ");
+            return string.Format(CultureInfo.InvariantCulture,
+                "{0}|{1}|{2}|{3:0.###}|{4:0.###}|{5:0.#}|{6:0.#}|{7:0.#}|{8:0.#}|{9:0.###}|{10:0.#}",
+                Number, safeName, (int)Category, Diameter, TipDiameter, Rpm, FeedXY, FeedZ, FeedEntry, PassZ, StepPct);
+        }
+
+        public static ToolPreset Deserialize(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            string[] p = raw.Split('|');
+            if (p.Length < 11) return null;
+            ToolPreset t = new ToolPreset();
+            int n;
+            if (int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) t.Number = Math.Max(1, n);
+            t.Name = p[1];
+            int cat;
+            if (int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out cat))
+            {
+                if (cat >= 0 && cat <= 3) t.Category = (ToolCategory)cat;
+            }
+            double v;
+            if (double.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.05) t.Diameter = v;
+            if (double.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0.0) t.TipDiameter = v;
+            if (double.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0.0) t.Rpm = v;
+            if (double.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedXY = v;
+            if (double.TryParse(p[7], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedZ = v;
+            if (double.TryParse(p[8], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedEntry = v;
+            if (double.TryParse(p[9], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.01) t.PassZ = v;
+            if (double.TryParse(p[10], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 5.0 && v <= 95.0) t.StepPct = v;
+            return t;
+        }
+    }
+
+    public class ToolLibrary
+    {
+        public List<ToolPreset> Tools = new List<ToolPreset>();
+
+        public ToolLibrary()
+        {
+            ResetDefaults();
+        }
+
+        public void ResetDefaults()
+        {
+            Tools.Clear();
+            Tools.Add(new ToolPreset { Number = 1, Name = "Концевая Ø6 (Al)", Category = ToolCategory.FlatEndMill, Diameter = 6.0, TipDiameter = 0.0, Rpm = 14000, FeedXY = 700, FeedZ = 220, FeedEntry = 350, PassZ = 1.0, StepPct = 60 });
+            Tools.Add(new ToolPreset { Number = 2, Name = "Концевая Ø3 (чист.)", Category = ToolCategory.FlatEndMill, Diameter = 3.0, TipDiameter = 0.0, Rpm = 18000, FeedXY = 450, FeedZ = 150, FeedEntry = 220, PassZ = 0.5, StepPct = 45 });
+            Tools.Add(new ToolPreset { Number = 3, Name = "Торцовая Ø20", Category = ToolCategory.FaceMill, Diameter = 20.0, TipDiameter = 0.0, Rpm = 9000, FeedXY = 900, FeedZ = 200, FeedEntry = 350, PassZ = 0.5, StepPct = 65 });
+            Tools.Add(new ToolPreset { Number = 4, Name = "Фасочная 90° Ø6", Category = ToolCategory.ChamferMill90, Diameter = 6.0, TipDiameter = 0.5, Rpm = 14000, FeedXY = 500, FeedZ = 180, FeedEntry = 260, PassZ = 1.0, StepPct = 50 });
+            Tools.Add(new ToolPreset { Number = 5, Name = "Сверло Ø5", Category = ToolCategory.Drill, Diameter = 5.0, TipDiameter = 0.0, Rpm = 4500, FeedXY = 300, FeedZ = 140, FeedEntry = 140, PassZ = 2.0, StepPct = 50 });
+        }
+
+        public ToolPreset FindByNumber(int num)
+        {
+            for (int i = 0; i < Tools.Count; i++)
+                if (Tools[i].Number == num) return Tools[i];
+            return null;
+        }
+
+        public int NextFreeNumber()
+        {
+            int max = 0;
+            for (int i = 0; i < Tools.Count; i++)
+                if (Tools[i].Number > max) max = Tools[i].Number;
+            return max + 1;
+        }
+
+        public void SaveToDict(Dictionary<string, string> dst)
+        {
+            if (dst == null) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Tools.Count; i++)
+            {
+                if (i > 0) sb.Append(";");
+                sb.Append(Tools[i].Serialize());
+            }
+            dst["tool_lib_v1"] = sb.ToString();
+        }
+
+        public void LoadFromDict(Dictionary<string, string> src)
+        {
+            if (src == null) return;
+            string raw;
+            if (!src.TryGetValue("tool_lib_v1", out raw) || string.IsNullOrEmpty(raw)) return;
+            string[] items = raw.Split(';');
+            List<ToolPreset> parsed = new List<ToolPreset>();
+            for (int i = 0; i < items.Length; i++)
+            {
+                ToolPreset tp = ToolPreset.Deserialize(items[i]);
+                if (tp != null) parsed.Add(tp);
+            }
+            if (parsed.Count > 0)
+            {
+                Tools.Clear();
+                Tools.AddRange(parsed);
+            }
+        }
+    }
+
+    public class ToolLibraryDialog : Form
+    {
+        private ToolLibrary library;
+        private ListBox lstTools;
+        private TextBox tbNum, tbName, tbD, tbTipD, tbRpm, tbFxy, tbFz, tbFent, tbPassZ, tbStepPct;
+        private ComboBox cbCat;
+        private bool suppress = false;
+
+        public ToolLibraryDialog(ToolLibrary lib)
+        {
+            library = lib;
+            BuildUI();
+            RefreshList(0);
+        }
+
+        private void BuildUI()
+        {
+            this.Text = "Библиотека инструментов (фрезы и свёрла)";
+            this.Size = new Size(640, 390);
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.BackColor = Color.FromArgb(22, 26, 34);
+            this.ForeColor = Color.FromArgb(230, 236, 245);
+            this.Font = new Font("Segoe UI", 8.6F);
+
+            lstTools = new ListBox();
+            lstTools.Location = new Point(12, 12);
+            lstTools.Size = new Size(238, 286);
+            lstTools.BackColor = Color.FromArgb(16, 20, 27);
+            lstTools.ForeColor = Color.White;
+            lstTools.BorderStyle = BorderStyle.FixedSingle;
+            lstTools.SelectedIndexChanged += delegate {
+                if (suppress) return;
+                LoadSelectedToFields();
+            };
+            this.Controls.Add(lstTools);
+
+            Button btnAdd = MakeBtn("+ Добавить", 12, 306, 86, Color.FromArgb(35, 118, 72));
+            btnAdd.Click += delegate {
+                ToolPreset t = new ToolPreset();
+                t.Number = library.NextFreeNumber();
+                t.Name = "Новая фреза Ø6";
+                library.Tools.Add(t);
+                RefreshList(library.Tools.Count - 1);
+            };
+            Button btnDel = MakeBtn("Удалить", 104, 306, 74, Color.FromArgb(128, 46, 52));
+            btnDel.Click += delegate {
+                int idx = lstTools.SelectedIndex;
+                if (idx >= 0 && idx < library.Tools.Count)
+                {
+                    library.Tools.RemoveAt(idx);
+                    RefreshList(Math.Min(idx, library.Tools.Count - 1));
+                }
+            };
+            Button btnReset = MakeBtn("Сброс", 184, 306, 66, Color.FromArgb(52, 62, 80));
+            btnReset.Click += delegate {
+                library.ResetDefaults();
+                RefreshList(0);
+            };
+            this.Controls.AddRange(new Control[] { btnAdd, btnDel, btnReset });
+
+            GroupBox gb = new GroupBox();
+            gb.Text = "Параметры инструмента";
+            gb.ForeColor = Color.FromArgb(135, 205, 255);
+            gb.Location = new Point(262, 10);
+            gb.Size = new Size(354, 288);
+            gb.BackColor = Color.FromArgb(30, 36, 48);
+            this.Controls.Add(gb);
+
+            gb.Controls.Add(MakeLbl("Номер T:", 12, 26, 72));
+            tbNum = MakeTb(88, 23, 60);
+            gb.Controls.Add(MakeLbl("Название:", 12, 56, 72));
+            tbName = MakeTb(88, 53, 250);
+
+            gb.Controls.Add(MakeLbl("Тип:", 12, 86, 72));
+            cbCat = new ComboBox();
+            cbCat.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbCat.Location = new Point(88, 83);
+            cbCat.Size = new Size(250, 22);
+            cbCat.BackColor = Color.FromArgb(18, 22, 29);
+            cbCat.ForeColor = Color.White;
+            cbCat.Items.AddRange(new object[] { "Концевая", "Фасочная 90°", "Сверло", "Торцовая" });
+            cbCat.SelectedIndexChanged += delegate { ApplyFieldsToSelected(); };
+            gb.Controls.Add(cbCat);
+
+            gb.Controls.Add(MakeLbl("Диаметр D:", 12, 120, 88));
+            tbD = MakeTb(102, 117, 68);
+            gb.Controls.Add(MakeLbl("Кончик d0:", 184, 120, 82));
+            tbTipD = MakeTb(268, 117, 70);
+
+            gb.Controls.Add(MakeLbl("Обороты S:", 12, 152, 88));
+            tbRpm = MakeTb(102, 149, 68);
+            gb.Controls.Add(MakeLbl("Подача Fxy:", 184, 152, 82));
+            tbFxy = MakeTb(268, 149, 70);
+
+            gb.Controls.Add(MakeLbl("Врезание Fz:", 12, 184, 88));
+            tbFz = MakeTb(102, 181, 68);
+            gb.Controls.Add(MakeLbl("Подвод F:", 184, 184, 82));
+            tbFent = MakeTb(268, 181, 70);
+
+            gb.Controls.Add(MakeLbl("Съём ap (Z):", 12, 216, 88));
+            tbPassZ = MakeTb(102, 213, 68);
+            gb.Controls.Add(MakeLbl("Шаг (% D):", 184, 216, 82));
+            tbStepPct = MakeTb(268, 213, 70);
+
+            Label lHint = new Label();
+            lHint.Text = "Изменения сохраняются автоматически при вводе.\r\nПри выборе инструмента в операции режимы подставятся сами.";
+            lHint.Location = new Point(12, 246);
+            lHint.Size = new Size(328, 34);
+            lHint.ForeColor = Color.FromArgb(155, 178, 208);
+            lHint.Font = new Font("Segoe UI", 7.8F);
+            gb.Controls.Add(lHint);
+
+            gb.Controls.AddRange(new Control[] { tbNum, tbName, tbD, tbTipD, tbRpm, tbFxy, tbFz, tbFent, tbPassZ, tbStepPct });
+
+            Button btnOk = MakeBtn("Готово", 516, 306, 100, Color.FromArgb(31, 92, 168));
+            btnOk.DialogResult = DialogResult.OK;
+            this.Controls.Add(btnOk);
+            this.AcceptButton = btnOk;
+        }
+
+        private Label MakeLbl(string txt, int x, int y, int w)
+        {
+            Label l = new Label();
+            l.Text = txt;
+            l.Location = new Point(x, y);
+            l.Size = new Size(w, 18);
+            l.ForeColor = Color.FromArgb(205, 218, 236);
+            return l;
+        }
+
+        private TextBox MakeTb(int x, int y, int w)
+        {
+            TextBox tb = new TextBox();
+            tb.Location = new Point(x, y);
+            tb.Size = new Size(w, 21);
+            tb.BackColor = Color.FromArgb(16, 20, 27);
+            tb.ForeColor = Color.White;
+            tb.BorderStyle = BorderStyle.FixedSingle;
+            tb.TextChanged += delegate { ApplyFieldsToSelected(); };
+            return tb;
+        }
+
+        private Button MakeBtn(string txt, int x, int y, int w, Color bg)
+        {
+            Button b = new Button();
+            b.Text = txt;
+            b.Location = new Point(x, y);
+            b.Size = new Size(w, 28);
+            b.BackColor = bg;
+            b.ForeColor = Color.White;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            return b;
+        }
+
+        private void RefreshList(int selectIdx)
+        {
+            suppress = true;
+            lstTools.Items.Clear();
+            for (int i = 0; i < library.Tools.Count; i++)
+                lstTools.Items.Add(library.Tools[i].DisplayLabel());
+            if (selectIdx >= 0 && selectIdx < lstTools.Items.Count)
+                lstTools.SelectedIndex = selectIdx;
+            suppress = false;
+            LoadSelectedToFields();
+        }
+
+        private void LoadSelectedToFields()
+        {
+            int idx = lstTools.SelectedIndex;
+            if (idx < 0 || idx >= library.Tools.Count) return;
+            ToolPreset t = library.Tools[idx];
+            suppress = true;
+            tbNum.Text = t.Number.ToString(CultureInfo.InvariantCulture);
+            tbName.Text = t.Name;
+            cbCat.SelectedIndex = Math.Max(0, Math.Min(3, (int)t.Category));
+            tbD.Text = t.Diameter.ToString("0.###", CultureInfo.InvariantCulture);
+            tbTipD.Text = t.TipDiameter.ToString("0.###", CultureInfo.InvariantCulture);
+            tbRpm.Text = t.Rpm.ToString("0.#", CultureInfo.InvariantCulture);
+            tbFxy.Text = t.FeedXY.ToString("0.#", CultureInfo.InvariantCulture);
+            tbFz.Text = t.FeedZ.ToString("0.#", CultureInfo.InvariantCulture);
+            tbFent.Text = t.FeedEntry.ToString("0.#", CultureInfo.InvariantCulture);
+            tbPassZ.Text = t.PassZ.ToString("0.###", CultureInfo.InvariantCulture);
+            tbStepPct.Text = t.StepPct.ToString("0.#", CultureInfo.InvariantCulture);
+            suppress = false;
+        }
+
+        private void ApplyFieldsToSelected()
+        {
+            if (suppress) return;
+            int idx = lstTools.SelectedIndex;
+            if (idx < 0 || idx >= library.Tools.Count) return;
+            ToolPreset t = library.Tools[idx];
+            int n;
+            if (int.TryParse(tbNum.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 1) t.Number = n;
+            t.Name = tbName.Text.Trim();
+            if (cbCat.SelectedIndex >= 0 && cbCat.SelectedIndex <= 3) t.Category = (ToolCategory)cbCat.SelectedIndex;
+            t.Diameter = Math.Max(0.1, ParseD(tbD, t.Diameter));
+            t.TipDiameter = Math.Max(0.0, ParseD(tbTipD, t.TipDiameter));
+            t.Rpm = Math.Max(0.0, ParseD(tbRpm, t.Rpm));
+            t.FeedXY = Math.Max(1.0, ParseD(tbFxy, t.FeedXY));
+            t.FeedZ = Math.Max(1.0, ParseD(tbFz, t.FeedZ));
+            t.FeedEntry = Math.Max(1.0, ParseD(tbFent, t.FeedEntry));
+            t.PassZ = Math.Max(0.05, ParseD(tbPassZ, t.PassZ));
+            t.StepPct = Math.Max(5.0, Math.Min(95.0, ParseD(tbStepPct, t.StepPct)));
+
+            suppress = true;
+            lstTools.Items[idx] = t.DisplayLabel();
+            suppress = false;
+        }
+
+        private static double ParseD(TextBox tb, double fallback)
+        {
+            if (tb == null) return fallback;
+            string s = (tb.Text ?? "").Trim().Replace(',', '.');
+            double v;
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
+                return v;
+            return fallback;
+        }
+    }
+}

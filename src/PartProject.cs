@@ -42,6 +42,10 @@ namespace NcStudioProbeGen
         public double Thickness = 10.0;
         public double AngleDeg = 0.0;
         public bool ApplyRotation = false;
+        public bool EnableMachineLimits = true;
+        public double MachineMaxX = 300.0;
+        public double MachineMaxY = 400.0;
+        public double MachineMaxZ = 100.0;
 
         public WorkpieceSpec Clone()
         {
@@ -56,6 +60,10 @@ namespace NcStudioProbeGen
             w.Thickness = Thickness;
             w.AngleDeg = AngleDeg;
             w.ApplyRotation = ApplyRotation;
+            w.EnableMachineLimits = EnableMachineLimits;
+            w.MachineMaxX = MachineMaxX;
+            w.MachineMaxY = MachineMaxY;
+            w.MachineMaxZ = MachineMaxZ;
             return w;
         }
 
@@ -264,6 +272,7 @@ namespace NcStudioProbeGen
         public double OffsetX = 0.0;
         public double OffsetY = 0.0;
         public int OriginMode = 0; // 0 = center, 1 = bottom-left
+        public int ToolNumber = 0; // 0 = manual, >0 = ToolLibrary preset number
         public double WidthX = 100.0;
         public double WidthY = 60.0;
 
@@ -496,6 +505,7 @@ namespace NcStudioProbeGen
             c.OffsetX = OffsetX;
             c.OffsetY = OffsetY;
             c.OriginMode = OriginMode;
+            c.ToolNumber = ToolNumber;
             c.WidthX = WidthX;
             c.WidthY = WidthY;
             c.Depth = Depth;
@@ -787,6 +797,9 @@ namespace NcStudioProbeGen
         public string LastArcMismatch = "";
         public double MaxCutDepth = 0.0;
         public bool DepthWarning = false;
+        public double PathMinX = 0.0, PathMaxX = 0.0, PathMinY = 0.0, PathMaxY = 0.0, PathMinZ = 0.0, PathMaxZ = 0.0;
+        public bool MachineLimitWarning = false;
+        public string MachineLimitText = "";
         public bool ChamferTooLarge = false;
         public string ChamferCalcText = "";
         public string StatusText = "Готово";
@@ -1152,6 +1165,46 @@ namespace NcStudioProbeGen
             res.LastArcMismatch = ctx.LastArcMismatch;
             res.MaxCutDepth = ctx.MaxCutDepth;
             res.DepthWarning = (ctx.MaxCutDepth > partThick + 1e-4);
+
+            // Compute toolpath envelope & check CNC machine travel limits
+            double pMinX = 0, pMaxX = 0, pMinY = 0, pMaxY = 0, pMinZ = 0, pMaxZ = 0;
+            bool hasSeg = false;
+            for (int si = 0; si < ctx.PreviewSegs.Count; si++)
+            {
+                ToolpathSeg sg = ctx.PreviewSegs[si];
+                if (!hasSeg)
+                {
+                    pMinX = Math.Min(sg.X1, sg.X2); pMaxX = Math.Max(sg.X1, sg.X2);
+                    pMinY = Math.Min(sg.Y1, sg.Y2); pMaxY = Math.Max(sg.Y1, sg.Y2);
+                    pMinZ = Math.Min(sg.Z1, sg.Z2); pMaxZ = Math.Max(sg.Z1, sg.Z2);
+                    hasSeg = true;
+                }
+                else
+                {
+                    if (sg.X1 < pMinX) pMinX = sg.X1; if (sg.X1 > pMaxX) pMaxX = sg.X1;
+                    if (sg.X2 < pMinX) pMinX = sg.X2; if (sg.X2 > pMaxX) pMaxX = sg.X2;
+                    if (sg.Y1 < pMinY) pMinY = sg.Y1; if (sg.Y1 > pMaxY) pMaxY = sg.Y1;
+                    if (sg.Y2 < pMinY) pMinY = sg.Y2; if (sg.Y2 > pMaxY) pMaxY = sg.Y2;
+                    if (sg.Z1 < pMinZ) pMinZ = sg.Z1; if (sg.Z1 > pMaxZ) pMaxZ = sg.Z1;
+                    if (sg.Z2 < pMinZ) pMinZ = sg.Z2; if (sg.Z2 > pMaxZ) pMaxZ = sg.Z2;
+                }
+            }
+            res.PathMinX = pMinX; res.PathMaxX = pMaxX;
+            res.PathMinY = pMinY; res.PathMaxY = pMaxY;
+            res.PathMinZ = pMinZ; res.PathMaxZ = pMaxZ;
+            if (wp.EnableMachineLimits)
+            {
+                double spanX = Math.Max(pMaxX - pMinX, wp.WidthX);
+                double spanY = Math.Max(pMaxY - pMinY, wp.Shape == 1 ? wp.WidthX : wp.LengthY);
+                double spanZ = Math.Max(pMaxZ - pMinZ, wp.Thickness);
+                if (spanX > wp.MachineMaxX + 1e-4 || spanY > wp.MachineMaxY + 1e-4 || spanZ > wp.MachineMaxZ + 1e-4)
+                {
+                    res.MachineLimitWarning = true;
+                    res.MachineLimitText = string.Format(CultureInfo.InvariantCulture,
+                        "⚠ Габариты ({0:0.#}×{1:0.#}×{2:0.#}) > станок ({3:0.#}×{4:0.#}×{5:0.#})!",
+                        spanX, spanY, spanZ, wp.MachineMaxX, wp.MachineMaxY, wp.MachineMaxZ);
+                }
+            }
             res.ChamferTooLarge = ctx.ChamferTooLarge;
             res.ChamferCalcText = ctx.ChamferCalcText;
             res.StockKind = ctx.StockKind;

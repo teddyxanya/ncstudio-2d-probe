@@ -453,19 +453,35 @@ namespace NcStudioProbeGen
         public event EventHandler OperationChanged;
         public event EventHandler ContentHeightChanged;
 
+        public event Action<string> ActiveParamChanged;
+        public event Action ToolLibraryRequested;
+        private ToolLibrary toolLibrary = null;
+        private Panel pnlToolRow;
+        private ComboBox cbToolPreset;
+        private Button[] anchorButtons = new Button[9];
+        private int selectedAnchor = 4; // 0=TL,1=TC,2=TR,3=ML,4=MC(Center),5=MR,6=BL,7=BC,8=BR
+        private Label lblAnchorName;
+        private static readonly string[] AnchorLabels = new string[] {
+            "Лев.верх", "Верх", "Прав.верх",
+            "Лево", "Центр", "Право",
+            "Лев.низ", "Низ", "Прав.низ"
+        };
+
         private Panel pnlLeft, pnlRightHost, pnlOpOffset;
         private Panel pnlOpChamfer, pnlOpFace, pnlOpBore, pnlOpPocket, pnlOpGrid, pnlOpCircle, pnlOpSlot, pnlOpContour;
         private GroupBox gbSource, gbCommon;
         private Panel pnlAdvWrap, pnlAdvanced;
         private Button btnAdvToggle;
         private bool advExpanded = false;
+        private bool forceLocalGen = false;
+        private bool showLocalOrigin = false;
         private BufferedPanel pnlToolpath;
         private SplitContainer splitMill;
 
         private ComboBox cbOp, cbLocalOrigin, cbChGeom, cbChEdgeDir, cbChScanSide;
         private ComboBox cbEntryZ, cbLeadType, cbCutDir;
         private ComboBox cbBoreMode, cbGridMode, cbCircleMode, cbContourSide;
-        private Label lblLocalOrigin, lblBorePitchOrPeck, lblGridPitchOrPeck, lblCirclePitchOrPeck;
+        private Label lblLocalOrigin, lblOpHeader, lblBorePitchOrPeck, lblGridPitchOrPeck, lblCirclePitchOrPeck;
         private TextBox tbOpOffsetX, tbOpOffsetY;
         private TextBox tbBaseX, tbBaseY, tbBaseZ, tbMillProbeF, tbMillProbeZF;
         private TextBox tbPartAngle, tbPartThick;
@@ -558,6 +574,7 @@ namespace NcStudioProbeGen
             };
             RefreshMeasuredSources(-1);
             UpdateOpVisibility();
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -607,18 +624,208 @@ namespace NcStudioProbeGen
             if (pnlLeft != null)
             {
                 pnlLeft.Dock = hostedMode ? DockStyle.Fill : DockStyle.Left;
-                pnlLeft.AutoScroll = !hostedMode;
+                pnlLeft.AutoScroll = true;
+                pnlLeft.Padding = new Padding(0, 0, 0, 14);
                 if (!hostedMode) pnlLeft.Width = 342;
             }
             if (gbSource != null)
             {
                 gbSource.Visible = !hostedMode;
             }
+            if (pnlToolRow != null)
+            {
+                pnlToolRow.Visible = hostedMode;
+            }
             if (pnlOpOffset != null)
             {
                 pnlOpOffset.Visible = hostedMode;
             }
             RelayoutLeftPanel();
+        }
+
+        public void SetToolLibrary(ToolLibrary lib)
+        {
+            toolLibrary = lib;
+            RefreshToolPresetDropdown();
+        }
+
+        public void RefreshToolPresetDropdown()
+        {
+            if (cbToolPreset == null) return;
+            bool oldSup = suppressMillRegen;
+            suppressMillRegen = true;
+            try
+            {
+                cbToolPreset.Items.Clear();
+                cbToolPreset.Items.Add("(вручную)");
+                int selIdx = 0;
+                if (toolLibrary != null)
+                {
+                    for (int i = 0; i < toolLibrary.Tools.Count; i++)
+                    {
+                        ToolPreset tp = toolLibrary.Tools[i];
+                        cbToolPreset.Items.Add(tp.DisplayLabel());
+                        if (boundOperation != null && boundOperation.ToolNumber == tp.Number)
+                            selIdx = i + 1;
+                    }
+                }
+                if (selIdx < cbToolPreset.Items.Count) cbToolPreset.SelectedIndex = selIdx;
+            }
+            finally { suppressMillRegen = oldSup; }
+        }
+
+        public void ApplyToolPreset(ToolPreset tp)
+        {
+            if (tp == null) return;
+            bool oldSup = suppressMillRegen;
+            suppressMillRegen = true;
+            try
+            {
+                if (boundOperation != null) boundOperation.ToolNumber = tp.Number;
+                string sd = tp.Diameter.ToString("0.###", CultureInfo.InvariantCulture);
+                string sTip = tp.TipDiameter.ToString("0.###", CultureInfo.InvariantCulture);
+                string sRpm = tp.Rpm.ToString("0.#", CultureInfo.InvariantCulture);
+                string sFxy = tp.FeedXY.ToString("0.#", CultureInfo.InvariantCulture);
+                string sFz = tp.FeedZ.ToString("0.#", CultureInfo.InvariantCulture);
+                string sFent = tp.FeedEntry.ToString("0.#", CultureInfo.InvariantCulture);
+                string sAp = tp.PassZ.ToString("0.###", CultureInfo.InvariantCulture);
+                string sStep = tp.StepPct.ToString("0.#", CultureInfo.InvariantCulture);
+
+                if (tbSpindle != null) tbSpindle.Text = sRpm;
+                if (tbFeedXY != null) tbFeedXY.Text = sFxy;
+                if (tbFeedZ != null) tbFeedZ.Text = sFz;
+                if (tbFeedEntry != null) tbFeedEntry.Text = sFent;
+
+                if (tbChToolD != null) tbChToolD.Text = sd;
+                if (tbChTipD != null) tbChTipD.Text = sTip;
+                if (tbFaceToolD != null) tbFaceToolD.Text = sd;
+                if (tbFacePassZ != null) tbFacePassZ.Text = sAp;
+                if (tbFaceStepPct != null) tbFaceStepPct.Text = sStep;
+                if (tbBoreToolD != null) tbBoreToolD.Text = sd;
+                if (tbBorePitchZ != null) tbBorePitchZ.Text = sAp;
+                if (tbPocketToolD != null) tbPocketToolD.Text = sd;
+                if (tbPocketPassZ != null) tbPocketPassZ.Text = sAp;
+                if (tbPocketStepPct != null) tbPocketStepPct.Text = sStep;
+                if (tbGridToolD != null) tbGridToolD.Text = sd;
+                if (tbGridPitchOrPeck != null) tbGridPitchOrPeck.Text = sAp;
+                if (tbCircleToolD != null) tbCircleToolD.Text = sd;
+                if (tbCirclePitchOrPeck != null) tbCirclePitchOrPeck.Text = sAp;
+                if (tbSlotToolD != null) tbSlotToolD.Text = sd;
+                if (tbSlotPassZ != null) tbSlotPassZ.Text = sAp;
+                if (tbSlotStepPct != null) tbSlotStepPct.Text = sStep;
+                if (tbContourToolD != null) tbContourToolD.Text = sd;
+                if (tbContourPassZ != null) tbContourPassZ.Text = sAp;
+            }
+            finally { suppressMillRegen = oldSup; }
+            RegenerateMillCode();
+        }
+
+        private void WireFocusParam(TextBox tb, string paramName)
+        {
+            if (tb == null) return;
+            tb.Enter += delegate { if (ActiveParamChanged != null) ActiveParamChanged(paramName); };
+            tb.Leave += delegate { if (ActiveParamChanged != null) ActiveParamChanged(""); };
+        }
+
+        public void SetAnchor(int idx, bool applyToOffset)
+        {
+            if (idx < -1 || idx > 8) idx = -1;
+            selectedAnchor = idx;
+            for (int i = 0; i < 9; i++)
+            {
+                if (anchorButtons[i] == null) continue;
+                bool active = (i == selectedAnchor);
+                anchorButtons[i].BackColor = active ? Color.FromArgb(46, 130, 210) : Color.FromArgb(46, 54, 70);
+                anchorButtons[i].FlatAppearance.BorderColor = active ? Color.FromArgb(135, 205, 255) : Color.FromArgb(72, 84, 106);
+            }
+            if (lblAnchorName != null)
+                lblAnchorName.Text = (selectedAnchor >= 0) ? ("Точка: " + AnchorLabels[selectedAnchor]) : "Точка: Своя";
+            if (applyToOffset && selectedAnchor >= 0)
+            {
+                ApplyAnchorPresetToOffset(selectedAnchor);
+            }
+        }
+
+        private void ComputeAnchorOffset(int anchorIdx, out double tx, out double ty)
+        {
+            WorkpieceSpec wp = boundWorkpiece ?? new WorkpieceSpec();
+            double x0, y0, x1, y1;
+            wp.GetLocalStockBounds(out x0, out y0, out x1, out y1);
+            // Convert bounds to workpiece-local offsets relative to (wp.BaseX, wp.BaseY)
+            x0 -= wp.BaseX; x1 -= wp.BaseX;
+            y0 -= wp.BaseY; y1 -= wp.BaseY;
+
+            int col = anchorIdx % 3; // 0=L, 1=C, 2=R
+            int row = anchorIdx / 3; // 0=T, 1=M, 2=B
+            tx = (col == 0) ? x0 : (col == 1 ? (x0 + x1) * 0.5 : x1);
+            ty = (row == 0) ? y1 : (row == 1 ? (y0 + y1) * 0.5 : y0);
+
+            double opSpanX = 0.0, opSpanY = 0.0;
+            bool opUsesCorner = (cbLocalOrigin != null && cbLocalOrigin.Visible && cbLocalOrigin.SelectedIndex == 1);
+            int op = (cbOp != null) ? cbOp.SelectedIndex : 0;
+            if (op == 4)
+            {
+                int nx = Math.Max(1, (int)Math.Round(ParseM(tbGridCountX, 1.0)));
+                int ny = Math.Max(1, (int)Math.Round(ParseM(tbGridCountY, 1.0)));
+                opSpanX = (nx - 1) * ParseM(tbGridStepX, 0.0);
+                opSpanY = (ny - 1) * ParseM(tbGridStepY, 0.0);
+                opUsesCorner = true;
+            }
+            else if (opUsesCorner)
+            {
+                if (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1))
+                {
+                    opSpanX = ParseM(tbChDimX, 0.0);
+                    opSpanY = ParseM(tbChDimY, 0.0);
+                }
+                else if (op == 1) { opSpanX = ParseM(tbFaceX, 0.0); opSpanY = ParseM(tbFaceY, 0.0); }
+                else if (op == 3) { opSpanX = ParseM(tbPocketX, 0.0); opSpanY = ParseM(tbPocketY, 0.0); }
+                else if (op == 6)
+                {
+                    double len = ParseM(tbSlotLen, 0.0);
+                    double ang = ParseM(tbSlotAngle, 0.0) * Math.PI / 180.0;
+                    opSpanX = len * Math.Cos(ang);
+                    opSpanY = len * Math.Sin(ang);
+                }
+            }
+
+            if (opUsesCorner)
+            {
+                if (col == 1) tx -= opSpanX * 0.5;
+                else if (col == 2) tx -= opSpanX;
+                if (row == 1) ty -= opSpanY * 0.5;
+                else if (row == 0) ty -= opSpanY;
+            }
+        }
+
+        public void SyncAnchorHighlightFromOffsets()
+        {
+            if (tbOpOffsetX == null || tbOpOffsetY == null) return;
+            double ox = ParseM(tbOpOffsetX, 0.0);
+            double oy = ParseM(tbOpOffsetY, 0.0);
+            int matched = -1;
+            for (int i = 0; i < 9; i++)
+            {
+                double ax, ay;
+                ComputeAnchorOffset(i, out ax, out ay);
+                if (Math.Abs(ox - ax) <= 0.05 && Math.Abs(oy - ay) <= 0.05)
+                {
+                    matched = i;
+                    break;
+                }
+            }
+            SetAnchor(matched, false);
+        }
+
+        public void ApplyAnchorPresetToOffset(int anchorIdx)
+        {
+            double tx, ty;
+            ComputeAnchorOffset(anchorIdx, out tx, out ty);
+            suppressMillRegen = true;
+            if (tbOpOffsetX != null) tbOpOffsetX.Text = tx.ToString("0.###", CultureInfo.InvariantCulture);
+            if (tbOpOffsetY != null) tbOpOffsetY.Text = ty.ToString("0.###", CultureInfo.InvariantCulture);
+            suppressMillRegen = false;
+            RegenerateMillCode();
         }
 
         public void SetWorkpieceContext(WorkpieceSpec wp)
@@ -680,6 +887,7 @@ namespace NcStudioProbeGen
             if (centerX && tbOpOffsetX != null) tbOpOffsetX.Text = targetX.ToString("0.###", CultureInfo.InvariantCulture);
             if (centerY && tbOpOffsetY != null) tbOpOffsetY.Text = targetY.ToString("0.###", CultureInfo.InvariantCulture);
             suppressMillRegen = false;
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -697,7 +905,7 @@ namespace NcStudioProbeGen
                 if (chkApplyAngle != null) chkApplyAngle.Checked = boundWorkpiece.ApplyRotation;
             }
             finally { suppressMillRegen = false; }
-            RegenerateMillCode();
+            if (!hostedMode || forceLocalGen) RegenerateMillCode();
         }
 
         public void LoadOperation(CamOperation op, WorkpieceSpec wp)
@@ -838,7 +1046,9 @@ namespace NcStudioProbeGen
                 }
             }
             finally { suppressMillRegen = false; }
+            if (pnlLeft != null) pnlLeft.AutoScrollPosition = new Point(0, 0);
             UpdateOpVisibility();
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -1193,6 +1403,7 @@ namespace NcStudioProbeGen
             }
             finally { suppressMillRegen = false; }
             UpdateOpVisibility();
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -1213,6 +1424,8 @@ namespace NcStudioProbeGen
 
         public void RunMillSelfTest()
         {
+            bool oldForce = forceLocalGen;
+            forceLocalGen = true;
             WorkpieceSpec wpBackup = boundWorkpiece.Clone();
             CamOperation opBackup = boundOperation.Clone();
             int prevOpIdx = cbOp.SelectedIndex;
@@ -1424,6 +1637,7 @@ namespace NcStudioProbeGen
                     cbOp.SelectedIndex = prevOpIdx;
                 RegenerateMillCode();
                 Application.DoEvents();
+                forceLocalGen = oldForce;
             }
         }
 
@@ -1475,6 +1689,7 @@ namespace NcStudioProbeGen
             selectedContourFeatureId = contourId;
             suppressMillRegen = false;
             UpdateOpVisibility();
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -1485,6 +1700,7 @@ namespace NcStudioProbeGen
             suppressMillRegen = false;
             ApplyFeatureToCurrentOp(GetSelectedSourceFeature(), true);
             UpdateOpVisibility();
+            SyncAnchorHighlightFromOffsets();
             RegenerateMillCode();
         }
 
@@ -1518,10 +1734,10 @@ namespace NcStudioProbeGen
             this.Controls.Add(pnlLeft);
 
             // === 1. OPERATION SELECTOR (All 8 R2 Operations) ===
-            Label lOp = MakeLbl("Операция обработки:", 10, 6, 290);
-            lOp.ForeColor = Color.FromArgb(122, 184, 255);
-            lOp.Font = new Font("Segoe UI", 8.8F, FontStyle.Bold);
-            pnlLeft.Controls.Add(lOp);
+            lblOpHeader = MakeLbl("Операция обработки:", 10, 6, 290);
+            lblOpHeader.ForeColor = Color.FromArgb(122, 184, 255);
+            lblOpHeader.Font = new Font("Segoe UI", 8.8F, FontStyle.Bold);
+            pnlLeft.Controls.Add(lblOpHeader);
 
             cbOp = new ComboBox();
             cbOp.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -1660,59 +1876,133 @@ namespace NcStudioProbeGen
                 lblProbeHint
             });
 
-            // === 2B. WORKPIECE-LOCAL OFFSET + CENTERING BUTTONS ===
+            // === 2A. TOOL LIBRARY PRESET ROW (HostedMode) ===
+            pnlToolRow = new Panel();
+            pnlToolRow.Location = new Point(10, 54);
+            pnlToolRow.Size = new Size(306, 28);
+            pnlToolRow.BackColor = Color.FromArgb(30, 36, 48);
+            pnlToolRow.Visible = false;
+            pnlLeft.Controls.Add(pnlToolRow);
+
+            pnlToolRow.Controls.Add(MakeLbl("Фреза:", 6, 5, 48));
+            cbToolPreset = new ComboBox();
+            cbToolPreset.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbToolPreset.Location = new Point(54, 3);
+            cbToolPreset.Size = new Size(218, 22);
+            cbToolPreset.BackColor = Color.FromArgb(18, 22, 29);
+            cbToolPreset.ForeColor = Color.White;
+            cbToolPreset.Items.Add("(вручную)");
+            cbToolPreset.SelectedIndex = 0;
+            cbToolPreset.SelectedIndexChanged += delegate {
+                if (suppressMillRegen || toolLibrary == null) return;
+                int si = cbToolPreset.SelectedIndex;
+                if (si == 0)
+                {
+                    if (boundOperation != null) boundOperation.ToolNumber = 0;
+                    if (!suppressMillRegen) RegenerateMillCode();
+                }
+                else if (si > 0 && si - 1 < toolLibrary.Tools.Count)
+                {
+                    ApplyToolPreset(toolLibrary.Tools[si - 1]);
+                }
+            };
+            pnlToolRow.Controls.Add(cbToolPreset);
+
+            Button btnOpenLib = new Button();
+            btnOpenLib.Text = "…";
+            btnOpenLib.Location = new Point(276, 2);
+            btnOpenLib.Size = new Size(26, 23);
+            btnOpenLib.BackColor = Color.FromArgb(46, 56, 74);
+            btnOpenLib.ForeColor = Color.White;
+            btnOpenLib.FlatStyle = FlatStyle.Flat;
+            btnOpenLib.FlatAppearance.BorderColor = Color.FromArgb(72, 86, 110);
+            btnOpenLib.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            btnOpenLib.Click += delegate { if (ToolLibraryRequested != null) ToolLibraryRequested(); };
+            millTip.SetToolTip(btnOpenLib, "Открыть библиотеку фрез и свёрл");
+            pnlToolRow.Controls.Add(btnOpenLib);
+
+            // === 2B. WORKPIECE-LOCAL OFFSET + 9-POINT ANCHOR MATRIX ===
             pnlOpOffset = new Panel();
             pnlOpOffset.Location = new Point(10, 54);
-            pnlOpOffset.Size = new Size(306, 72);
+            pnlOpOffset.Size = new Size(306, 78);
             pnlOpOffset.BackColor = Color.FromArgb(35, 41, 52);
             pnlOpOffset.Visible = false;
             pnlLeft.Controls.Add(pnlOpOffset);
 
-            pnlOpOffset.Controls.Add(MakeLbl("Смещение от базы X:", 6, 4, 140));
-            tbOpOffsetX = MakeTb("0.0", 6, 20, 138);
+            // 3x3 anchor matrix (ShopMill / Carbide Create style)
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    int aIdx = r * 3 + c;
+                    Button ba = new Button();
+                    ba.Location = new Point(6 + c * 22, 6 + r * 22);
+                    ba.Size = new Size(20, 20);
+                    ba.Text = (aIdx == 4) ? "●" : "";
+                    ba.Font = new Font("Segoe UI", 6.5F);
+                    ba.ForeColor = Color.White;
+                    ba.FlatStyle = FlatStyle.Flat;
+                    ba.FlatAppearance.BorderSize = 1;
+                    ba.Click += delegate { SetAnchor(aIdx, true); };
+                    millTip.SetToolTip(ba, "Привязать операцию: " + AnchorLabels[aIdx]);
+                    anchorButtons[aIdx] = ba;
+                    pnlOpOffset.Controls.Add(ba);
+                }
+            }
+            lblAnchorName = MakeLbl("Точка: Центр", 78, 5, 116);
+            lblAnchorName.ForeColor = Color.FromArgb(145, 205, 255);
+            lblAnchorName.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            pnlOpOffset.Controls.Add(lblAnchorName);
+
+            pnlOpOffset.Controls.Add(MakeLbl("X:", 78, 25, 18));
+            tbOpOffsetX = MakeTb("0.0", 96, 23, 62);
             pnlOpOffset.Controls.Add(tbOpOffsetX);
-            pnlOpOffset.Controls.Add(MakeLbl("Смещение от базы Y:", 156, 4, 142));
-            tbOpOffsetY = MakeTb("0.0", 156, 20, 142);
+            pnlOpOffset.Controls.Add(MakeLbl("Y:", 164, 25, 18));
+            tbOpOffsetY = MakeTb("0.0", 182, 23, 62);
             pnlOpOffset.Controls.Add(tbOpOffsetY);
+            WireFocusParam(tbOpOffsetX, "offsetX");
+            WireFocusParam(tbOpOffsetY, "offsetY");
+            tbOpOffsetX.TextChanged += delegate { if (!suppressMillRegen) SyncAnchorHighlightFromOffsets(); };
+            tbOpOffsetY.TextChanged += delegate { if (!suppressMillRegen) SyncAnchorHighlightFromOffsets(); };
 
             Button btnCenterXY = new Button();
             btnCenterXY.Text = "По центру";
-            btnCenterXY.Location = new Point(6, 44);
-            btnCenterXY.Size = new Size(104, 23);
+            btnCenterXY.Location = new Point(78, 49);
+            btnCenterXY.Size = new Size(88, 22);
             btnCenterXY.BackColor = Color.FromArgb(35, 96, 118);
             btnCenterXY.ForeColor = Color.White;
             btnCenterXY.FlatStyle = FlatStyle.Flat;
             btnCenterXY.FlatAppearance.BorderColor = Color.FromArgb(58, 130, 158);
-            btnCenterXY.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnCenterXY.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnCenterXY.Click += delegate { CenterOperationOnWorkpiece(true, true); };
-            millTip.SetToolTip(btnCenterXY, "Поставить операцию по центру заготовки (учитывает привязку заготовки и операции).");
+            millTip.SetToolTip(btnCenterXY, "Поставить операцию по центру заготовки.");
             pnlOpOffset.Controls.Add(btnCenterXY);
 
             Button btnCenterX = new Button();
             btnCenterX.Text = "Центр X";
-            btnCenterX.Location = new Point(114, 44);
-            btnCenterX.Size = new Size(90, 23);
+            btnCenterX.Location = new Point(170, 49);
+            btnCenterX.Size = new Size(64, 22);
             btnCenterX.BackColor = Color.FromArgb(46, 56, 74);
             btnCenterX.ForeColor = Color.White;
             btnCenterX.FlatStyle = FlatStyle.Flat;
             btnCenterX.FlatAppearance.BorderColor = Color.FromArgb(72, 86, 110);
-            btnCenterX.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnCenterX.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnCenterX.Click += delegate { CenterOperationOnWorkpiece(true, false); };
-            millTip.SetToolTip(btnCenterX, "Выровнять операцию по центру заготовки только по оси X.");
             pnlOpOffset.Controls.Add(btnCenterX);
 
             Button btnCenterY = new Button();
             btnCenterY.Text = "Центр Y";
-            btnCenterY.Location = new Point(208, 44);
-            btnCenterY.Size = new Size(90, 23);
+            btnCenterY.Location = new Point(238, 49);
+            btnCenterY.Size = new Size(62, 22);
             btnCenterY.BackColor = Color.FromArgb(46, 56, 74);
             btnCenterY.ForeColor = Color.White;
             btnCenterY.FlatStyle = FlatStyle.Flat;
             btnCenterY.FlatAppearance.BorderColor = Color.FromArgb(72, 86, 110);
-            btnCenterY.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnCenterY.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnCenterY.Click += delegate { CenterOperationOnWorkpiece(false, true); };
-            millTip.SetToolTip(btnCenterY, "Выровнять операцию по центру заготовки только по оси Y.");
             pnlOpOffset.Controls.Add(btnCenterY);
+
+            SetAnchor(4, false);
 
             // Unified Local Origin panel (placed inside active operation area or right before op fields)
             lblLocalOrigin = MakeLbl("Привязка X/Y:", 10, 54, 92);
@@ -3449,46 +3739,74 @@ namespace NcStudioProbeGen
         private void UpdateOpVisibility()
         {
             int op = cbOp.SelectedIndex;
-            pnlOpChamfer.Visible = (op == 0);
-            pnlOpFace.Visible = (op == 1);
-            pnlOpBore.Visible = (op == 2);
-            pnlOpPocket.Visible = (op == 3);
-            pnlOpGrid.Visible = (op == 4);
-            pnlOpCircle.Visible = (op == 5);
-            pnlOpSlot.Visible = (op == 6);
-            pnlOpContour.Visible = (op == 7);
+            if (pnlLeft != null) pnlLeft.SuspendLayout();
+            try
+            {
+                pnlOpChamfer.Visible = (op == 0);
+                pnlOpFace.Visible = (op == 1);
+                pnlOpBore.Visible = (op == 2);
+                pnlOpPocket.Visible = (op == 3);
+                pnlOpGrid.Visible = (op == 4);
+                pnlOpCircle.Visible = (op == 5);
+                pnlOpSlot.Visible = (op == 6);
+                pnlOpContour.Visible = (op == 7);
 
-            if (op == 0) UpdateChamferSubControls();
+                if (op == 0) UpdateChamferSubControls();
 
-            // Unified Привязка X/Y visibility
-            bool showOrigin = (op == 1 || op == 3 || op == 6 || (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1)));
-            if (lblLocalOrigin != null) lblLocalOrigin.Visible = showOrigin;
-            if (cbLocalOrigin != null) cbLocalOrigin.Visible = showOrigin;
+                // Unified Привязка X/Y visibility (use logical bool — .Visible is false while parent tab is hidden!)
+                showLocalOrigin = (op == 1 || op == 3 || op == 6 || (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1)));
+                if (lblLocalOrigin != null) lblLocalOrigin.Visible = showLocalOrigin;
+                if (cbLocalOrigin != null) cbLocalOrigin.Visible = showLocalOrigin;
 
-            RelayoutLeftPanel();
-            UpdateEntryControlsState();
-            UpdateQuickProbeHint();
+                RelayoutLeftPanel();
+                UpdateEntryControlsState();
+                UpdateQuickProbeHint();
+            }
+            finally
+            {
+                if (pnlLeft != null) pnlLeft.ResumeLayout(true);
+            }
         }
 
-        private void RelayoutLeftPanel()
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (this.Visible) RelayoutLeftPanel();
+        }
+
+        public void RelayoutLeftPanel()
         {
             if (cbOp == null || pnlLeft == null) return;
-            int y = cbOp.Bottom + 6;
-            if (!hostedMode && gbSource != null && gbSource.Visible)
+            // Use ONLY logical flags (hostedMode, showLocalOrigin), NEVER child .Visible!
+            // In WinForms, child.Visible is false whenever any ancestor tab/panel is hidden.
+            int y = pnlLeft.AutoScrollPosition.Y + 6;
+            if (lblOpHeader != null)
+            {
+                lblOpHeader.Top = y;
+                y += 18;
+            }
+            cbOp.Top = y;
+            y += cbOp.Height + 6;
+            if (!hostedMode && gbSource != null)
             {
                 gbSource.Top = y;
-                y = gbSource.Bottom + 6;
+                y += gbSource.Height + 6;
             }
-            if (hostedMode && pnlOpOffset != null && pnlOpOffset.Visible)
+            if (hostedMode && pnlToolRow != null)
+            {
+                pnlToolRow.Top = y;
+                y += pnlToolRow.Height + 5;
+            }
+            if (hostedMode && pnlOpOffset != null)
             {
                 pnlOpOffset.Top = y;
-                y = pnlOpOffset.Bottom + 6;
+                y += pnlOpOffset.Height + 6;
             }
-            if (cbLocalOrigin != null && cbLocalOrigin.Visible)
+            if (showLocalOrigin && cbLocalOrigin != null)
             {
                 lblLocalOrigin.Top = y + 3;
                 cbLocalOrigin.Top = y;
-                y = cbLocalOrigin.Bottom + 6;
+                y += cbLocalOrigin.Height + 6;
             }
 
             int op = cbOp.SelectedIndex;
@@ -3504,12 +3822,12 @@ namespace NcStudioProbeGen
             if (active != null)
             {
                 active.Top = y;
-                y = active.Bottom + 6;
+                y += active.Height + 6;
             }
             if (gbCommon != null)
             {
                 gbCommon.Top = y;
-                y = gbCommon.Bottom + 6;
+                y += gbCommon.Height + 6;
             }
             if (pnlAdvWrap != null)
             {
@@ -3548,7 +3866,7 @@ namespace NcStudioProbeGen
             chkUseG02G03.Enabled = true;
         }
 
-        private void RefreshCmmTargetsList(bool preserveChecks)
+        public void RefreshCmmTargetsList(bool preserveChecks)
         {
             if (clbCmmTargets == null) return;
             List<int> prevChecked = new List<int>();
@@ -3650,6 +3968,36 @@ namespace NcStudioProbeGen
         private void RegenerateMillCode()
         {
             SyncControlsToModel();
+
+            // In HostedMode, UnifiedWorkspaceForm owns full CAM generation, RestBitmap & G-code textbox.
+            // Skip duplicate GenerateSingle + bitmap allocation unless running RunMillSelfTest().
+            if (hostedMode && !forceLocalGen)
+            {
+                if (lblChCalc != null && boundOperation.Kind == CamOpKind.Chamfer45)
+                {
+                    double cSz = Math.Max(0.05, ParseM(tbChSize, 1.0));
+                    double tipD = Math.Max(0.0, ParseM(tbChTipD, 0.5));
+                    double exZ = Math.Max(0.0, ParseM(tbChExtraZ, 1.0));
+                    double tD = Math.Max(0.5, ParseM(tbChToolD, 6.0));
+                    double reqR = tipD * 0.5 + cSz + exZ;
+                    double maxR = tD * 0.5;
+                    double zCut = boundWorkpiece.ZTop - (cSz + exZ);
+                    if (reqR > maxR + 1e-6)
+                    {
+                        lblChCalc.Text = string.Format(CultureInfo.InvariantCulture,
+                            "ВНИМАНИЕ! R={0:0.00} > Rфрезы {1:0.00}!", reqR, maxR);
+                        lblChCalc.ForeColor = Color.FromArgb(255, 110, 110);
+                    }
+                    else
+                    {
+                        lblChCalc.Text = string.Format(CultureInfo.InvariantCulture,
+                            "Фаска {0:0.00}x45° | Z={1:0.000} | XY={2:0.000}", cSz, zCut, tipD * 0.5 + exZ);
+                        lblChCalc.ForeColor = Color.FromArgb(126, 231, 135);
+                    }
+                }
+                if (OperationChanged != null) OperationChanged(this, EventArgs.Empty);
+                return;
+            }
 
             List<MeasuredFeature> feats = (main != null) ? main.GetLastFeatures() : new List<MeasuredFeature>();
             List<ScanPoint> pts = (main != null) ? main.GetLastScanPoints() : new List<ScanPoint>();

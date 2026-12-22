@@ -55,6 +55,8 @@ namespace NcStudioProbeGen
 
         [DllImport("user32.dll", CharSet = CharSet.Ansi)]
         private static extern IntPtr SendMessageA(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        private static extern IntPtr SendMessagePtr(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -167,8 +169,24 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
-        public const string APP_VERSION = "5.6.1";
+        public const string APP_VERSION = "6.1.2";
         private bool isUserResizing = false;
+        private const int WM_SETREDRAW = 0x000B;
+
+        public static void SetRedraw(Control c, bool allow)
+        {
+            if (c == null || c.IsDisposed || !c.IsHandleCreated) return;
+            try
+            {
+                SendMessagePtr(c.Handle, WM_SETREDRAW, allow ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
+                if (allow)
+                {
+                    c.Invalidate(true);
+                    c.Update();
+                }
+            }
+            catch { }
+        }
         private class ProbeHistoryEntry
         {
             public DateTime Timestamp;
@@ -225,7 +243,7 @@ namespace NcStudioProbeGen
             SwitchTab(0);
             StartBridgePollAsync();
             droTimer = new System.Windows.Forms.Timer();
-            droTimer.Interval = 50;
+            droTimer.Interval = 120;
             droTimer.Tick += DroTimer_Tick;
             droTimer.Start();
             UpdateDroDisplay();
@@ -346,26 +364,36 @@ namespace NcStudioProbeGen
         {
             if (isMiniMode && tabIdx != 0) BtnMiniToggle_Click(this, EventArgs.Empty);
             int normTab = (tabIdx == 0) ? 0 : 1;
+            if (normTab == activeTabIndex && tabIdx != 2 && !(normTab == 1 && (workspaceForm == null || workspaceForm.IsDisposed)))
+                return;
             activeTabIndex = normTab;
 
-            pnlTabProbe.Visible = (normTab == 0);
-            pnlTabWorkspace.Visible = (normTab == 1);
-
-            Color activeBg = Color.FromArgb(26, 33, 46);
-            Color idleBg = Color.FromArgb(17, 21, 28);
-            btnTabProbe.BackColor = (normTab == 0) ? activeBg : idleBg;
-            btnTabWorkspace.BackColor = (normTab == 1) ? activeBg : idleBg;
-
-            btnTabProbe.ForeColor = (normTab == 0) ? Color.White : Color.FromArgb(160, 175, 200);
-            btnTabWorkspace.ForeColor = (normTab == 1) ? Color.White : Color.FromArgb(160, 175, 200);
-
-            indTabProbe.Visible = (normTab == 0);
-            indTabWorkspace.Visible = (normTab == 1);
-
-            if (normTab == 1)
+            SetRedraw(contentHost, false);
+            try
             {
-                EnsureEmbeddedWorkspaceForm();
-                if (tabIdx == 2) workspaceForm.SwitchSubMode(true);
+                if (normTab == 1)
+                {
+                    EnsureEmbeddedWorkspaceForm();
+                    if (tabIdx == 2) workspaceForm.SwitchSubMode(true);
+                }
+
+                pnlTabProbe.Visible = (normTab == 0);
+                pnlTabWorkspace.Visible = (normTab == 1);
+
+                Color activeBg = Color.FromArgb(26, 33, 46);
+                Color idleBg = Color.FromArgb(17, 21, 28);
+                btnTabProbe.BackColor = (normTab == 0) ? activeBg : idleBg;
+                btnTabWorkspace.BackColor = (normTab == 1) ? activeBg : idleBg;
+
+                btnTabProbe.ForeColor = (normTab == 0) ? Color.White : Color.FromArgb(160, 175, 200);
+                btnTabWorkspace.ForeColor = (normTab == 1) ? Color.White : Color.FromArgb(160, 175, 200);
+
+                indTabProbe.Visible = (normTab == 0);
+                indTabWorkspace.Visible = (normTab == 1);
+            }
+            finally
+            {
+                SetRedraw(contentHost, true);
             }
         }
 

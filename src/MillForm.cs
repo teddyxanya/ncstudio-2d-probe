@@ -473,7 +473,7 @@ namespace NcStudioProbeGen
         };
 
         private Panel pnlLeft, pnlRightHost, pnlOpOffset;
-        private Panel pnlOpChamfer, pnlOpFace, pnlOpBore, pnlOpPocket, pnlOpGrid, pnlOpCircle, pnlOpSlot, pnlOpContour, pnlOpBoss;
+        private Panel pnlOpChamfer, pnlOpFace, pnlOpBore, pnlOpPocket, pnlOpGrid, pnlOpCircle, pnlOpSlot, pnlOpContour, pnlOpBoss, pnlOpTextEngrave;
         private GroupBox gbSource, gbCommon;
         private Panel pnlAdvWrap, pnlAdvanced;
         private Button btnAdvToggle;
@@ -487,7 +487,11 @@ namespace NcStudioProbeGen
         private ComboBox cbEntryZ, cbLeadType, cbCutDir;
         private ComboBox cbBoreMode, cbGridMode, cbCircleMode, cbContourSide;
         private Label lblLocalOrigin, lblOpHeader, lblBorePitchOrPeck, lblGridPitchOrPeck, lblCirclePitchOrPeck;
-        private TextBox tbOpOffsetX, tbOpOffsetY;
+        private TextBox tbOpOffsetX, tbOpOffsetY, tbStartZ;
+        private ComboBox cbSetupSide;
+        private TextBox tbTabsCount, tbTabsWidth, tbTabsHeight;
+        private TextBox tbTextEngrave, tbTextHeight, tbTextDepth, tbTextPassZ, tbTextToolD, tbTextAngle;
+        private CheckBox chkTextMirrorX;
         private TextBox tbBaseX, tbBaseY, tbBaseZ, tbMillProbeF, tbMillProbeZF;
         private TextBox tbPartAngle, tbPartThick;
         private CheckBox chkApplyAngle, chkPauseToolChange;
@@ -958,6 +962,8 @@ namespace NcStudioProbeGen
                 if (cbOp != null) cbOp.SelectedIndex = KindToComboIdx(op.Kind);
                 if (tbOpOffsetX != null) tbOpOffsetX.Text = op.OffsetX.ToString("0.###", CultureInfo.InvariantCulture);
                 if (tbOpOffsetY != null) tbOpOffsetY.Text = op.OffsetY.ToString("0.###", CultureInfo.InvariantCulture);
+                if (tbStartZ != null) tbStartZ.Text = FmtM(op.StartZ);
+                if (cbSetupSide != null) cbSetupSide.SelectedIndex = (op.SetupSide == 1) ? 1 : 0;
                 SetFeatureAnchor(op.FeatureAnchor, false);
                 if (cbLocalOrigin != null) cbLocalOrigin.SelectedIndex = (op.OriginMode == 1) ? 1 : 0;
 
@@ -1092,6 +1098,9 @@ namespace NcStudioProbeGen
                     if (tbContourDepth != null) tbContourDepth.Text = FmtM(op.Depth);
                     if (tbContourPassZ != null) tbContourPassZ.Text = FmtM(op.PassZ);
                     if (tbContourToolD != null) tbContourToolD.Text = FmtM(op.ToolD);
+                    if (tbTabsCount != null) tbTabsCount.Text = op.TabsCount.ToString(CultureInfo.InvariantCulture);
+                    if (tbTabsWidth != null) tbTabsWidth.Text = FmtM(op.TabsWidth);
+                    if (tbTabsHeight != null) tbTabsHeight.Text = FmtM(op.TabsHeight);
                     if (chkContourClosed != null) chkContourClosed.Checked = (op.Contour != null) ? op.Contour.Closed : true;
                     UpdateContourInfoLabel(op);
                 }
@@ -1117,6 +1126,16 @@ namespace NcStudioProbeGen
                         tbBossFinishAllow.Enabled = op.FinishWall;
                     }
                 }
+                else if (op.Kind == CamOpKind.TextEngrave)
+                {
+                    if (tbTextEngrave != null) tbTextEngrave.Text = op.EngraveText ?? "";
+                    if (tbTextHeight != null) tbTextHeight.Text = FmtM(op.TextHeight);
+                    if (tbTextDepth != null) tbTextDepth.Text = FmtM(op.Depth);
+                    if (tbTextPassZ != null) tbTextPassZ.Text = FmtM(op.PassZ);
+                    if (tbTextToolD != null) tbTextToolD.Text = FmtM(op.ToolD);
+                    if (tbTextAngle != null) tbTextAngle.Text = FmtM(op.TextAngleDeg);
+                    if (chkTextMirrorX != null) chkTextMirrorX.Checked = op.TextMirrorX;
+                }
             }
             finally { suppressMillRegen = false; }
             if (pnlLeft != null) pnlLeft.AutoScrollPosition = new Point(0, 0);
@@ -1136,6 +1155,7 @@ namespace NcStudioProbeGen
             if (k == CamOpKind.Slot) return 6;
             if (k == CamOpKind.Contour) return 7;
             if (k == CamOpKind.Boss) return 8;
+            if (k == CamOpKind.TextEngrave) return 9;
             return 0;
         }
 
@@ -1150,6 +1170,7 @@ namespace NcStudioProbeGen
             if (idx == 6) return CamOpKind.Slot;
             if (idx == 7) return CamOpKind.Contour;
             if (idx == 8) return CamOpKind.Boss;
+            if (idx == 9) return CamOpKind.TextEngrave;
             return CamOpKind.Chamfer45;
         }
 
@@ -1178,6 +1199,8 @@ namespace NcStudioProbeGen
                 op.OffsetX = ParseM(tbOpOffsetX, 0.0);
                 op.OffsetY = ParseM(tbOpOffsetY, 0.0);
             }
+            if (tbStartZ != null) op.StartZ = Math.Max(0.0, ParseM(tbStartZ, 0.0));
+            if (cbSetupSide != null) op.SetupSide = (cbSetupSide.SelectedIndex == 1) ? 1 : 0;
             op.FeatureAnchor = Math.Max(0, Math.Min(8, selectedFeatureAnchor));
             if (cbLocalOrigin != null) op.OriginMode = (cbLocalOrigin.SelectedIndex == 1) ? 1 : 0;
 
@@ -1311,6 +1334,9 @@ namespace NcStudioProbeGen
                 op.Depth = Math.Max(0.05, ParseM(tbContourDepth, 5.0));
                 op.PassZ = Math.Max(0.05, ParseM(tbContourPassZ, 1.5));
                 op.ToolD = Math.Max(0.5, ParseM(tbContourToolD, 6.0));
+                if (tbTabsCount != null) op.TabsCount = Math.Max(0, Math.Min(8, (int)Math.Round(ParseM(tbTabsCount, 0.0))));
+                if (tbTabsWidth != null) op.TabsWidth = Math.Max(0.5, ParseM(tbTabsWidth, 5.0));
+                if (tbTabsHeight != null) op.TabsHeight = Math.Max(0.1, ParseM(tbTabsHeight, 1.5));
                 if (op.Contour == null) op.Contour = new ContourPath();
                 if (chkContourClosed != null) op.Contour.Closed = chkContourClosed.Checked;
                 UpdateContourInfoLabel(op);
@@ -1332,6 +1358,16 @@ namespace NcStudioProbeGen
                 if (tbBossClearMargin != null) op.BossClearMargin = Math.Max(0.0, ParseM(tbBossClearMargin, 0.0));
                 if (chkBossFinish != null) op.FinishWall = chkBossFinish.Checked;
                 if (tbBossFinishAllow != null) op.FinishAllowance = Math.Max(0.0, ParseM(tbBossFinishAllow, 0.15));
+            }
+            else if (kind == CamOpKind.TextEngrave)
+            {
+                if (tbTextEngrave != null) op.EngraveText = tbTextEngrave.Text;
+                if (tbTextHeight != null) op.TextHeight = Math.Max(1.0, ParseM(tbTextHeight, 8.0));
+                if (tbTextDepth != null) op.Depth = Math.Max(0.05, ParseM(tbTextDepth, 0.3));
+                if (tbTextPassZ != null) op.PassZ = Math.Max(0.05, ParseM(tbTextPassZ, 0.3));
+                if (tbTextToolD != null) op.ToolD = Math.Max(0.2, ParseM(tbTextToolD, 3.0));
+                if (tbTextAngle != null) op.TextAngleDeg = ParseM(tbTextAngle, 0.0);
+                if (chkTextMirrorX != null) op.TextMirrorX = chkTextMirrorX.Checked;
             }
         }
 
@@ -1864,7 +1900,8 @@ namespace NcStudioProbeGen
                 "6. Отверстия по окружности (PCD)",
                 "7. Паз (прямой / под углом)",
                 "8. Произвольный контур / DXF",
-                "9. Бобышка / Экструд"
+                "9. Бобышка / Экструд",
+                "10. Гравировка текста (Text)"
             });
             cbOp.SelectedIndex = 0;
             cbOp.SelectedIndexChanged += delegate {
@@ -2035,7 +2072,7 @@ namespace NcStudioProbeGen
             // === 2B. WORKPIECE-LOCAL OFFSET + DUAL 9-POINT ANCHOR MATRICES ===
             pnlOpOffset = new Panel();
             pnlOpOffset.Location = new Point(10, 54);
-            pnlOpOffset.Size = new Size(306, 98);
+            pnlOpOffset.Size = new Size(306, 124);
             pnlOpOffset.BackColor = Color.FromArgb(35, 41, 52);
             pnlOpOffset.Visible = false;
             pnlLeft.Controls.Add(pnlOpOffset);
@@ -2146,6 +2183,27 @@ namespace NcStudioProbeGen
             btnCenterY.Click += delegate { CenterOperationOnWorkpiece(false, true); };
             pnlOpOffset.Controls.Add(btnCenterY);
 
+            Label lblStartZ = MakeLbl("Верх Z:", 6, 98, 46);
+            lblStartZ.ForeColor = Color.FromArgb(255, 209, 102);
+            pnlOpOffset.Controls.Add(lblStartZ);
+            tbStartZ = MakeTb("0.0", 54, 96, 52);
+            millTip.SetToolTip(tbStartZ, "Уровень верха операции (глубина уступа от Z0 заготовки, мм). Например 3.0 для утопленной бобышки или кармана на дне.");
+            pnlOpOffset.Controls.Add(tbStartZ);
+
+            Label lblSide = MakeLbl("Сторона:", 112, 98, 52);
+            lblSide.ForeColor = Color.FromArgb(165, 210, 255);
+            pnlOpOffset.Controls.Add(lblSide);
+            cbSetupSide = new ComboBox();
+            cbSetupSide.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbSetupSide.Location = new Point(166, 95);
+            cbSetupSide.Size = new Size(132, 22);
+            cbSetupSide.BackColor = Color.FromArgb(22, 25, 32);
+            cbSetupSide.ForeColor = Color.White;
+            cbSetupSide.Items.AddRange(new object[] { "Установ 1 (A)", "Установ 2 (B)" });
+            cbSetupSide.SelectedIndex = 0;
+            cbSetupSide.SelectedIndexChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
+            pnlOpOffset.Controls.Add(cbSetupSide);
+
             SetAnchor(4, false);
             SetFeatureAnchor(4, false);
 
@@ -2177,6 +2235,7 @@ namespace NcStudioProbeGen
             BuildOpSlotPanel();
             BuildOpContourPanel();
             BuildOpBossPanel();
+            BuildOpTextEngravePanel();
 
             // === COMMON CUTTING PARAMETERS ===
             gbCommon = new GroupBox();
@@ -2202,12 +2261,45 @@ namespace NcStudioProbeGen
             cbEntryZ.SelectedIndexChanged += delegate { UpdateEntryControlsState(); if (!suppressMillRegen) RegenerateMillCode(); };
             gbCommon.Controls.Add(cbEntryZ);
 
-            // Row 3 in gbCommon: quick summary / hint or SafeZ? Wait: spec puts SafeZ and ApproachZ in pnlAdvanced!
-            Label lblCommonTip = MakeLbl("Детальные заходы, высоты и G02/G03 → ниже", 8, 112, 290);
-            lblCommonTip.ForeColor = Color.FromArgb(150, 172, 200);
-            lblCommonTip.Font = new Font("Segoe UI", 7.6F);
-            gbCommon.Controls.Add(lblCommonTip);
-            gbCommon.Height = 136;
+            // Row 3 in gbCommon: Quick Speeds & Feeds calculator button
+            Button btnSpeedsCalc = new Button();
+            btnSpeedsCalc.Text = "⚙ Калькулятор режимов (S / F / ap)";
+            btnSpeedsCalc.Location = new Point(8, 108);
+            btnSpeedsCalc.Size = new Size(290, 24);
+            btnSpeedsCalc.BackColor = Color.FromArgb(35, 96, 118);
+            btnSpeedsCalc.ForeColor = Color.White;
+            btnSpeedsCalc.FlatStyle = FlatStyle.Flat;
+            btnSpeedsCalc.FlatAppearance.BorderColor = Color.FromArgb(58, 130, 158);
+            btnSpeedsCalc.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnSpeedsCalc.Click += delegate {
+                double curD = (boundOperation != null && boundOperation.ToolD > 0.2) ? boundOperation.ToolD : 6.0;
+                SpeedsFeedsResult sf;
+                if (SpeedsFeedsCalculator.ShowCalculatorDialog(this, curD, out sf))
+                {
+                    suppressMillRegen = true;
+                    try
+                    {
+                        if (tbSpindle != null) tbSpindle.Text = sf.SpindleRpm.ToString(CultureInfo.InvariantCulture);
+                        if (tbFeedXY != null) tbFeedXY.Text = FmtM(sf.FeedXY);
+                        if (tbFeedZ != null) tbFeedZ.Text = FmtM(sf.FeedZ);
+                        if (tbFeedEntry != null) tbFeedEntry.Text = FmtM(sf.FeedEntry);
+                        if (boundOperation != null)
+                        {
+                            boundOperation.PassZ = sf.PassZ;
+                            if (tbPocketPassZ != null && boundOperation.Kind == CamOpKind.RectPocket) tbPocketPassZ.Text = FmtM(sf.PassZ);
+                            if (tbFacePassZ != null && boundOperation.Kind == CamOpKind.FaceMill) tbFacePassZ.Text = FmtM(sf.PassZ);
+                            if (tbSlotPassZ != null && boundOperation.Kind == CamOpKind.Slot) tbSlotPassZ.Text = FmtM(sf.PassZ);
+                            if (tbContourPassZ != null && boundOperation.Kind == CamOpKind.Contour) tbContourPassZ.Text = FmtM(sf.PassZ);
+                            if (tbBossPassZ != null && boundOperation.Kind == CamOpKind.Boss) tbBossPassZ.Text = FmtM(sf.PassZ);
+                            if (tbTextPassZ != null && boundOperation.Kind == CamOpKind.TextEngrave) tbTextPassZ.Text = FmtM(sf.PassZ);
+                        }
+                    }
+                    finally { suppressMillRegen = false; }
+                    RegenerateMillCode();
+                }
+            };
+            gbCommon.Controls.Add(btnSpeedsCalc);
+            gbCommon.Height = 138;
 
             // === COLLAPSIBLE ADVANCED SPOILER (R3) ===
             pnlAdvWrap = new Panel();
@@ -2706,7 +2798,7 @@ namespace NcStudioProbeGen
         {
             pnlOpContour = new Panel();
             pnlOpContour.Location = new Point(10, 200);
-            pnlOpContour.Size = new Size(306, 214);
+            pnlOpContour.Size = new Size(306, 258);
             pnlOpContour.BackColor = Color.FromArgb(44, 50, 64);
             pnlOpContour.Visible = false;
             pnlLeft.Controls.Add(pnlOpContour);
@@ -2777,6 +2869,17 @@ namespace NcStudioProbeGen
             btnImpKmm.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnImpKmm.Click += BtnImportContourKmm_Click;
             pnlOpContour.Controls.Add(btnImpKmm);
+
+            Label lblTabs = MakeLbl("Мостики (шт / шир / выс):", 8, 208, 290);
+            lblTabs.ForeColor = Color.FromArgb(255, 209, 102);
+            pnlOpContour.Controls.Add(lblTabs);
+            tbTabsCount = MakeTb("0", 8, 226, 86);
+            tbTabsWidth = MakeTb("5.0", 104, 226, 92);
+            tbTabsHeight = MakeTb("1.5", 206, 226, 92);
+            millTip.SetToolTip(tbTabsCount, "Количество перемычек (мостиков) 0..8 на последних слоях замкнутого контура");
+            millTip.SetToolTip(tbTabsWidth, "Ширина перемычки (мм)");
+            millTip.SetToolTip(tbTabsHeight, "Высота перемычки от дна контура (мм)");
+            pnlOpContour.Controls.AddRange(new Control[] { tbTabsCount, tbTabsWidth, tbTabsHeight });
         }
 
         private void BuildOpBossPanel()
@@ -2879,6 +2982,41 @@ namespace NcStudioProbeGen
             });
 
             UpdateBossSubControls();
+        }
+
+        private void BuildOpTextEngravePanel()
+        {
+            pnlOpTextEngrave = new Panel();
+            pnlOpTextEngrave.Location = new Point(10, 200);
+            pnlOpTextEngrave.Size = new Size(306, 214);
+            pnlOpTextEngrave.BackColor = Color.FromArgb(44, 50, 64);
+            pnlOpTextEngrave.Visible = false;
+            pnlLeft.Controls.Add(pnlOpTextEngrave);
+
+            pnlOpTextEngrave.Controls.Add(MakeLbl("Текст маркировки (Лат/Кир/Цифры):", 8, 6, 290));
+            tbTextEngrave = new TextBox();
+            tbTextEngrave.Text = "PART-01";
+            tbTextEngrave.Location = new Point(8, 24);
+            tbTextEngrave.Size = new Size(290, 23);
+            tbTextEngrave.BackColor = Color.FromArgb(22, 25, 32);
+            tbTextEngrave.ForeColor = Color.FromArgb(255, 220, 120);
+            tbTextEngrave.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
+            tbTextEngrave.TextChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
+            pnlOpTextEngrave.Controls.Add(tbTextEngrave);
+
+            AddMillPair(pnlOpTextEngrave, "Высота букв (мм):", "8.0", out tbTextHeight, "Угол поворота (°):", "0.0", out tbTextAngle, 54);
+            AddMillPair(pnlOpTextEngrave, "Глубина Z (мм):", "0.3", out tbTextDepth, "Съем за проход Z:", "0.3", out tbTextPassZ, 100);
+            TextBox dummyTextPlaceholder;
+            AddMillPair(pnlOpTextEngrave, "Диаметр гравера D:", "3.0", out tbTextToolD, "", "", out dummyTextPlaceholder, 146);
+            if (dummyTextPlaceholder != null) pnlOpTextEngrave.Controls.Remove(dummyTextPlaceholder);
+
+            chkTextMirrorX = new CheckBox();
+            chkTextMirrorX.Text = "Зеркально по X (для штампа)";
+            chkTextMirrorX.Location = new Point(8, 190);
+            chkTextMirrorX.Size = new Size(290, 22);
+            chkTextMirrorX.ForeColor = Color.FromArgb(200, 225, 255);
+            chkTextMirrorX.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
+            pnlOpTextEngrave.Controls.Add(chkTextMirrorX);
         }
 
         private void UpdateBossSubControls()
@@ -4116,6 +4254,7 @@ namespace NcStudioProbeGen
                 pnlOpSlot.Visible = (op == 6);
                 pnlOpContour.Visible = (op == 7);
                 if (pnlOpBoss != null) pnlOpBoss.Visible = (op == 8);
+                if (pnlOpTextEngrave != null) pnlOpTextEngrave.Visible = (op == 9);
 
                 if (op == 0) UpdateChamferSubControls();
                 if (op == 8) UpdateBossSubControls();
@@ -4187,6 +4326,7 @@ namespace NcStudioProbeGen
             else if (op == 6) active = pnlOpSlot;
             else if (op == 7) active = pnlOpContour;
             else if (op == 8) active = pnlOpBoss;
+            else if (op == 9) active = pnlOpTextEngrave;
 
             if (active != null)
             {

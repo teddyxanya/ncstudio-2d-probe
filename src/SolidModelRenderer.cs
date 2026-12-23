@@ -215,6 +215,7 @@ namespace NcStudioProbeGen
             {
                 CamOperation op = ops[i];
                 if (op == null || !op.Enabled) continue;
+                if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
 
                 if (op.Kind == CamOpKind.FaceMill)
                 {
@@ -251,7 +252,7 @@ namespace NcStudioProbeGen
                 else if (op.Kind == CamOpKind.Boss && op.BossClearMargin <= 0.0)
                 {
                     hasFullBoss = true;
-                    double d = Math.Max(0.0, op.Depth);
+                    double d = Math.Max(0.0, op.StartZ) + Math.Max(0.0, op.Depth);
                     if (d > fullBossDepth) fullBossDepth = d;
                 }
             }
@@ -298,12 +299,15 @@ namespace NcStudioProbeGen
             {
                 CamOperation op = ops[i];
                 if (op == null || !op.Enabled) continue;
+                if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
 
                 double offCx, offCy;
                 op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
                 double ocx = wp.BaseX + offCx;
                 double ocy = wp.BaseY + offCy;
                 double depth = Math.Max(0.0, op.Depth);
+                double opStartZ = Math.Max(0.0, op.StartZ);
+                double opTopZ = Math.Max(zBot, Math.Min(deckZ, stockTopZ - opStartZ));
 
                 double cSize = 0.0;
                 chamferByParent.TryGetValue(op.Id, out cSize);
@@ -313,7 +317,7 @@ namespace NcStudioProbeGen
                     double hx = Math.Max(0.1, op.WidthX * 0.5);
                     double hy = Math.Max(0.1, op.WidthY * 0.5);
                     double cr = Math.Min(Math.Max(0.0, op.CornerRadius), Math.Min(hx, hy));
-                    double cTop = deckZ;
+                    double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     double cClamped = Math.Min(cSize, Math.Max(0.0, cTop - cBot) * 0.9);
                     AddCutout(cutouts, op,
@@ -325,7 +329,7 @@ namespace NcStudioProbeGen
                 else if (op.Kind == CamOpKind.HoleSingle)
                 {
                     double r = Math.Max(0.1, op.HoleD * 0.5);
-                    double cTop = deckZ;
+                    double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     double cClamped = Math.Min(cSize, Math.Max(0.0, cTop - cBot) * 0.9);
                     AddCutout(cutouts, op,
@@ -341,7 +345,7 @@ namespace NcStudioProbeGen
                     int ny = Math.Max(1, op.CountY);
                     double startX = ocx - (nx - 1) * op.StepX * 0.5;
                     double startY = ocy - (ny - 1) * op.StepY * 0.5;
-                    double cTop = deckZ;
+                    double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     for (int gy = 0; gy < ny; gy++)
                     {
@@ -362,7 +366,7 @@ namespace NcStudioProbeGen
                     int cnt = Math.Max(1, op.CircleCount);
                     double bcR = Math.Max(0.0, op.CircleDiameter * 0.5);
                     double stepDeg = op.FullCircle ? (360.0 / cnt) : op.StepAngleDeg;
-                    double cTop = deckZ;
+                    double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     for (int hi = 0; hi < cnt; hi++)
                     {
@@ -379,7 +383,7 @@ namespace NcStudioProbeGen
                 {
                     double l = Math.Max(0.1, op.SlotLength);
                     double w = Math.Max(0.1, op.SlotWidth);
-                    double cTop = deckZ;
+                    double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     double cClamped = Math.Min(cSize, Math.Max(0.0, cTop - cBot) * 0.9);
                     AddCutout(cutouts, op,
@@ -394,8 +398,8 @@ namespace NcStudioProbeGen
                     b.Op = op;
                     b.CenterX = ocx;
                     b.CenterY = ocy;
-                    b.TopZ = stockTopZ;
-                    b.BotZ = Math.Max(zBot, stockTopZ - depth);
+                    b.TopZ = Math.Max(zBot, stockTopZ - opStartZ);
+                    b.BotZ = Math.Max(zBot, b.TopZ - depth);
                     double bH = Math.Max(0.0, b.TopZ - b.BotZ);
                     double bCh = Math.Min(cSize, bH * 0.85);
                     b.ChamferSize = bCh;
@@ -597,7 +601,48 @@ namespace NcStudioProbeGen
                 }
             }
 
-            // 7. Raw stock allowance wireframe (amber dashed) if any allowance > 0.01
+            // 7. Engraved text strokes & Contour holding tab markers in 3D
+            using (Pen textPen = new Pen(Color.FromArgb(230, 30, 42, 58), 1.6F))
+            using (Brush tabBrush = new SolidBrush(Color.FromArgb(220, 245, 165, 50)))
+            {
+                for (int i = 0; i < ops.Count; i++)
+                {
+                    CamOperation op = ops[i];
+                    if (op == null || !op.Enabled) continue;
+                    if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
+
+                    if (op.Kind == CamOpKind.TextEngrave)
+                    {
+                        double offCx, offCy;
+                        op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
+                        double txZ = Math.Max(zBot, stockTopZ - Math.Max(0.0, op.StartZ));
+                        List<List<PointF>> strokes = StrokeFontEngraver.BuildTextStrokes(
+                            op.EngraveText, op.TextHeight, op.TextAngleDeg, op.TextMirrorX, wp.BaseX + offCx, wp.BaseY + offCy);
+                        for (int si = 0; si < strokes.Count; si++)
+                        {
+                            List<PointF> st = strokes[si];
+                            for (int pi = 0; pi < st.Count - 1; pi++)
+                            {
+                                PointF p0 = ProjectPoint(st[pi].X, st[pi].Y, txZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                                PointF p1 = ProjectPoint(st[pi + 1].X, st[pi + 1].Y, txZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                                g.DrawLine(textPen, p0, p1);
+                            }
+                        }
+                    }
+                    else if (op.Kind == CamOpKind.Contour && op.TabsCount > 0)
+                    {
+                        List<PointF> tabs = CamProjectGenerator.ComputeContourTabMarkers(op, wp);
+                        double tz = Math.Max(zBot, (stockTopZ - Math.Max(0.0, op.StartZ)) - Math.Max(0.0, op.Depth) + Math.Max(0.1, op.TabsHeight));
+                        for (int ti = 0; ti < tabs.Count; ti++)
+                        {
+                            PointF pt = ProjectPoint(tabs[ti].X, tabs[ti].Y, tz, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                            g.FillRectangle(tabBrush, pt.X - 4, pt.Y - 4, 8, 8);
+                        }
+                    }
+                }
+            }
+
+            // 8. Raw stock allowance wireframe (amber dashed) if any allowance > 0.01
             DrawStockAllowanceWireframe(g, wp, sx0, sy0, sx1, sy1, zBot, zTop, cA, sA, rotActive,
                 mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
 

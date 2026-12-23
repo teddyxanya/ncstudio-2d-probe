@@ -54,6 +54,9 @@ namespace NcStudioProbeGen
                 // 4i. v6.4.0 Feature Tests (stock allowances, GetStockBounds, ShowToolpath + OpId, vector SolidModelRenderer, axis naming, workflow toggle)
                 TestV640Features(main, ws, mill);
 
+                // 4j. v6.5.0 Feature Tests (all 15 features: StartZ, .ncproj, Tabs, PreFlight, Mirror/Dup, Backplot, SpeedsFeeds, Undo/Redo, GroupByTool, DIN 912/7991, SetupSheet, TextEngrave, 2-Sided, DXF Export, Probe StockTopZ)
+                TestV650Features(main, ws, mill);
+
                 // 5. Preserve Legacy Self-Tests
                 ws.SwitchSubMode(false);
                 Application.DoEvents();
@@ -1471,6 +1474,450 @@ namespace NcStudioProbeGen
             sb.AppendLine("0"); sb.AppendLine("ENDSEC");
             sb.AppendLine("0"); sb.AppendLine("EOF");
             return sb.ToString();
+        }
+
+        // =========================================================================
+        // 4j. v6.5.0 Feature Tests (All 15 Features)
+        // =========================================================================
+        private static void TestV650Features(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // --- 1. StartZ (recessed boss + stepped pocket + associative chamfer inheritance) ---
+            {
+                PartProject p = new PartProject();
+                p.Workpiece.WidthX = 100.0; p.Workpiece.LengthY = 60.0; p.Workpiece.Thickness = 15.0;
+                p.Workpiece.ZTop = 0.0; p.Workpiece.StockTopZ = 2.0;
+
+                CamOperation boss = CamOperation.CreateDefault(CamOpKind.Boss);
+                boss.BossShape = 0; boss.WidthX = 30.0; boss.WidthY = 20.0; boss.CornerRadius = 3.0;
+                boss.StartZ = 3.0; boss.Depth = 4.0; boss.PassZ = 2.0; boss.SafeZ = 15.0;
+                p.AddOperation(boss);
+
+                CamOperation ch = p.CreateAssociativeChamfer(boss.Id, 1.0);
+                if (Math.Abs(ch.StartZ - 3.0) > 1e-4)
+                    throw new InvalidOperationException("v6.5.0: Associative chamfer did not inherit StartZ=3.0 (got " + ch.StartZ + ")");
+
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                if (res.HasError || res.GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("v6.5.0: StartZ recessed boss generation error: " + res.ErrorSummary);
+                if (res.MaxCutDepth < 6.99)
+                    throw new InvalidOperationException("v6.5.0: StartZ MaxCutDepth should be >= 7.0, got " + res.MaxCutDepth);
+                // Cutting segments for boss must be at Z <= -3.0 (no air cutting above StartZ)
+                for (int i = 0; i < res.PreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.PreviewSegs[i];
+                    if (sg.OpId == boss.Id && sg.Kind == 1)
+                    {
+                        if (sg.Z1 > -2.99 || sg.Z2 > -2.99)
+                            throw new InvalidOperationException("v6.5.0: Boss with StartZ=3.0 cut air at Z=" + sg.Z1);
+                    }
+                }
+                // Verify 3D SolidModelRenderer handles StartZ recessed boss without error
+                using (SolidModelRenderer sr = new SolidModelRenderer())
+                using (Bitmap bmp = new Bitmap(220, 160))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.FromArgb(15, 19, 26));
+                    sr.Render3D(g, new Rectangle(0, 0, 220, 160), p, -0.65, 0.58, 1.0, 0.0, 0.0, 1.5, false);
+                }
+            }
+
+            // --- 2. ProjectSerializer (.ncproj round-trip save/load) ---
+            {
+                PartProject p = new PartProject();
+                p.Workpiece.WidthX = 120.0; p.Workpiece.LengthY = 80.0; p.Workpiece.Thickness = 12.0;
+                p.Workpiece.StockTopZ = 1.5; p.Workpiece.StockBottomZ = 2.0; p.Workpiece.StockSideX = 3.0; p.Workpiece.StockSideY = 2.5;
+                p.Workpiece.FlipAxis = 1;
+                p.ActiveSetupSide = 0;
+
+                CamOperation cOp = CamOperation.CreateDefault(CamOpKind.Contour);
+                cOp.TabsCount = 4; cOp.TabsWidth = 6.0; cOp.TabsHeight = 2.0; cOp.StartZ = 1.5;
+                p.AddOperation(cOp);
+
+                CamOperation tOp = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                tOp.EngraveText = "ДЕТАЛЬ-42"; tOp.TextHeight = 9.0; tOp.TextAngleDeg = 15.0; tOp.TextMirrorX = true; tOp.SetupSide = 1;
+                p.AddOperation(tOp);
+
+                ToolLibrary lib1 = new ToolLibrary();
+                string serialized = ProjectSerializer.SerializeToString(p, lib1);
+                ToolLibrary lib2 = new ToolLibrary();
+                PartProject loaded = ProjectSerializer.DeserializeFromString(serialized, lib2);
+
+                if (Math.Abs(loaded.Workpiece.StockTopZ - 1.5) > 1e-4 || Math.Abs(loaded.Workpiece.StockSideX - 3.0) > 1e-4 || loaded.Workpiece.FlipAxis != 1)
+                    throw new InvalidOperationException("v6.5.0: ProjectSerializer Workpiece mismatch");
+                if (loaded.Operations.Count != 2)
+                    throw new InvalidOperationException("v6.5.0: ProjectSerializer OpCount mismatch");
+                if (loaded.Operations[0].TabsCount != 4 || Math.Abs(loaded.Operations[0].StartZ - 1.5) > 1e-4)
+                    throw new InvalidOperationException("v6.5.0: ProjectSerializer Contour Tabs/StartZ mismatch");
+                if (loaded.Operations[1].Kind != CamOpKind.TextEngrave || loaded.Operations[1].EngraveText != "ДЕТАЛЬ-42" || !loaded.Operations[1].TextMirrorX || loaded.Operations[1].SetupSide != 1)
+                    throw new InvalidOperationException("v6.5.0: ProjectSerializer TextEngrave mismatch");
+            }
+
+            // --- 3. Contour Tabs / Bridges ---
+            {
+                PartProject p = new PartProject();
+                CamOperation cOp = CamOperation.CreateDefault(CamOpKind.Contour);
+                cOp.Depth = 6.0; cOp.PassZ = 2.0; cOp.ToolD = 6.0;
+                cOp.TabsCount = 4; cOp.TabsWidth = 5.0; cOp.TabsHeight = 2.0;
+                p.AddOperation(cOp);
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                if (!res.GCode.Contains("TABS=4"))
+                    throw new InvalidOperationException("v6.5.0: Contour G-code missing TABS=4 header");
+                // Verify Z lifts to -4.0 during bottom pass (-6.0)
+                bool hasTabLift = false;
+                for (int i = 0; i < res.PreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.PreviewSegs[i];
+                    if (sg.Kind == 3 && sg.Z1 < -5.9 && sg.Z2 > -4.1 && sg.Z2 < -3.9)
+                    {
+                        hasTabLift = true;
+                        break;
+                    }
+                }
+                if (!hasTabLift)
+                    throw new InvalidOperationException("v6.5.0: Contour with TabsCount=4 did not lift Z over tabs on final pass");
+                List<PointF> markers = CamProjectGenerator.ComputeContourTabMarkers(cOp, p.Workpiece);
+                if (markers.Count != 4)
+                    throw new InvalidOperationException("v6.5.0: ComputeContourTabMarkers expected 4, got " + markers.Count);
+            }
+
+            // --- 4. Pre-flight Safety Check ---
+            {
+                PartProject bad = new PartProject();
+                bad.Workpiece.Thickness = 10.0; bad.Workpiece.StockTopZ = 3.0;
+                CamOperation hBad = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                hBad.HoleMode = 0; hBad.HoleD = 6.0; hBad.ToolD = 8.0; // TOOL_GT_HOLE
+                hBad.SafeZ = 2.0; // SAFEZ_LOW (2 <= 3 + 0.5)
+                hBad.StartZ = 4.0; hBad.Depth = 8.0; // DEPTH_THROUGH (12 > 10)
+                hBad.SpindleRpm = 0; // ZERO_RPM
+                hBad.FeedZ = 900.0; hBad.FeedXY = 600.0; // HIGH_FEEDZ
+                bad.AddOperation(hBad);
+
+                List<PreFlightIssue> issues = PreFlightChecker.Check(bad, null);
+                string allCodes = "";
+                for (int i = 0; i < issues.Count; i++) allCodes += issues[i].Code + ",";
+                string[] mustHave = new string[] { "SAFEZ_LOW", "DEPTH_THROUGH", "TOOL_GT_HOLE", "ZERO_RPM", "HIGH_FEEDZ" };
+                for (int i = 0; i < mustHave.Length; i++)
+                {
+                    if (!allCodes.Contains(mustHave[i]))
+                        throw new InvalidOperationException("v6.5.0: PreFlightChecker missed " + mustHave[i] + " (got: " + allCodes + ")");
+                }
+
+                // Safe project should have 0 issues
+                PartProject okProj = new PartProject();
+                CamOperation okOp = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                okOp.Depth = 4.0; okOp.SafeZ = 15.0; okOp.ToolD = 6.0; okOp.CornerRadius = 4.0;
+                okProj.AddOperation(okOp);
+                List<PreFlightIssue> okIssues = PreFlightChecker.Check(okProj, null);
+                if (okIssues.Count != 0)
+                    throw new InvalidOperationException("v6.5.0: Safe project produced unexpected PreFlight issues: " + okIssues[0].Code);
+            }
+
+            // --- 5. Duplicate & Mirror X / Y with Associative Chamfers ---
+            {
+                PartProject p = new PartProject();
+                CamOperation pkt = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pkt.OffsetX = 20.0; pkt.OffsetY = 10.0;
+                p.AddOperation(pkt);
+                p.CreateAssociativeChamfer(pkt.Id, 1.0);
+
+                CamOperation mirX = p.MirrorOperation(0, true, false);
+                if (mirX == null || Math.Abs(mirX.OffsetX - (-20.0)) > 1e-3 || Math.Abs(mirX.OffsetY - 10.0) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0: MirrorOperation X failed");
+                if (p.Operations.Count != 4)
+                    throw new InvalidOperationException("v6.5.0: MirrorOperation did not clone attached associative chamfer (count=" + p.Operations.Count + ")");
+                CamOperation mirCh = p.Operations[2];
+                if (mirCh.ParentOpId != mirX.Id || Math.Abs(mirCh.OffsetX - (-20.0)) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0: Mirrored associative chamfer not linked/synced to mirrored parent");
+
+                CamOperation dup = p.DuplicateOperationWithChamfers(0);
+                if (dup == null || p.Operations.Count != 6)
+                    throw new InvalidOperationException("v6.5.0: DuplicateOperationWithChamfers failed");
+            }
+
+            // --- 6. Backplot Simulator ---
+            {
+                ws.SwitchSubMode(true);
+                ws.SetCenterView(0);
+                ws.BackplotPercent = 35.0;
+                ws.InvalidateCanvas();
+                Application.DoEvents();
+                ws.SetCenterView(1);
+                ws.BackplotPercent = 65.0;
+                ws.InvalidateCanvas();
+                Application.DoEvents();
+                ws.ResetBackplot();
+                if (Math.Abs(ws.BackplotPercent - 100.0) > 0.1)
+                    throw new InvalidOperationException("v6.5.0: ResetBackplot did not restore 100%");
+            }
+
+            // --- 7. Speeds & Feeds Calculator ---
+            {
+                SpeedsFeedsResult alu = SpeedsFeedsCalculator.Calculate(0, 6.0, 2, 24000);
+                SpeedsFeedsResult stl = SpeedsFeedsCalculator.Calculate(1, 6.0, 2, 24000);
+                SpeedsFeedsResult wood = SpeedsFeedsCalculator.Calculate(3, 6.0, 2, 24000);
+                if (stl.SpindleRpm >= alu.SpindleRpm || alu.SpindleRpm > wood.SpindleRpm)
+                    throw new InvalidOperationException("v6.5.0: SpeedsFeeds RPM ordering invalid (Steel/Alu/Wood)");
+                if (alu.FeedXY <= alu.FeedZ || alu.PassZ <= 0.0)
+                    throw new InvalidOperationException("v6.5.0: SpeedsFeeds feeds/ap invalid");
+            }
+
+            // --- 8. Undo / Redo (Ctrl+Z / Ctrl+Y) ---
+            {
+                int beforeCnt = ws.Project.Operations.Count;
+                ws.AddNewOperation(CamOpKind.Slot);
+                if (ws.Project.Operations.Count != beforeCnt + 1)
+                    throw new InvalidOperationException("v6.5.0: AddNewOperation failed before Undo test");
+                if (!ws.Undo() || ws.Project.Operations.Count != beforeCnt)
+                    throw new InvalidOperationException("v6.5.0: Undo did not restore previous op count");
+                if (!ws.Redo() || ws.Project.Operations.Count != beforeCnt + 1)
+                    throw new InvalidOperationException("v6.5.0: Redo did not restore added op");
+                ws.Undo(); // clean up
+            }
+
+            // --- 9. Smart Grouping by Tool ---
+            {
+                PartProject p = new PartProject();
+                CamOperation ch = CamOperation.CreateDefault(CamOpKind.Chamfer45); ch.ToolD = 6.0; p.AddOperation(ch);
+                CamOperation pk1 = CamOperation.CreateDefault(CamOpKind.RectPocket); pk1.ToolD = 6.0; p.AddOperation(pk1);
+                CamOperation fm = CamOperation.CreateDefault(CamOpKind.FaceMill); fm.ToolD = 20.0; p.AddOperation(fm);
+                CamOperation sl = CamOperation.CreateDefault(CamOpKind.Slot); sl.ToolD = 8.0; p.AddOperation(sl);
+                CamOperation pk2 = CamOperation.CreateDefault(CamOpKind.RectPocket); pk2.ToolD = 6.0; p.AddOperation(pk2);
+                CamOperation rst = p.CreateRestMachiningOp(pk1.Id, 3.0);
+                CamOperation txt = CamOperation.CreateDefault(CamOpKind.TextEngrave); txt.ToolD = 3.0; p.AddOperation(txt);
+
+                p.GroupOperationsByTool();
+                if (p.Operations[0].Kind != CamOpKind.FaceMill)
+                    throw new InvalidOperationException("v6.5.0: GroupOperationsByTool must place FaceMill first");
+                if (p.Operations[1].ToolD != 6.0 || p.Operations[2].ToolD != 6.0)
+                    throw new InvalidOperationException("v6.5.0: GroupOperationsByTool did not cluster D=6 roughing ops together");
+                if (p.Operations[p.Operations.Count - 1].Kind != CamOpKind.Chamfer45)
+                    throw new InvalidOperationException("v6.5.0: GroupOperationsByTool must place Chamfer45 last");
+                if (p.Operations.IndexOf(rst) <= p.Operations.IndexOf(sl))
+                    throw new InvalidOperationException("v6.5.0: RestMachining must come after roughing");
+                if (p.Operations.IndexOf(txt) <= p.Operations.IndexOf(rst))
+                    throw new InvalidOperationException("v6.5.0: TextEngrave must come after RestMachining");
+            }
+
+            // --- 10. Standard Fastener Holes (DIN 912 & DIN 7991) ---
+            {
+                PartProject p = new PartProject();
+                p.Workpiece.Thickness = 12.0;
+                List<CamOperation> din912 = FastenerHoleHelper.AddFastenerHoles(p, 0, 2, 10.0, 5.0, 0.0, 0, 3.0); // M5
+                if (din912.Count != 2 || Math.Abs(din912[0].HoleD - 5.5) > 0.05 || Math.Abs(din912[1].HoleD - 9.2) > 0.05)
+                    throw new InvalidOperationException("v6.5.0: DIN 912 M5 fastener hole dimensions mismatch");
+
+                List<CamOperation> din7991 = FastenerHoleHelper.AddFastenerHoles(p, 1, 3, -10.0, -5.0, 0.0, 0, 3.0); // M6
+                if (din7991.Count != 2 || din7991[1].Kind != CamOpKind.Chamfer45 || din7991[1].ParentOpId != din7991[0].Id)
+                    throw new InvalidOperationException("v6.5.0: DIN 7991 M6 countersink not associative");
+
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                if (res.HasError || res.GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("v6.5.0: Fastener holes G-code generation failed");
+            }
+
+            // --- 11. Setup Sheet (HTML & TXT) ---
+            {
+                PartProject p = new PartProject();
+                p.Workpiece.StockTopZ = 1.5; p.Workpiece.StockSideX = 2.0;
+                p.AddOperation(CamOperation.CreateDefault(CamOpKind.RectPocket));
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                string txtSheet = SetupSheetExporter.BuildTextSheet(p, res);
+                string htmlSheet = SetupSheetExporter.BuildHtmlSheet(p, res);
+                if (!txtSheet.Contains("ЛИСТ НАЛАДКИ") || !txtSheet.Contains("G54") || !txtSheet.Contains("Сырая заготовка"))
+                    throw new InvalidOperationException("v6.5.0: SetupSheet TXT missing required sections");
+                if (!htmlSheet.Contains("<!DOCTYPE html>") || !htmlSheet.Contains("<table>") || !htmlSheet.Contains("Лист наладки"))
+                    throw new InvalidOperationException("v6.5.0: SetupSheet HTML missing required markup");
+            }
+
+            // --- 12. Text Engraving (Latin + Cyrillic + Digits) ---
+            {
+                PartProject p = new PartProject();
+                CamOperation tOp = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                tOp.EngraveText = "ДЕТАЛЬ-01 Ø10";
+                tOp.TextHeight = 8.0; tOp.StartZ = 1.0; tOp.Depth = 0.4;
+                p.AddOperation(tOp);
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                if (res.HasError || res.GCode.Contains("' ERROR:") || res.PreviewSegs.Count < 20)
+                    throw new InvalidOperationException("v6.5.0: TextEngrave G-code failed (segs=" + res.PreviewSegs.Count + ")");
+                if (!res.GCode.Contains("Z-1.4"))
+                    throw new InvalidOperationException("v6.5.0: TextEngrave did not respect StartZ=1.0 + Depth=0.4 (expected Z-1.4)");
+                // Empty text edge case
+                tOp.EngraveText = "   ";
+                CamGenResult emptyRes = CamProjectGenerator.Generate(p, null, null);
+                if (!emptyRes.GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("v6.5.0: Empty TextEngrave should emit error comment");
+            }
+
+            // --- 13. Two-Sided Machining (Setup 1 / Setup 2 + FlipAxis) ---
+            {
+                PartProject p = new PartProject();
+                p.Workpiece.FlipAxis = 0; // Flip around X: Y -> -Y
+                CamOperation opA = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                opA.OffsetX = 20.0; opA.OffsetY = 15.0; opA.SetupSide = 0; opA.HoleMode = 1; opA.HoleD = 6.0; opA.ToolD = 6.0;
+                p.AddOperation(opA);
+                CamOperation opB = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                opB.OffsetX = 20.0; opB.OffsetY = 15.0; opB.SetupSide = 1; opB.HoleMode = 1; opB.HoleD = 6.0; opB.ToolD = 6.0;
+                p.AddOperation(opB);
+
+                CamGenResult res = CamProjectGenerator.Generate(p, null, null);
+                if (res.ToolPrograms.Count != 2)
+                    throw new InvalidOperationException("v6.5.0: Two-sided project should produce 2 separate tool programs (S1 & S2), got " + res.ToolPrograms.Count);
+                if (!res.ToolPrograms[0].SuggestedFileName.Contains("S1_") || !res.ToolPrograms[1].SuggestedFileName.Contains("S2_"))
+                    throw new InvalidOperationException("v6.5.0: Two-sided filenames must contain S1_ and S2_ (got " + res.ToolPrograms[0].SuggestedFileName + ", " + res.ToolPrograms[1].SuggestedFileName + ")");
+                // Side B with FlipAxis=0 must mirror Y=+15 to Y=-15
+                if (!res.ToolPrograms[1].GCode.Contains("Y-15"))
+                    throw new InvalidOperationException("v6.5.0: Side B (FlipAxis=0) did not mirror Y to -15");
+                // FlipAxis=1 must mirror X=+20 to X=-20
+                p.Workpiece.FlipAxis = 1;
+                CamGenResult resY = CamProjectGenerator.Generate(p, null, null);
+                if (!resY.ToolPrograms[1].GCode.Contains("X-20"))
+                    throw new InvalidOperationException("v6.5.0: Side B (FlipAxis=1) did not mirror X to -20");
+            }
+
+            // --- 14. 2D DXF Export + Round-trip with DxfImporter ---
+            {
+                PartProject p = new PartProject();
+                CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket); pk.CornerRadius = 4.0; p.AddOperation(pk);
+                CamOperation bs = CamOperation.CreateDefault(CamOpKind.Boss); bs.BossShape = 1; bs.HoleD = 20.0; p.AddOperation(bs);
+                p.AddOperation(CamOperation.CreateDefault(CamOpKind.HoleSingle));
+                p.AddOperation(CamOperation.CreateDefault(CamOpKind.Slot));
+                p.AddOperation(CamOperation.CreateDefault(CamOpKind.TextEngrave));
+
+                string dxf = DxfExporter.BuildDxf(p);
+                if (!dxf.Contains("ENTITIES") || !dxf.Contains("EOF") || !dxf.Contains("STOCK") || !dxf.Contains("POCKET") || !dxf.Contains("ARC") || !dxf.Contains("CIRCLE") || !dxf.Contains("TEXT"))
+                    throw new InvalidOperationException("v6.5.0: DxfExporter output missing required DXF sections/entities");
+
+                string tmpDxf = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ncstudio_v650_export_test.dxf");
+                try
+                {
+                    DxfExporter.ExportToFile(tmpDxf, p);
+                    DxfImportResult imp = DxfImporter.ParseFile(tmpDxf, false);
+                    if (!imp.Success || imp.Contours.Count == 0)
+                        throw new InvalidOperationException("v6.5.0: Exported DXF failed round-trip DxfImporter.ParseFile: " + imp.ErrorMessage);
+                }
+                finally
+                {
+                    try { if (System.IO.File.Exists(tmpDxf)) System.IO.File.Delete(tmpDxf); } catch { }
+                }
+            }
+
+            // --- 15. Probe StockTopZ Auto-Pickup ---
+            {
+                ws.Project.Workpiece.ZTop = 0.0;
+                ws.Project.Workpiece.StockTopZ = 0.0;
+                List<MeasuredFeature> fakeFeats = new List<MeasuredFeature>();
+                MeasuredFeature zPlane = new MeasuredFeature(777, "Z-Plane", 2, false);
+                zPlane.Valid = true;
+                zPlane.ZTop = 1.85;
+                fakeFeats.Add(zPlane);
+                main.UpdateLastScanData(new List<ScanPoint>(), fakeFeats);
+
+                string pMsg;
+                bool pOk = ws.TryApplyProbeStockTopZ(out pMsg);
+                if (!pOk || Math.Abs(ws.Project.Workpiece.StockTopZ - 1.85) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0: TryApplyProbeStockTopZ failed (ok=" + pOk + ", StockTopZ=" + ws.Project.Workpiece.StockTopZ + ")");
+                double clamped = ws.ApplyMeasuredStockTopZ(-2.5);
+                if (Math.Abs(clamped) > 1e-6)
+                    throw new InvalidOperationException("v6.5.0: ApplyMeasuredStockTopZ must clamp negative allowance to 0");
+            }
+
+            // --- 16. UI Layout Audit for TextEngrave panel at 980x600 ---
+            {
+                ComboBox cbOp = FindMillOpCombo(mill);
+                if (cbOp == null || cbOp.Items.Count < 10)
+                    throw new InvalidOperationException("v6.5.0: MillForm cbOp must have 10 operations including TextEngrave");
+                main.Size = new Size(980, 600);
+                ws.SwitchSubMode(true);
+                ws.SelectInspectorMode(false);
+                cbOp.SelectedIndex = 9;
+                Application.DoEvents();
+                AuditControlTree(mill, "MillForm_TextEngrave_980x600");
+            }
+
+            // --- 17. Regression checks (FinishAllowance UI, TextEngrave StartZ rapid safety, Mirror HoleCircle/Text/Chamfer, CopyFrom nextOpId, PreFlight Error) ---
+            {
+                // 17a. RectPocket FinishAllowance must round-trip through MillForm UI (tbFinishAllowance must not be clobbered)
+                CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pk.FinishWall = true;
+                pk.FinishAllowance = 0.37;
+                mill.LoadOperation(pk, ws.Project.Workpiece);
+                pk.FinishAllowance = 0.0;
+                mill.FlushPendingEdits();
+                if (Math.Abs(pk.FinishAllowance - 0.37) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0 regression: RectPocket FinishAllowance lost in MillForm (expected 0.37, got " + pk.FinishAllowance + ")");
+
+                // 17b. TextEngrave with StartZ=8.0 offset (30,20) must NOT rapid-XY below ZTop before reaching first stroke
+                PartProject tp = new PartProject();
+                tp.Workpiece.ZTop = 0.0; tp.Workpiece.Thickness = 20.0;
+                CamOperation te = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                te.EngraveText = "AB"; te.StartZ = 8.0; te.Depth = 0.4; te.SafeZ = 15.0; te.ApproachZ = 2.0;
+                te.OffsetX = 30.0; te.OffsetY = 20.0;
+                tp.AddOperation(te);
+                CamGenResult teRes = CamProjectGenerator.Generate(tp, null, null);
+                bool checkedFirstXY = false;
+                for (int i = 0; i < teRes.PreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = teRes.PreviewSegs[i];
+                    if (sg.Kind == 0 && (Math.Abs(sg.X2 - sg.X1) > 1.0 || Math.Abs(sg.Y2 - sg.Y1) > 1.0))
+                    {
+                        if (sg.Z1 < 10.0 || sg.Z2 < 10.0)
+                            throw new InvalidOperationException("v6.5.0 regression: TextEngrave with StartZ=8.0 made first rapid XY at unsafe Z=" + sg.Z1);
+                        checkedFirstXY = true;
+                        break;
+                    }
+                }
+                if (!checkedFirstXY)
+                    throw new InvalidOperationException("v6.5.0 regression: TextEngrave did not emit initial rapid XY move");
+
+                // 17c. Mirror HoleCircle (arc), TextEngrave (mirrorY), and associative Chamfer45
+                PartProject mp = new PartProject();
+                CamOperation hc = CamOperation.CreateDefault(CamOpKind.HoleCircle);
+                hc.FullCircle = false; hc.CircleCount = 3; hc.StartAngleDeg = 0.0; hc.StepAngleDeg = 30.0;
+                mp.AddOperation(hc);
+                CamOperation hcMx = mp.MirrorOperation(0, true, false);
+                if (Math.Abs(hcMx.StartAngleDeg - 180.0) > 1e-3 || Math.Abs(hcMx.StepAngleDeg - (-30.0)) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0 regression: MirrorX HoleCircle arc mismatch (start=" + hcMx.StartAngleDeg + ", step=" + hcMx.StepAngleDeg + ")");
+
+                CamOperation teM = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                teM.TextAngleDeg = 0.0; teM.TextMirrorX = false;
+                mp.AddOperation(teM);
+                CamOperation teMy = mp.MirrorOperation(mp.Operations.IndexOf(teM), false, true);
+                if (!teMy.TextMirrorX || Math.Abs(teMy.TextAngleDeg - 180.0) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0 regression: MirrorY TextEngrave mismatch (mirrorX=" + teMy.TextMirrorX + ", angle=" + teMy.TextAngleDeg + ")");
+
+                CamOperation pBase = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pBase.OffsetX = 20.0; pBase.OffsetY = 0.0;
+                mp.AddOperation(pBase);
+                CamOperation chAssoc = mp.CreateAssociativeChamfer(pBase.Id, 1.0);
+                CamOperation chMir = mp.MirrorOperation(mp.Operations.IndexOf(chAssoc), true, false);
+                if (chMir.ParentOpId != -1 || Math.Abs(chMir.OffsetX - (-20.0)) > 1e-3)
+                    throw new InvalidOperationException("v6.5.0 regression: Mirroring associative chamfer reverted OffsetX=" + chMir.OffsetX);
+
+                // 17d. PartProject.CopyFrom preserves nextOpId > max(Id)
+                PartProject dst = new PartProject();
+                PartProject srcId = new PartProject();
+                CamOperation highId = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                highId.Id = 42;
+                srcId.AddOperation(highId);
+                dst.CopyFrom(srcId);
+                CamOperation nextOp = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                dst.AddOperation(nextOp);
+                if (nextOp.Id <= 42)
+                    throw new InvalidOperationException("v6.5.0 regression: CopyFrom did not advance nextOpId (got Id=" + nextOp.Id + ")");
+
+                // 17e. PreFlightChecker DEPTH_THROUGH beyond Thickness+StockBottomZ+0.5 must be Error
+                PartProject pfDeep = new PartProject();
+                pfDeep.Workpiece.Thickness = 10.0; pfDeep.Workpiece.StockBottomZ = 1.0;
+                CamOperation deepOp = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                deepOp.StartZ = 0.0; deepOp.Depth = 15.0;
+                pfDeep.AddOperation(deepOp);
+                List<PreFlightIssue> deepIssues = PreFlightChecker.Check(pfDeep, null);
+                bool foundDepthErr = false;
+                for (int i = 0; i < deepIssues.Count; i++)
+                    if (deepIssues[i].Code == "DEPTH_THROUGH" && deepIssues[i].Severity == PreFlightSeverity.Error) foundDepthErr = true;
+                if (!foundDepthErr)
+                    throw new InvalidOperationException("v6.5.0 regression: DEPTH_THROUGH > Thickness+StockBottomZ+0.5 should have Error severity");
+            }
         }
 
         // =========================================================================

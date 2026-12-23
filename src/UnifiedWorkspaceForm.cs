@@ -56,18 +56,35 @@ namespace NcStudioProbeGen
         private SplitContainer splitCenterRight;
         private Button btnModeCmm, btnModeCam;
         private Panel pnlCmmHost, pnlCamHost;
-        private Button btnTreeWorkpiece, btnTreeTools;
+        private Button btnTreeWorkpiece, btnTreeTools, btnProjectMenu;
+        private ContextMenuStrip cmsProjectMenu;
         private Button btnStageModel, btnStageCam, btnToggleOpTp;
         private GroupBox gbWorkpiece;
         private TextBox tbWpX, tbWpY, tbWpZ, tbWpWidthX, tbWpLengthY, tbWpThick, tbWpAngle;
         private TextBox tbStockTopZ, tbStockBottomZ, tbStockSideX, tbStockSideY;
         private TextBox tbMachX, tbMachY, tbMachZ;
-        private ComboBox cbWpOrigin, cbWpShape;
+        private ComboBox cbWpOrigin, cbWpShape, cbWpFlipAxis, cbActiveSetupSide;
         private CheckBox chkWpRot, chkMachLimits;
-        private Button btnWpProbeAngle;
+        private Button btnWpProbeAngle, btnWpProbeStockTopZ, btnPreFlight;
         private CheckedListBox lstProjectOps;
         private Panel pnlOpEditorHost;
         private Panel pnlInspectorHost;
+
+        // Backplot simulator state & controls
+        private Panel pnlBackplot;
+        private Button btnBpPlay, btnBpReset;
+        private TrackBar tbBackplot;
+        private Label lblBpInfo;
+        private System.Windows.Forms.Timer backplotTimer;
+        private double backplotPct = 100.0;
+        private bool backplotPlaying = false;
+        private bool suppressBackplotTrack = false;
+
+        // Undo / Redo snapshot stack
+        private List<PartProject> undoStack = new List<PartProject>();
+        private List<PartProject> redoStack = new List<PartProject>();
+        private const int MaxUndoSteps = 50;
+        private List<PreFlightIssue> lastPreFlightIssues = new List<PreFlightIssue>();
 
         // Center pane controls (full-height canvas + tabbed G-code)
         private ComboBox cbViewMode;
@@ -97,6 +114,10 @@ namespace NcStudioProbeGen
         public bool IsWorkpieceInspectorActive { get { return inspectorWorkpieceMode; } }
         public int ActiveCenterView { get { return activeCenterView; } }
         public bool ShowDimensions { get { return chkShowDims != null && chkShowDims.Checked; } set { if (chkShowDims != null) chkShowDims.Checked = value; } }
+        public double BackplotPercent { get { return backplotPct; } set { SetBackplotPercent(value); } }
+        public int UndoCount { get { return undoStack.Count; } }
+        public int RedoCount { get { return redoStack.Count; } }
+        public List<PreFlightIssue> LastPreFlightIssues { get { return lastPreFlightIssues; } }
 
         public UnifiedWorkspaceForm(MainForm owner)
         {
@@ -146,6 +167,11 @@ namespace NcStudioProbeGen
             {
                 try { regenTimer.Stop(); regenTimer.Dispose(); } catch { }
                 regenTimer = null;
+            }
+            if (backplotTimer != null)
+            {
+                try { backplotTimer.Stop(); backplotTimer.Dispose(); } catch { }
+                backplotTimer = null;
             }
             if (lastGenResult != null && lastGenResult.RestBitmap != null)
             {
@@ -324,6 +350,7 @@ namespace NcStudioProbeGen
             try
             {
                 if (pnlCanvas != null) pnlCanvas.Visible = !isCode;
+                if (pnlBackplot != null) pnlBackplot.Visible = (activeCenterView == 0 || activeCenterView == 1);
                 if (pnlCodeToolbar != null) pnlCodeToolbar.Visible = isCode;
                 if (tbProjectCode != null) tbProjectCode.Visible = isCode;
                 if (chkZExag != null) chkZExag.Enabled = (activeCenterView == 1 || activeCenterView == 2);
@@ -526,20 +553,47 @@ namespace NcStudioProbeGen
             btnTreeWorkpiece.Text = "Заготовка: 100×60 H10";
             btnTreeWorkpiece.Click += delegate { SelectInspectorMode(true); };
 
+            TableLayoutPanel tlpToolsRow = new TableLayoutPanel();
+            tlpToolsRow.Dock = DockStyle.Bottom;
+            tlpToolsRow.Height = 30;
+            tlpToolsRow.ColumnCount = 2;
+            tlpToolsRow.RowCount = 1;
+            tlpToolsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
+            tlpToolsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
+            tlpToolsRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
             btnTreeTools = new Button();
-            btnTreeTools.Dock = DockStyle.Bottom;
-            btnTreeTools.Height = 30;
+            btnTreeTools.Dock = DockStyle.Fill;
+            btnTreeTools.Margin = new Padding(0, 0, 2, 0);
             btnTreeTools.TextAlign = ContentAlignment.MiddleLeft;
-            btnTreeTools.Padding = new Padding(6, 0, 0, 0);
+            btnTreeTools.Padding = new Padding(5, 0, 0, 0);
             btnTreeTools.BackColor = Color.FromArgb(30, 36, 48);
             btnTreeTools.FlatStyle = FlatStyle.Flat;
             btnTreeTools.FlatAppearance.BorderColor = Color.FromArgb(58, 70, 92);
-            btnTreeTools.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            btnTreeTools.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
             btnTreeTools.ForeColor = Color.FromArgb(165, 210, 255);
-            btnTreeTools.Text = "Инструменты (" + toolLibrary.Tools.Count + ")";
+            btnTreeTools.Text = "Инструм. (" + toolLibrary.Tools.Count + ")";
             btnTreeTools.Click += delegate { OpenToolLibraryDialog(); };
 
-            pnlTreeTop.Controls.Add(btnTreeTools);
+            btnProjectMenu = new Button();
+            btnProjectMenu.Dock = DockStyle.Fill;
+            btnProjectMenu.Margin = new Padding(0);
+            btnProjectMenu.BackColor = Color.FromArgb(42, 54, 74);
+            btnProjectMenu.FlatStyle = FlatStyle.Flat;
+            btnProjectMenu.FlatAppearance.BorderColor = Color.FromArgb(72, 92, 124);
+            btnProjectMenu.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnProjectMenu.ForeColor = Color.FromArgb(255, 215, 130);
+            btnProjectMenu.Text = "Проект ▾";
+            cmsProjectMenu = BuildProjectContextMenu();
+            btnProjectMenu.Click += delegate {
+                if (cmsProjectMenu != null)
+                    cmsProjectMenu.Show(btnProjectMenu, new Point(0, btnProjectMenu.Height));
+            };
+
+            tlpToolsRow.Controls.Add(btnTreeTools, 0, 0);
+            tlpToolsRow.Controls.Add(btnProjectMenu, 1, 0);
+
+            pnlTreeTop.Controls.Add(tlpToolsRow);
             pnlTreeTop.Controls.Add(btnTreeWorkpiece);
 
             // Quick-Add grid (3x4 compact buttons)
@@ -572,8 +626,23 @@ namespace NcStudioProbeGen
             AddQuickOpBtn(tlpAdd, "+Конт.", CamOpKind.Contour, 1, 2);
             AddQuickOpBtn(tlpAdd, "+Бобышка", CamOpKind.Boss, 2, 2);
 
+            AddQuickOpBtn(tlpAdd, "+Текст", CamOpKind.TextEngrave, 0, 3);
+
+            Button bFastener = new Button();
+            bFastener.Text = "+Винт";
+            bFastener.Dock = DockStyle.Fill;
+            bFastener.Margin = new Padding(1);
+            bFastener.BackColor = Color.FromArgb(44, 96, 86);
+            bFastener.ForeColor = Color.White;
+            bFastener.FlatStyle = FlatStyle.Flat;
+            bFastener.FlatAppearance.BorderSize = 0;
+            bFastener.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
+            bFastener.Click += delegate { AddFastenerHoleViaDialog(); };
+            visToolTip.SetToolTip(bFastener, "Добавить отверстие под стандартный винт DIN 912 / DIN 7991 (M3–M10)");
+            tlpAdd.Controls.Add(bFastener, 1, 3);
+
             Button bDxf = new Button();
-            bDxf.Text = "+ Импорт DXF";
+            bDxf.Text = "+DXF";
             bDxf.Dock = DockStyle.Fill;
             bDxf.Margin = new Padding(1);
             bDxf.BackColor = Color.FromArgb(72, 54, 118);
@@ -582,16 +651,15 @@ namespace NcStudioProbeGen
             bDxf.FlatAppearance.BorderSize = 0;
             bDxf.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
             bDxf.Click += delegate { ImportDxfViaDialog(); };
-            tlpAdd.Controls.Add(bDxf, 0, 3);
-            tlpAdd.SetColumnSpan(bDxf, 3);
+            tlpAdd.Controls.Add(bDxf, 2, 3);
 
             pnlAddWrap.Controls.Add(tlpAdd);
             pnlAddWrap.Controls.Add(lOps);
 
-            // List action bar at bottom of tree (2 rows: associative helpers + move/dup/del)
+            // List action bar at bottom of tree (3 compact rows: assoc, mirror/group/undo, move/dup/del)
             Panel pnlOpActions = new Panel();
             pnlOpActions.Dock = DockStyle.Bottom;
-            pnlOpActions.Height = 56;
+            pnlOpActions.Height = 82;
             pnlOpActions.Padding = new Padding(0, 3, 0, 0);
 
             TableLayoutPanel tlpAssocAct = new TableLayoutPanel();
@@ -639,11 +707,46 @@ namespace NcStudioProbeGen
             Button btnDel = MakeMiniActBtn("Удал.", Color.FromArgb(118, 48, 56));
             btnDel.Click += delegate { DeleteSelectedOperation(); };
 
+            TableLayoutPanel tlpMirAct = new TableLayoutPanel();
+            tlpMirAct.Dock = DockStyle.Top;
+            tlpMirAct.Height = 25;
+            tlpMirAct.ColumnCount = 5;
+            tlpMirAct.RowCount = 1;
+            tlpMirAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            tlpMirAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            tlpMirAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28F));
+            tlpMirAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14F));
+            tlpMirAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14F));
+            tlpMirAct.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Button btnMirX = MakeMiniActBtn("Зерк.X", Color.FromArgb(52, 68, 96));
+            btnMirX.Click += delegate { MirrorSelectedOperation(true, false); };
+            Button btnMirY = MakeMiniActBtn("Зерк.Y", Color.FromArgb(52, 68, 96));
+            btnMirY.Click += delegate { MirrorSelectedOperation(false, true); };
+            Button btnGrpTools = MakeMiniActBtn("По фрез.", Color.FromArgb(42, 86, 74));
+            btnGrpTools.Click += delegate { GroupProjectByTools(); };
+            Button btnUndo = MakeMiniActBtn("↶", Color.FromArgb(50, 58, 72));
+            btnUndo.Click += delegate { Undo(); };
+            Button btnRedo = MakeMiniActBtn("↷", Color.FromArgb(50, 58, 72));
+            btnRedo.Click += delegate { Redo(); };
+            visToolTip.SetToolTip(btnMirX, "Отзеркалить выбранную операцию по X (вместе с фасками)");
+            visToolTip.SetToolTip(btnMirY, "Отзеркалить выбранную операцию по Y (вместе с фасками)");
+            visToolTip.SetToolTip(btnGrpTools, "Сгруппировать операции по одинаковым фрезам с сохранением технологического порядка");
+            visToolTip.SetToolTip(btnUndo, "Отменить (Ctrl+Z)");
+            visToolTip.SetToolTip(btnRedo, "Повторить (Ctrl+Y)");
+
+            tlpMirAct.Controls.Add(btnMirX, 0, 0);
+            tlpMirAct.Controls.Add(btnMirY, 1, 0);
+            tlpMirAct.Controls.Add(btnGrpTools, 2, 0);
+            tlpMirAct.Controls.Add(btnUndo, 3, 0);
+            tlpMirAct.Controls.Add(btnRedo, 4, 0);
+
             tlpListAct.Controls.Add(btnUp, 0, 0);
             tlpListAct.Controls.Add(btnDown, 1, 0);
             tlpListAct.Controls.Add(btnDup, 2, 0);
             tlpListAct.Controls.Add(btnDel, 3, 0);
             pnlOpActions.Controls.Add(tlpListAct);
+            pnlOpActions.Controls.Add(tlpMirAct);
             pnlOpActions.Controls.Add(tlpAssocAct);
 
             // Operations list (fills remaining tree height!)
@@ -832,7 +935,41 @@ namespace NcStudioProbeGen
             chkWholeProject = MakeHeaderChk("Весь проект", true, "Генерировать и показывать все включённые операции проекта", Color.FromArgb(255, 215, 130));
             chkWholeProject.CheckedChanged += delegate { RefreshProjectGeneration(); };
 
-            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkSolid3D, chkShowToolpath, chkShowKmm, chkWholeProject });
+            cbActiveSetupSide = new ComboBox();
+            cbActiveSetupSide.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbActiveSetupSide.Width = 84;
+            cbActiveSetupSide.Margin = new Padding(4, 0, 2, 0);
+            cbActiveSetupSide.BackColor = Color.FromArgb(18, 23, 32);
+            cbActiveSetupSide.ForeColor = Color.FromArgb(200, 225, 255);
+            cbActiveSetupSide.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
+            cbActiveSetupSide.Items.AddRange(new object[] { "Все стор.", "Установ 1 (A)", "Установ 2 (B)" });
+            cbActiveSetupSide.SelectedIndex = 0;
+            cbActiveSetupSide.SelectedIndexChanged += delegate {
+                int newSide = cbActiveSetupSide.SelectedIndex - 1;
+                if (project.ActiveSetupSide != newSide)
+                {
+                    project.ActiveSetupSide = newSide;
+                    RefreshProjectGeneration();
+                }
+            };
+            visToolTip.SetToolTip(cbActiveSetupSide, "Фильтр стороны обработки (двусторонняя обработка A/B)");
+
+            btnPreFlight = new Button();
+            btnPreFlight.Text = "✓ ОК";
+            btnPreFlight.AutoSize = true;
+            btnPreFlight.MinimumSize = new Size(48, 20);
+            btnPreFlight.Height = 20;
+            btnPreFlight.Margin = new Padding(4, 0, 2, 0);
+            btnPreFlight.Padding = new Padding(3, 0, 3, 0);
+            btnPreFlight.BackColor = Color.FromArgb(30, 86, 52);
+            btnPreFlight.ForeColor = Color.White;
+            btnPreFlight.FlatStyle = FlatStyle.Flat;
+            btnPreFlight.FlatAppearance.BorderSize = 0;
+            btnPreFlight.Font = new Font("Segoe UI", 7.3F, FontStyle.Bold);
+            btnPreFlight.Click += delegate { PreFlightChecker.ShowPreFlightDialog(this, lastPreFlightIssues, false); };
+            visToolTip.SetToolTip(btnPreFlight, "Проверка безопасности перед пуском (Pre-flight check)");
+
+            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkSolid3D, chkShowToolpath, chkShowKmm, chkWholeProject, cbActiveSetupSide, btnPreFlight });
             pnlVisHeader.Controls.Add(flpVisRow2);
             pnlVisHeader.Controls.Add(pnlVisRow1);
 
@@ -1101,7 +1238,84 @@ namespace NcStudioProbeGen
             tbProjectCode.ForeColor = Color.FromArgb(166, 227, 161);
             tbProjectCode.BorderStyle = BorderStyle.None;
 
+            // Backplot simulator bar (0..100% scrubber + Play/Pause/Reset)
+            pnlBackplot = new Panel();
+            pnlBackplot.Dock = DockStyle.Bottom;
+            pnlBackplot.Height = 28;
+            pnlBackplot.BackColor = Color.FromArgb(20, 25, 34);
+            pnlBackplot.Padding = new Padding(4, 2, 4, 2);
+
+            btnBpPlay = new Button();
+            btnBpPlay.Text = "▶";
+            btnBpPlay.Dock = DockStyle.Left;
+            btnBpPlay.Width = 28;
+            btnBpPlay.BackColor = Color.FromArgb(35, 118, 72);
+            btnBpPlay.ForeColor = Color.White;
+            btnBpPlay.FlatStyle = FlatStyle.Flat;
+            btnBpPlay.FlatAppearance.BorderSize = 0;
+            btnBpPlay.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            visToolTip.SetToolTip(btnBpPlay, "Симулятор прохода (Backplot): Старт / Пауза");
+            btnBpPlay.Click += delegate { ToggleBackplotPlay(); };
+
+            btnBpReset = new Button();
+            btnBpReset.Text = "↺";
+            btnBpReset.Dock = DockStyle.Left;
+            btnBpReset.Width = 26;
+            btnBpReset.BackColor = Color.FromArgb(46, 56, 74);
+            btnBpReset.ForeColor = Color.White;
+            btnBpReset.FlatStyle = FlatStyle.Flat;
+            btnBpReset.FlatAppearance.BorderSize = 0;
+            btnBpReset.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            visToolTip.SetToolTip(btnBpReset, "Сбросить симулятор прохода на 100%");
+            btnBpReset.Click += delegate { ResetBackplot(); };
+
+            lblBpInfo = new Label();
+            lblBpInfo.Dock = DockStyle.Right;
+            lblBpInfo.Width = 96;
+            lblBpInfo.ForeColor = Color.FromArgb(145, 225, 255);
+            lblBpInfo.Font = new Font("Consolas", 7.6F, FontStyle.Bold);
+            lblBpInfo.TextAlign = ContentAlignment.MiddleRight;
+            lblBpInfo.Text = "100%";
+
+            tbBackplot = new TrackBar();
+            tbBackplot.Dock = DockStyle.Fill;
+            tbBackplot.Minimum = 0;
+            tbBackplot.Maximum = 1000;
+            tbBackplot.Value = 1000;
+            tbBackplot.TickStyle = TickStyle.None;
+            tbBackplot.BackColor = Color.FromArgb(20, 25, 34);
+            tbBackplot.ValueChanged += delegate {
+                if (suppressBackplotTrack) return;
+                backplotPct = tbBackplot.Value / 10.0;
+                UpdateBackplotLabel();
+                if (pnlCanvas != null) pnlCanvas.Invalidate();
+            };
+
+            backplotTimer = new System.Windows.Forms.Timer();
+            backplotTimer.Interval = 35;
+            backplotTimer.Tick += delegate {
+                if (!backplotPlaying) return;
+                double next = backplotPct + 0.8;
+                if (next >= 100.0)
+                {
+                    SetBackplotPercent(100.0);
+                    backplotPlaying = false;
+                    backplotTimer.Stop();
+                    if (btnBpPlay != null) btnBpPlay.Text = "▶";
+                }
+                else
+                {
+                    SetBackplotPercent(next);
+                }
+            };
+
+            pnlBackplot.Controls.Add(tbBackplot);
+            pnlBackplot.Controls.Add(lblBpInfo);
+            pnlBackplot.Controls.Add(btnBpReset);
+            pnlBackplot.Controls.Add(btnBpPlay);
+
             pnlCenterFill.Controls.Add(pnlCanvas);
+            pnlCenterFill.Controls.Add(pnlBackplot);
             pnlCenterFill.Controls.Add(tbProjectCode);
             pnlCenterFill.Controls.Add(pnlCodeToolbar);
 
@@ -1141,6 +1355,17 @@ namespace NcStudioProbeGen
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (isCamMode && !IsTextInputFocused())
+            {
+                if (keyData == (Keys.Control | Keys.Z))
+                {
+                    if (Undo()) return true;
+                }
+                else if (keyData == (Keys.Control | Keys.Y))
+                {
+                    if (Redo()) return true;
+                }
+            }
             if (isCamMode && activeCenterView == 0 && !inspectorWorkpieceMode &&
                 selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count &&
                 !IsTextInputFocused())
@@ -1474,10 +1699,24 @@ namespace NcStudioProbeGen
             Label lStock = new Label();
             lStock.Text = "Припуск заготовки (мм):";
             lStock.Location = new Point(10, 181);
-            lStock.Size = new Size(190, 16);
+            lStock.Size = new Size(194, 16);
             lStock.ForeColor = Color.FromArgb(230, 162, 60);
             lStock.Font = new Font("Segoe UI", 7.7F, FontStyle.Bold);
             gbWorkpiece.Controls.Add(lStock);
+
+            btnWpProbeStockTopZ = MakeWpSmallBtn("Замер Z+ щупом", 206, 176, 110, Color.FromArgb(148, 92, 28));
+            btnWpProbeStockTopZ.Height = 20;
+            btnWpProbeStockTopZ.Font = new Font("Segoe UI", 7.2F, FontStyle.Bold);
+            if (visToolTip != null)
+                visToolTip.SetToolTip(btnWpProbeStockTopZ, "Подхватить реальный припуск Z+ со щупа (DRO / последний замер Z / КИМ)");
+            btnWpProbeStockTopZ.Click += delegate {
+                string msg;
+                bool ok = TryApplyProbeStockTopZ(out msg);
+                if (lblProjectStatus != null && !string.IsNullOrEmpty(msg)) lblProjectStatus.Text = msg;
+                if (!ok)
+                    MessageBox.Show(this, msg, "Замер припуска Z+ щупом", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            gbWorkpiece.Controls.Add(btnWpProbeStockTopZ);
 
             gbWorkpiece.Controls.Add(MakeLbl("Z+:", 10, 202, 22));
             tbStockTopZ = MakeWpTb("0", 33, 199, 44, "stockZTop");
@@ -1551,9 +1790,23 @@ namespace NcStudioProbeGen
             tbMachZ = MakeWpTb("100", 224, 284, 68, "machZ");
             gbWorkpiece.Controls.Add(tbMachZ);
 
+            gbWorkpiece.Controls.Add(MakeLbl("Переворот (Уст.2):", 10, 315, 108));
+            cbWpFlipAxis = new ComboBox();
+            cbWpFlipAxis.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbWpFlipAxis.Location = new Point(120, 312);
+            cbWpFlipAxis.Size = new Size(196, 22);
+            cbWpFlipAxis.BackColor = Color.FromArgb(20, 24, 32);
+            cbWpFlipAxis.ForeColor = Color.White;
+            cbWpFlipAxis.Items.AddRange(new object[] { "По X (вокруг X: Y→-Y)", "По Y (вокруг Y: X→-X)" });
+            cbWpFlipAxis.SelectedIndex = 0;
+            cbWpFlipAxis.SelectedIndexChanged += delegate {
+                if (!suppressWpSync) { SyncUiToWorkpiece(); ScheduleProjectRegen(); }
+            };
+            gbWorkpiece.Controls.Add(cbWpFlipAxis);
+
             Label lHelp = new Label();
             lHelp.Text = "Совет: кликните по операции в дереве слева\r\nили прямо по элементу на 2D-чертеже,\r\nчтобы редактировать её параметры здесь.";
-            lHelp.Location = new Point(10, 316);
+            lHelp.Location = new Point(10, 342);
             lHelp.Size = new Size(306, 52);
             lHelp.ForeColor = Color.FromArgb(148, 170, 200);
             lHelp.Font = new Font("Segoe UI", 8.0F);
@@ -1678,6 +1931,13 @@ namespace NcStudioProbeGen
                 if (tbMachX != null) tbMachX.Text = wp.MachineMaxX.ToString("0.#", CultureInfo.InvariantCulture);
                 if (tbMachY != null) tbMachY.Text = wp.MachineMaxY.ToString("0.#", CultureInfo.InvariantCulture);
                 if (tbMachZ != null) tbMachZ.Text = wp.MachineMaxZ.ToString("0.#", CultureInfo.InvariantCulture);
+                if (cbWpFlipAxis != null) cbWpFlipAxis.SelectedIndex = (wp.FlipAxis == 1) ? 1 : 0;
+                if (cbActiveSetupSide != null)
+                {
+                    int targetSideIdx = Math.Max(0, Math.Min(2, project.ActiveSetupSide + 1));
+                    if (cbActiveSetupSide.SelectedIndex != targetSideIdx)
+                        cbActiveSetupSide.SelectedIndex = targetSideIdx;
+                }
                 UpdateTreeWorkpieceLabel();
             }
             finally { suppressWpSync = false; }
@@ -1715,6 +1975,7 @@ namespace NcStudioProbeGen
             wp.MachineMaxX = Math.Max(10.0, ParseD(tbMachX, wp.MachineMaxX));
             wp.MachineMaxY = Math.Max(10.0, ParseD(tbMachY, wp.MachineMaxY));
             wp.MachineMaxZ = Math.Max(5.0, ParseD(tbMachZ, wp.MachineMaxZ));
+            if (cbWpFlipAxis != null) wp.FlipAxis = (cbWpFlipAxis.SelectedIndex == 1) ? 1 : 0;
             UpdateTreeWorkpieceLabel();
             if (millForm != null && !millForm.IsDisposed)
             {
@@ -1727,7 +1988,9 @@ namespace NcStudioProbeGen
         {
             string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
             string tpBadge = op.ShowToolpath ? "" : "[—] ";
-            return tpBadge + (index + 1) + ". " + op.DisplayTitle() + tBadge;
+            string sideBadge = (op.SetupSide == 1) ? "[B] " : "";
+            string szBadge = (op.StartZ > 0.01) ? string.Format(CultureInfo.InvariantCulture, " (Z-{0:0.#})", op.StartZ) : "";
+            return tpBadge + sideBadge + (index + 1) + ". " + op.DisplayTitle() + szBadge + tBadge;
         }
 
         private void ToggleSelectedOpToolpath()
@@ -1799,7 +2062,9 @@ namespace NcStudioProbeGen
         public void AddNewOperation(CamOpKind kind)
         {
             if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            PushUndoSnapshot();
             CamOperation op = CamOperation.CreateDefault(kind);
+            if (project.ActiveSetupSide >= 0) op.SetupSide = project.ActiveSetupSide;
             if (kind == CamOpKind.FaceMill || kind == CamOpKind.Chamfer45)
             {
                 op.WidthX = project.Workpiece.WidthX;
@@ -1817,15 +2082,372 @@ namespace NcStudioProbeGen
         {
             if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
             if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
-            CamOperation copy = project.Operations[selectedOpIndex].Clone();
-            copy.Id = 0;
-            copy.Name = string.IsNullOrEmpty(copy.Name) ? "" : (copy.Name + " (копия)");
-            project.AddOperation(copy);
-            int idx = project.Operations.Count - 1;
+            PushUndoSnapshot();
+            CamOperation copy = project.DuplicateOperationWithChamfers(selectedOpIndex);
+            if (copy == null) return;
+            int idx = project.Operations.IndexOf(copy);
+            if (idx < 0) idx = project.Operations.Count - 1;
             RefreshOpsList(idx);
             millForm.LoadOperation(copy, project.Workpiece);
             SelectInspectorMode(false);
             RefreshProjectGeneration();
+        }
+
+        public void MirrorSelectedOperation(bool mirrorX, bool mirrorY)
+        {
+            if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            PushUndoSnapshot();
+            CamOperation copy = project.MirrorOperation(selectedOpIndex, mirrorX, mirrorY);
+            if (copy == null) return;
+            int idx = project.Operations.IndexOf(copy);
+            if (idx < 0) idx = project.Operations.Count - 1;
+            RefreshOpsList(idx);
+            millForm.LoadOperation(copy, project.Workpiece);
+            SelectInspectorMode(false);
+            RefreshProjectGeneration();
+        }
+
+        public void GroupProjectByTools()
+        {
+            if (project.Operations.Count <= 1) return;
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            PushUndoSnapshot();
+            project.GroupOperationsByTool();
+            int idx = Math.Max(0, Math.Min(selectedOpIndex, project.Operations.Count - 1));
+            RefreshOpsList(idx);
+            if (idx < project.Operations.Count)
+                millForm.LoadOperation(project.Operations[idx], project.Workpiece);
+            RefreshProjectGeneration();
+            if (lblProjectStatus != null) lblProjectStatus.Text = "Операции сгруппированы по фрезам";
+        }
+
+        public void AddFastenerHoleViaDialog()
+        {
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            int stdIdx, sizeIdx;
+            double ox, oy, sz, td;
+            if (!FastenerHoleHelper.ShowFastenerDialog(this, project, out stdIdx, out sizeIdx, out ox, out oy, out sz, out td))
+                return;
+            PushUndoSnapshot();
+            int side = (project.ActiveSetupSide == 1) ? 1 : 0;
+            List<CamOperation> added = FastenerHoleHelper.AddFastenerHoles(project, stdIdx, sizeIdx, ox, oy, sz, side, td);
+            if (added.Count > 0)
+            {
+                int idx = project.Operations.IndexOf(added[0]);
+                if (idx < 0) idx = project.Operations.Count - 1;
+                RefreshOpsList(idx);
+                millForm.LoadOperation(project.Operations[idx], project.Workpiece);
+                SelectInspectorMode(false);
+                RefreshProjectGeneration();
+            }
+        }
+
+        public void PushUndoSnapshot()
+        {
+            if (project == null) return;
+            undoStack.Add(project.Clone());
+            if (undoStack.Count > MaxUndoSteps) undoStack.RemoveAt(0);
+            redoStack.Clear();
+        }
+
+        public bool Undo()
+        {
+            if (undoStack.Count == 0) return false;
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            redoStack.Add(project.Clone());
+            PartProject prev = undoStack[undoStack.Count - 1];
+            undoStack.RemoveAt(undoStack.Count - 1);
+            RestoreProjectSnapshot(prev);
+            if (lblProjectStatus != null) lblProjectStatus.Text = "Отмена (Ctrl+Z)";
+            return true;
+        }
+
+        public bool Redo()
+        {
+            if (redoStack.Count == 0) return false;
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            undoStack.Add(project.Clone());
+            PartProject next = redoStack[redoStack.Count - 1];
+            redoStack.RemoveAt(redoStack.Count - 1);
+            RestoreProjectSnapshot(next);
+            if (lblProjectStatus != null) lblProjectStatus.Text = "Повтор (Ctrl+Y)";
+            return true;
+        }
+
+        private void RestoreProjectSnapshot(PartProject snap)
+        {
+            if (snap == null) return;
+            project.CopyFrom(snap);
+            SyncWorkpieceToUi();
+            int idx = Math.Max(0, Math.Min(selectedOpIndex, project.Operations.Count - 1));
+            RefreshOpsList(project.Operations.Count > 0 ? idx : -1);
+            if (project.Operations.Count > 0 && millForm != null && !millForm.IsDisposed)
+                millForm.LoadOperation(project.Operations[idx], project.Workpiece);
+            RefreshProjectGeneration();
+        }
+
+        private ContextMenuStrip BuildProjectContextMenu()
+        {
+            ContextMenuStrip cms = new ContextMenuStrip();
+            cms.Items.Add("Сохранить проект (.ncproj)...", null, delegate { SaveProjectDialog(); });
+            cms.Items.Add("Открыть проект (.ncproj)...", null, delegate { LoadProjectDialog(); });
+            cms.Items.Add(new ToolStripSeparator());
+            cms.Items.Add("Экспорт 2D-контуров в DXF...", null, delegate { ExportProjectDxfViaDialog(); });
+            cms.Items.Add("Лист наладки (Setup Sheet)...", null, delegate {
+                FlushAllPendingEdits();
+                SetupSheetExporter.ShowSetupSheetDialog(this, project, lastGenResult);
+            });
+            cms.Items.Add("Проверка безопасности (Pre-flight)...", null, delegate {
+                FlushAllPendingEdits();
+                PreFlightChecker.ShowPreFlightDialog(this, lastPreFlightIssues, false);
+            });
+            cms.Items.Add(new ToolStripSeparator());
+            cms.Items.Add("Сгруппировать по фрезам", null, delegate { GroupProjectByTools(); });
+            cms.Items.Add("Отмена (Ctrl+Z)", null, delegate { Undo(); });
+            cms.Items.Add("Повтор (Ctrl+Y)", null, delegate { Redo(); });
+            return cms;
+        }
+
+        public void SaveProjectToFile(string filePath)
+        {
+            FlushAllPendingEdits();
+            SyncUiToWorkpiece();
+            ProjectSerializer.SaveProject(filePath, project, toolLibrary);
+            if (lblProjectStatus != null) lblProjectStatus.Text = "Проект сохранён: " + Path.GetFileName(filePath);
+        }
+
+        public void LoadProjectFromFile(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
+            PushUndoSnapshot();
+            PartProject loaded = ProjectSerializer.LoadProject(filePath, toolLibrary);
+            if (loaded == null) return;
+            if (btnTreeTools != null) btnTreeTools.Text = "Инструм. (" + toolLibrary.Tools.Count + ")";
+            if (millForm != null && !millForm.IsDisposed) millForm.SetToolLibrary(toolLibrary);
+            RestoreProjectSnapshot(loaded);
+            if (lblProjectStatus != null) lblProjectStatus.Text = "Проект открыт: " + Path.GetFileName(filePath);
+        }
+
+        public void AutoSaveLastProject()
+        {
+            try
+            {
+                if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+                SyncUiToWorkpiece();
+                ProjectSerializer.SaveProject(ProjectSerializer.AutoSavePath, project, toolLibrary);
+            }
+            catch { }
+        }
+
+        public bool TryAutoRestoreLastProject()
+        {
+            try
+            {
+                string path = ProjectSerializer.AutoSavePath;
+                if (!File.Exists(path)) return false;
+                PartProject loaded = ProjectSerializer.LoadProject(path, toolLibrary);
+                if (loaded == null) return false;
+                if (btnTreeTools != null) btnTreeTools.Text = "Инструм. (" + toolLibrary.Tools.Count + ")";
+                if (millForm != null && !millForm.IsDisposed) millForm.SetToolLibrary(toolLibrary);
+                RestoreProjectSnapshot(loaded);
+                undoStack.Clear();
+                redoStack.Clear();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private void SaveProjectDialog()
+        {
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Filter = "Проект NcStudio CAM (*.ncproj)|*.ncproj|Все файлы (*.*)|*.*";
+                sfd.FileName = "part_project.ncproj";
+                if (main != null) sfd.InitialDirectory = main.GetAppDir();
+                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                try { SaveProjectToFile(sfd.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, "Ошибка сохранения проекта: " + ex.Message, "Проект", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
+        }
+
+        private void LoadProjectDialog()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Filter = "Проект NcStudio CAM (*.ncproj)|*.ncproj|Все файлы (*.*)|*.*";
+                if (main != null) ofd.InitialDirectory = main.GetAppDir();
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                try { LoadProjectFromFile(ofd.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, "Ошибка открытия проекта: " + ex.Message, "Проект", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
+        }
+
+        private void ExportProjectDxfViaDialog()
+        {
+            FlushAllPendingEdits();
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Filter = "AutoCAD ASCII DXF (*.dxf)|*.dxf";
+                sfd.FileName = "part_contours.dxf";
+                if (main != null) sfd.InitialDirectory = main.GetAppDir();
+                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    DxfExporter.ExportToFile(sfd.FileName, project);
+                    if (lblProjectStatus != null) lblProjectStatus.Text = "DXF экспортирован: " + Path.GetFileName(sfd.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Ошибка экспорта DXF: " + ex.Message, "Экспорт DXF", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        public double ApplyMeasuredStockTopZ(double measuredZ)
+        {
+            PushUndoSnapshot();
+            double allowance = Math.Max(0.0, Math.Round(measuredZ - project.Workpiece.ZTop, 3));
+            project.Workpiece.StockTopZ = allowance;
+            SyncWorkpieceToUi();
+            RefreshProjectGeneration();
+            return allowance;
+        }
+
+        public bool TryApplyProbeStockTopZ(out string statusMsg)
+        {
+            // 1. Check live DRO from NcStudio bridge
+            double dx, dy, dz;
+            if (main != null && main.TryGetLiveDro(out dx, out dy, out dz))
+            {
+                double a = ApplyMeasuredStockTopZ(dz);
+                statusMsg = string.Format(CultureInfo.InvariantCulture, "Припуск Z+ взят с DRO щупа: {0:0.###} мм (Z={1:0.###})", a, dz);
+                return true;
+            }
+            // 2. Check last KMM Z-plane feature or Z- scan point
+            if (main != null)
+            {
+                List<MeasuredFeature> feats = main.GetLastFeatures();
+                if (feats != null)
+                {
+                    for (int i = feats.Count - 1; i >= 0; i--)
+                    {
+                        if (feats[i] != null && feats[i].Valid && feats[i].Kind == 2)
+                        {
+                            double a = ApplyMeasuredStockTopZ(feats[i].ZTop);
+                            statusMsg = string.Format(CultureInfo.InvariantCulture, "Припуск Z+ взят из КИМ ({0}): {1:0.###} мм", feats[i].Name, a);
+                            return true;
+                        }
+                    }
+                }
+                List<ScanPoint> pts = main.GetLastScanPoints();
+                if (pts != null)
+                {
+                    for (int i = pts.Count - 1; i >= 0; i--)
+                    {
+                        if (pts[i] != null && pts[i].DirTag == "Z-")
+                        {
+                            double a = ApplyMeasuredStockTopZ(pts[i].Z);
+                            statusMsg = string.Format(CultureInfo.InvariantCulture, "Припуск Z+ взят из замера Z- щупа: {0:0.###} мм", a);
+                            return true;
+                        }
+                    }
+                }
+            }
+            statusMsg = "Нет активного подключения к NcStudio DLL и нет сохранённых замеров Z- в КИМ. Выполните замер поверхности Z- щупом или введите припуск Z+ вручную.";
+            return false;
+        }
+
+        public void SetBackplotPercent(double pct)
+        {
+            backplotPct = Math.Max(0.0, Math.Min(100.0, pct));
+            suppressBackplotTrack = true;
+            try
+            {
+                if (tbBackplot != null)
+                    tbBackplot.Value = Math.Max(0, Math.Min(1000, (int)Math.Round(backplotPct * 10.0)));
+            }
+            finally { suppressBackplotTrack = false; }
+            UpdateBackplotLabel();
+            if (pnlCanvas != null && pnlCanvas.Visible) pnlCanvas.Invalidate();
+        }
+
+        public void ToggleBackplotPlay()
+        {
+            if (backplotPlaying)
+            {
+                backplotPlaying = false;
+                if (backplotTimer != null) backplotTimer.Stop();
+                if (btnBpPlay != null) btnBpPlay.Text = "▶";
+            }
+            else
+            {
+                if (backplotPct >= 99.9) SetBackplotPercent(0.0);
+                backplotPlaying = true;
+                if (backplotTimer != null) backplotTimer.Start();
+                if (btnBpPlay != null) btnBpPlay.Text = "⏸";
+            }
+        }
+
+        public void ResetBackplot()
+        {
+            backplotPlaying = false;
+            if (backplotTimer != null) backplotTimer.Stop();
+            if (btnBpPlay != null) btnBpPlay.Text = "▶";
+            SetBackplotPercent(100.0);
+        }
+
+        private void UpdateBackplotLabel()
+        {
+            if (lblBpInfo == null) return;
+            if (backplotPct >= 99.95)
+            {
+                lblBpInfo.Text = "100%";
+                return;
+            }
+            double cx, cy, cz;
+            int cutIdx;
+            double cutFrac;
+            if (ComputeBackplotCutterPos(out cx, out cy, out cz, out cutIdx, out cutFrac))
+                lblBpInfo.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}% Z{1:0.#}", backplotPct, cz);
+            else
+                lblBpInfo.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", backplotPct);
+        }
+
+        private bool ComputeBackplotCutterPos(out double cx, out double cy, out double cz, out int maxSegIdx, out double partialFrac)
+        {
+            cx = 0; cy = 0; cz = 0; maxSegIdx = -1; partialFrac = 1.0;
+            if (lastGenResult == null || lastGenResult.PreviewSegs == null || lastGenResult.PreviewSegs.Count == 0)
+                return false;
+            List<ToolpathSeg> segs = lastGenResult.PreviewSegs;
+            int motionCount = 0;
+            for (int i = 0; i < segs.Count; i++)
+                if (segs[i].Kind != 2 && IsSegToolpathVisible(segs[i])) motionCount++;
+            if (motionCount == 0) return false;
+
+            double target = (backplotPct / 100.0) * motionCount;
+            int seen = 0;
+            for (int i = 0; i < segs.Count; i++)
+            {
+                ToolpathSeg s = segs[i];
+                if (s.Kind == 2 || !IsSegToolpathVisible(s)) continue;
+                if (seen + 1 >= target)
+                {
+                    double frac = Math.Max(0.0, Math.Min(1.0, target - seen));
+                    cx = s.X1 + (s.X2 - s.X1) * frac;
+                    cy = s.Y1 + (s.Y2 - s.Y1) * frac;
+                    cz = s.Z1 + (s.Z2 - s.Z1) * frac;
+                    maxSegIdx = i;
+                    partialFrac = frac;
+                    return true;
+                }
+                seen++;
+            }
+            ToolpathSeg last = segs[segs.Count - 1];
+            cx = last.X2; cy = last.Y2; cz = last.Z2;
+            maxSegIdx = segs.Count - 1;
+            partialFrac = 1.0;
+            return true;
         }
 
         private void AddAssociativeChamferToSelected()
@@ -1834,6 +2456,7 @@ namespace NcStudioProbeGen
             int parentId = 0; // workpiece by default if no op selected
             if (selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count)
                 parentId = project.Operations[selectedOpIndex].Id;
+            PushUndoSnapshot();
             CamOperation chOp = project.CreateAssociativeChamfer(parentId, 1.0);
             if (chOp == null)
             {
@@ -1910,6 +2533,7 @@ namespace NcStudioProbeGen
                     "Доработка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            PushUndoSnapshot();
             CamOperation restOp = project.CreateRestMachiningOp(src.Id, newToolD);
             if (restOp == null)
             {
@@ -2024,6 +2648,7 @@ namespace NcStudioProbeGen
             int dst = selectedOpIndex + dir;
             if (dst < 0 || dst >= project.Operations.Count) return;
             if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            PushUndoSnapshot();
             CamOperation tmp = project.Operations[selectedOpIndex];
             project.Operations[selectedOpIndex] = project.Operations[dst];
             project.Operations[dst] = tmp;
@@ -2036,6 +2661,7 @@ namespace NcStudioProbeGen
         {
             if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
             if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            PushUndoSnapshot();
             project.Operations.RemoveAt(selectedOpIndex);
             int nextIdx = Math.Min(selectedOpIndex, project.Operations.Count - 1);
             RefreshOpsList(nextIdx);
@@ -2183,6 +2809,28 @@ namespace NcStudioProbeGen
                 lastGenResult.RestBitmap = null;
             }
             lastGenResult = CamProjectGenerator.Generate(project, feats, pts, singleIdx);
+            lastPreFlightIssues = PreFlightChecker.Check(project, lastGenResult);
+            if (btnPreFlight != null)
+            {
+                int pfErr = PreFlightChecker.CountBySeverity(lastPreFlightIssues, PreFlightSeverity.Error);
+                int pfWarn = PreFlightChecker.CountBySeverity(lastPreFlightIssues, PreFlightSeverity.Warning);
+                if (pfErr > 0)
+                {
+                    btnPreFlight.Text = "✕ " + (pfErr + pfWarn);
+                    btnPreFlight.BackColor = Color.FromArgb(148, 38, 42);
+                }
+                else if (pfWarn > 0)
+                {
+                    btnPreFlight.Text = "⚠ " + pfWarn;
+                    btnPreFlight.BackColor = Color.FromArgb(156, 102, 24);
+                }
+                else
+                {
+                    btnPreFlight.Text = "✓ ОК";
+                    btnPreFlight.BackColor = Color.FromArgb(30, 86, 52);
+                }
+            }
+            UpdateBackplotLabel();
             if (solidRenderer != null) solidRenderer.InvalidateModel();
             RefreshToolProgramCombo();
 
@@ -2596,6 +3244,10 @@ namespace NcStudioProbeGen
                 if (showKmm) scanForm.DrawKmmOverlay3D(g, proj3);
                 if (chkShowToolpath == null || chkShowToolpath.Checked)
                 {
+                    double bpX = 0, bpY = 0, bpZ = 0, bpFrac = 1.0;
+                    int bpMaxIdx = -1;
+                    bool bpActive = (backplotPct < 99.95) && ComputeBackplotCutterPos(out bpX, out bpY, out bpZ, out bpMaxIdx, out bpFrac);
+
                     using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
                     using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
                     using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
@@ -2610,8 +3262,32 @@ namespace NcStudioProbeGen
                             {
                                 ToolpathSeg s = segs[i];
                                 if (s.Kind != want || !IsSegToolpathVisible(s)) continue;
+                                if (bpActive && s.Kind != 2)
+                                {
+                                    if (i > bpMaxIdx) continue;
+                                    if (i == bpMaxIdx)
+                                    {
+                                        double ex = s.X1 + (s.X2 - s.X1) * bpFrac;
+                                        double ey = s.Y1 + (s.Y2 - s.Y1) * bpFrac;
+                                        double ez = s.Z1 + (s.Z2 - s.Z1) * bpFrac;
+                                        g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(ex, ey, ez));
+                                        continue;
+                                    }
+                                }
                                 g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(s.X2, s.Y2, s.Z2));
                             }
+                        }
+                    }
+
+                    if (bpActive)
+                    {
+                        PointF pTip = proj3(bpX, bpY, bpZ);
+                        PointF pTop = proj3(bpX, bpY, bpZ + 18.0);
+                        using (Pen cutToolPen = new Pen(Color.FromArgb(255, 255, 90, 90), 3.0F))
+                        using (Brush tipBr = new SolidBrush(Color.FromArgb(255, 255, 220, 60)))
+                        {
+                            g.DrawLine(cutToolPen, pTip, pTop);
+                            g.FillEllipse(tipBr, pTip.X - 4, pTip.Y - 4, 8, 8);
                         }
                     }
                 }
@@ -2761,6 +3437,43 @@ namespace NcStudioProbeGen
                 {
                     DrawBossOverlay2D(g, op, wp, cxL, cyL, ox, oy, scale, cA, sA, rotActive);
                 }
+                else if (op.Kind == CamOpKind.Contour && op.Enabled && op.TabsCount > 0)
+                {
+                    List<PointF> tabs = CamProjectGenerator.ComputeContourTabMarkers(op, wp);
+                    using (Brush tbBr = new SolidBrush(Color.FromArgb(225, 245, 165, 50)))
+                    using (Pen tbPen = new Pen(Color.FromArgb(255, 80, 40, 10), 1.0F))
+                    {
+                        for (int ti = 0; ti < tabs.Count; ti++)
+                        {
+                            double rtx, rty;
+                            CamProjectGenerator.RotateXY(tabs[ti].X, tabs[ti].Y, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rtx, out rty);
+                            float tx = (float)(ox + rtx * scale);
+                            float ty = (float)(oy - rty * scale);
+                            g.FillRectangle(tbBr, tx - 4, ty - 4, 8, 8);
+                            g.DrawRectangle(tbPen, tx - 4, ty - 4, 8, 8);
+                        }
+                    }
+                }
+                else if (op.Kind == CamOpKind.TextEngrave && op.Enabled)
+                {
+                    List<List<PointF>> strokes = StrokeFontEngraver.BuildTextStrokes(
+                        op.EngraveText, op.TextHeight, op.TextAngleDeg, op.TextMirrorX, cxL, cyL);
+                    using (Pen txtPen = new Pen(Color.FromArgb(220, 255, 215, 100), 1.5F))
+                    {
+                        for (int si = 0; si < strokes.Count; si++)
+                        {
+                            List<PointF> st = strokes[si];
+                            for (int pi = 0; pi < st.Count - 1; pi++)
+                            {
+                                double x1r, y1r, x2r, y2r;
+                                CamProjectGenerator.RotateXY(st[pi].X, st[pi].Y, wp.BaseX, wp.BaseY, cA, sA, rotActive, out x1r, out y1r);
+                                CamProjectGenerator.RotateXY(st[pi + 1].X, st[pi + 1].Y, wp.BaseX, wp.BaseY, cA, sA, rotActive, out x2r, out y2r);
+                                g.DrawLine(txtPen, (float)(ox + x1r * scale), (float)(oy - y1r * scale),
+                                                   (float)(ox + x2r * scale), (float)(oy - y2r * scale));
+                            }
+                        }
+                    }
+                }
                 if (oi == selectedOpIndex && isCamMode && !inspectorWorkpieceMode)
                 {
                     using (Pen selPen = new Pen(Color.FromArgb(180, 255, 195, 65), 1.4F))
@@ -2776,9 +3489,13 @@ namespace NcStudioProbeGen
                 scanForm.DrawKmmOverlay2D(g, ox, oy, scale);
             }
 
-            // Toolpath segments
+            // Toolpath segments (with Backplot 0..100% scrubber & live cutter circle)
             if (chkShowToolpath == null || chkShowToolpath.Checked)
             {
+                double bpX = 0, bpY = 0, bpZ = 0, bpFrac = 1.0;
+                int bpMaxIdx = -1;
+                bool bpActive = (backplotPct < 99.95) && ComputeBackplotCutterPos(out bpX, out bpY, out bpZ, out bpMaxIdx, out bpFrac);
+
                 using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.9F))
                 using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
                 using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.7F))
@@ -2793,9 +3510,35 @@ namespace NcStudioProbeGen
                         {
                             ToolpathSeg s = segs[i];
                             if (s.Kind != want || !IsSegToolpathVisible(s)) continue;
+                            if (bpActive && s.Kind != 2)
+                            {
+                                if (i > bpMaxIdx) continue;
+                                if (i == bpMaxIdx)
+                                {
+                                    double ex = s.X1 + (s.X2 - s.X1) * bpFrac;
+                                    double ey = s.Y1 + (s.Y2 - s.Y1) * bpFrac;
+                                    g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                                   (float)(ox + ex * scale), (float)(oy - ey * scale));
+                                    continue;
+                                }
+                            }
                             g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
                                            (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
                         }
+                    }
+                }
+
+                if (bpActive)
+                {
+                    float cxPx = (float)(ox + bpX * scale);
+                    float cyPx = (float)(oy - bpY * scale);
+                    double cutterD = (lastGenResult != null && lastGenResult.CutToolD > 0.2) ? lastGenResult.CutToolD : 6.0;
+                    float rPx = Math.Max(4.0F, (float)(cutterD * 0.5 * scale));
+                    using (Brush cb = new SolidBrush(Color.FromArgb(120, 255, 210, 60)))
+                    using (Pen cp = new Pen(Color.FromArgb(255, 255, 95, 95), 2.0F))
+                    {
+                        g.FillEllipse(cb, cxPx - rPx, cyPx - rPx, rPx * 2, rPx * 2);
+                        g.DrawEllipse(cp, cxPx - rPx, cyPx - rPx, rPx * 2, rPx * 2);
                     }
                 }
             }
@@ -3043,6 +3786,11 @@ namespace NcStudioProbeGen
             {
                 if (MessageBox.Show("В одной из операций обороты S = 0!\r\nЗапустить траекторию без вращения шпинделя?",
                     "Шпиндель выключен", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+            }
+            if (lastPreFlightIssues != null && lastPreFlightIssues.Count > 0)
+            {
+                if (!PreFlightChecker.ShowPreFlightDialog(this, lastPreFlightIssues, true))
                     return;
             }
             string statusOut;

@@ -28,7 +28,8 @@ namespace NcStudioProbeGen
         Chamfer45 = 5,
         FaceMill = 6,
         Contour = 7,
-        Boss = 8
+        Boss = 8,
+        TextEngrave = 9
     }
 
     public class WorkpieceSpec
@@ -51,6 +52,7 @@ namespace NcStudioProbeGen
         public double StockBottomZ = 0.0;
         public double StockSideX = 0.0;
         public double StockSideY = 0.0;
+        public int FlipAxis = 0; // 0 = Переворот вокруг оси X (Y -> -Y), 1 = вокруг оси Y (X -> -X)
 
         public WorkpieceSpec Clone()
         {
@@ -73,6 +75,7 @@ namespace NcStudioProbeGen
             w.StockBottomZ = StockBottomZ;
             w.StockSideX = StockSideX;
             w.StockSideY = StockSideY;
+            w.FlipAxis = FlipAxis;
             return w;
         }
 
@@ -305,6 +308,8 @@ namespace NcStudioProbeGen
         public double CornerRadius = 0.0;
 
         // Cut depth & tool
+        public double StartZ = 0.0; // Уровень верха операции (глубина уступа от ZTop, мм >= 0)
+        public int SetupSide = 0;   // 0 = Установ 1 (Сторона A), 1 = Установ 2 (Сторона B)
         public double Depth = 5.0;
         public double PassZ = 1.0;
         public double ToolD = 6.0;
@@ -379,7 +384,16 @@ namespace NcStudioProbeGen
 
         // Contour
         public int CutSide = 0;          // 0=outside, 1=inside, 2=on-line
+        public int TabsCount = 0;        // 0..8 holding tabs / bridges
+        public double TabsWidth = 5.0;   // mm
+        public double TabsHeight = 1.5;  // mm
         public ContourPath Contour = new ContourPath();
+
+        // Text Engraving
+        public string EngraveText = "PART-01";
+        public double TextHeight = 8.0;
+        public double TextAngleDeg = 0.0;
+        public bool TextMirrorX = false;
 
         // KMM link
         public int SourceFeatureId = -1;
@@ -519,6 +533,16 @@ namespace NcStudioProbeGen
                     }
                 }
             }
+            else if (Kind == CamOpKind.TextEngrave)
+            {
+                double tw, th;
+                StrokeFontEngraver.MeasureText(EngraveText, TextHeight, out tw, out th);
+                double rad = TextAngleDeg * Math.PI / 180.0;
+                double c = Math.Abs(Math.Cos(rad));
+                double s = Math.Abs(Math.Sin(rad));
+                sizeX = tw * c + th * s;
+                sizeY = tw * s + th * c;
+            }
         }
 
         public void GetEffectiveCenterOffset(WorkpieceSpec wp, out double cx, out double cy)
@@ -575,6 +599,12 @@ namespace NcStudioProbeGen
                 if (BossShape == 2)
                     return string.Format(CultureInfo.InvariantCulture, "Бобышка паз {0:0.#}×{1:0.#}", SlotLength, SlotWidth);
                 return string.Format(CultureInfo.InvariantCulture, "Бобышка {0:0.#}×{1:0.#}", WidthX, WidthY);
+            }
+            if (Kind == CamOpKind.TextEngrave)
+            {
+                string t = string.IsNullOrEmpty(EngraveText) ? "ТЕКСТ" : EngraveText;
+                if (t.Length > 14) t = t.Substring(0, 14) + "…";
+                return "Гравировка \"" + t + "\"";
             }
             int pts = (Contour != null && Contour.Vertices != null) ? Contour.Vertices.Count : 0;
             return string.Format(CultureInfo.InvariantCulture, "Контур ({0} т.)", pts);
@@ -697,6 +727,9 @@ namespace NcStudioProbeGen
                 op.Depth = 5.0;
                 op.PassZ = 1.5;
                 op.CutSide = 0;
+                op.TabsCount = 0;
+                op.TabsWidth = 5.0;
+                op.TabsHeight = 1.5;
                 op.Contour = new ContourPath();
                 op.Contour.Name = "Прямоугольник";
                 op.Contour.Closed = true;
@@ -704,6 +737,20 @@ namespace NcStudioProbeGen
                 op.Contour.Vertices.Add(new ContourVertex(20.0, -15.0, 0.0));
                 op.Contour.Vertices.Add(new ContourVertex(20.0, 15.0, 0.0));
                 op.Contour.Vertices.Add(new ContourVertex(-20.0, 15.0, 0.0));
+            }
+            else if (kind == CamOpKind.TextEngrave)
+            {
+                op.ToolCat = ToolCategory.ChamferMill90;
+                op.ToolD = 3.0;
+                op.Depth = 0.3;
+                op.PassZ = 0.3;
+                op.FeedXY = 300.0;
+                op.FeedZ = 100.0;
+                op.SpindleRpm = 16000;
+                op.EngraveText = "PART-01";
+                op.TextHeight = 8.0;
+                op.TextAngleDeg = 0.0;
+                op.TextMirrorX = false;
             }
             return op;
         }
@@ -726,6 +773,8 @@ namespace NcStudioProbeGen
             c.WidthX = WidthX;
             c.WidthY = WidthY;
             c.CornerRadius = CornerRadius;
+            c.StartZ = StartZ;
+            c.SetupSide = SetupSide;
             c.Depth = Depth;
             c.PassZ = PassZ;
             c.ToolD = ToolD;
@@ -783,7 +832,14 @@ namespace NcStudioProbeGen
             c.BossShape = BossShape;
             c.BossClearMargin = BossClearMargin;
             c.CutSide = CutSide;
+            c.TabsCount = TabsCount;
+            c.TabsWidth = TabsWidth;
+            c.TabsHeight = TabsHeight;
             c.Contour = (Contour != null) ? Contour.Clone() : new ContourPath();
+            c.EngraveText = EngraveText;
+            c.TextHeight = TextHeight;
+            c.TextAngleDeg = TextAngleDeg;
+            c.TextMirrorX = TextMirrorX;
             c.SourceFeatureId = SourceFeatureId;
             return c;
         }
@@ -793,7 +849,42 @@ namespace NcStudioProbeGen
     {
         public WorkpieceSpec Workpiece = new WorkpieceSpec();
         public List<CamOperation> Operations = new List<CamOperation>();
+        public int ActiveSetupSide = -1; // -1 = Все стороны, 0 = Установ 1 (A), 1 = Установ 2 (B)
         private int nextOpId = 1;
+
+        public PartProject Clone()
+        {
+            PartProject p = new PartProject();
+            p.Workpiece = (Workpiece != null) ? Workpiece.Clone() : new WorkpieceSpec();
+            p.ActiveSetupSide = ActiveSetupSide;
+            p.nextOpId = nextOpId;
+            for (int i = 0; i < Operations.Count; i++)
+            {
+                if (Operations[i] != null)
+                    p.Operations.Add(Operations[i].Clone());
+            }
+            return p;
+        }
+
+        public void CopyFrom(PartProject src)
+        {
+            if (src == null) return;
+            Workpiece = (src.Workpiece != null) ? src.Workpiece.Clone() : new WorkpieceSpec();
+            ActiveSetupSide = src.ActiveSetupSide;
+            Operations.Clear();
+            int maxId = 0;
+            if (src.Operations != null)
+            {
+                for (int i = 0; i < src.Operations.Count; i++)
+                {
+                    if (src.Operations[i] == null) continue;
+                    CamOperation c = src.Operations[i].Clone();
+                    if (c.Id > maxId) maxId = c.Id;
+                    Operations.Add(c);
+                }
+            }
+            nextOpId = Math.Max(src.nextOpId, maxId + 1);
+        }
 
         public int AllocateOpId()
         {
@@ -837,6 +928,7 @@ namespace NcStudioProbeGen
                     op.CornerRadius = 0.0;
                     op.FeatureAnchor = 4;
                     op.OriginMode = 0;
+                    op.StartZ = 0.0;
                     if (wp.OriginMode == 0 || wp.Shape == 1)
                     {
                         op.OffsetX = 0.0;
@@ -856,6 +948,8 @@ namespace NcStudioProbeGen
                     op.OffsetY = parent.OffsetY;
                     op.FeatureAnchor = parent.FeatureAnchor;
                     op.OriginMode = parent.OriginMode;
+                    op.StartZ = parent.StartZ;
+                    op.SetupSide = parent.SetupSide;
 
                     if (parent.Kind == CamOpKind.RectPocket)
                     {
@@ -952,6 +1046,188 @@ namespace NcStudioProbeGen
             op.Name = string.Format(CultureInfo.InvariantCulture, "Доработка {0} (Ø{1:0.##})", src.DisplayTitle(), op.ToolD);
             AddOperation(op);
             return op;
+        }
+
+        public static int MirrorAnchor(int anchor, bool mirrorX, bool mirrorY)
+        {
+            if (anchor < 0 || anchor > 8) anchor = 4;
+            int col = anchor % 3;
+            int row = anchor / 3;
+            if (mirrorX) col = 2 - col;
+            if (mirrorY) row = 2 - row;
+            return row * 3 + col;
+        }
+
+        public static void MirrorOperationGeometryInPlace(CamOperation op, WorkpieceSpec wp, bool mirrorX, bool mirrorY)
+        {
+            if (op == null || (!mirrorX && !mirrorY)) return;
+            WorkpieceSpec w = wp ?? new WorkpieceSpec();
+            double x0, y0, x1, y1;
+            w.GetLocalStockBounds(out x0, out y0, out x1, out y1);
+            double wcx = (x0 + x1) * 0.5 - w.BaseX;
+            double wcy = (y0 + y1) * 0.5 - w.BaseY;
+
+            if (mirrorX) op.OffsetX = Math.Round(2.0 * wcx - op.OffsetX, 3);
+            if (mirrorY) op.OffsetY = Math.Round(2.0 * wcy - op.OffsetY, 3);
+            op.FeatureAnchor = MirrorAnchor(op.FeatureAnchor, mirrorX, mirrorY);
+
+            if (op.Kind == CamOpKind.Slot || (op.Kind == CamOpKind.Boss && op.BossShape == 2) ||
+                (op.Kind == CamOpKind.Chamfer45 && (op.ChamferGeom == 7 || op.ChamferGeom == 8)))
+            {
+                if (mirrorX && !mirrorY) op.SlotAngleDeg = Math.Round(180.0 - op.SlotAngleDeg, 3);
+                else if (!mirrorX && mirrorY) op.SlotAngleDeg = Math.Round(-op.SlotAngleDeg, 3);
+                else if (mirrorX && mirrorY) op.SlotAngleDeg = Math.Round(op.SlotAngleDeg + 180.0, 3);
+            }
+            if (op.Kind == CamOpKind.HoleCircle)
+            {
+                if (mirrorX && !mirrorY) op.StartAngleDeg = Math.Round(180.0 - op.StartAngleDeg, 3);
+                else if (!mirrorX && mirrorY) op.StartAngleDeg = Math.Round(-op.StartAngleDeg, 3);
+                else if (mirrorX && mirrorY) op.StartAngleDeg = Math.Round(op.StartAngleDeg + 180.0, 3);
+                if (mirrorX ^ mirrorY) op.StepAngleDeg = Math.Round(-op.StepAngleDeg, 3);
+            }
+            if (op.Kind == CamOpKind.TextEngrave)
+            {
+                if (mirrorX ^ mirrorY) op.TextMirrorX = !op.TextMirrorX;
+                if (mirrorX && !mirrorY) op.TextAngleDeg = Math.Round(-op.TextAngleDeg, 3);
+                else if (!mirrorX && mirrorY) op.TextAngleDeg = Math.Round(180.0 - op.TextAngleDeg, 3);
+                else if (mirrorX && mirrorY) op.TextAngleDeg = Math.Round(op.TextAngleDeg + 180.0, 3);
+            }
+            if ((op.Kind == CamOpKind.Contour || (op.Kind == CamOpKind.Chamfer45 && op.ChamferGeom == 5)) &&
+                op.Contour != null && op.Contour.Vertices != null && op.Contour.Vertices.Count > 0)
+            {
+                bool flipBulge = (mirrorX ^ mirrorY);
+                for (int i = 0; i < op.Contour.Vertices.Count; i++)
+                {
+                    ContourVertex v = op.Contour.Vertices[i];
+                    if (mirrorX) v.X = -v.X;
+                    if (mirrorY) v.Y = -v.Y;
+                    if (flipBulge) v.Bulge = -v.Bulge;
+                }
+            }
+        }
+
+        public CamOperation DuplicateOperationWithChamfers(int opIndex)
+        {
+            if (opIndex < 0 || opIndex >= Operations.Count) return null;
+            CamOperation src = Operations[opIndex];
+            CamOperation copy = src.Clone();
+            copy.Id = AllocateOpId();
+            copy.Name = src.DisplayTitle() + " (копия)";
+            int insertIdx = opIndex + 1;
+            Operations.Insert(insertIdx, copy);
+
+            // Also clone any associative chamfers attached to src
+            List<CamOperation> childChamfers = new List<CamOperation>();
+            for (int i = 0; i < Operations.Count; i++)
+            {
+                CamOperation ch = Operations[i];
+                if (ch != null && ch.Kind == CamOpKind.Chamfer45 && ch.ParentOpId == src.Id)
+                    childChamfers.Add(ch);
+            }
+            for (int i = 0; i < childChamfers.Count; i++)
+            {
+                CamOperation chCopy = childChamfers[i].Clone();
+                chCopy.Id = AllocateOpId();
+                chCopy.ParentOpId = copy.Id;
+                chCopy.Name = string.Format(CultureInfo.InvariantCulture, "Фаска 45° C={0:0.##} [{1}]", chCopy.ChamferSize, copy.DisplayTitle());
+                Operations.Insert(++insertIdx, chCopy);
+            }
+            SyncAssociativeOperations();
+            return copy;
+        }
+
+        public CamOperation MirrorOperation(int opIndex, bool mirrorX, bool mirrorY)
+        {
+            if (opIndex < 0 || opIndex >= Operations.Count) return null;
+            if (!mirrorX && !mirrorY) return null;
+            CamOperation src = Operations[opIndex];
+            CamOperation copy = src.Clone();
+            copy.Id = AllocateOpId();
+            if (copy.Kind == CamOpKind.Chamfer45 && copy.ParentOpId >= 0)
+                copy.ParentOpId = -1; // Detach mirrored chamfer copy from original parent so SyncAssociativeOperations doesn't revert it
+            string tag = (mirrorX && mirrorY) ? "Зерк.XY" : (mirrorX ? "Зерк.X" : "Зерк.Y");
+            copy.Name = src.DisplayTitle() + " (" + tag + ")";
+            MirrorOperationGeometryInPlace(copy, Workpiece, mirrorX, mirrorY);
+
+            int insertIdx = opIndex + 1;
+            Operations.Insert(insertIdx, copy);
+
+            // Also mirror/duplicate attached associative chamfers
+            List<CamOperation> childChamfers = new List<CamOperation>();
+            for (int i = 0; i < Operations.Count; i++)
+            {
+                CamOperation ch = Operations[i];
+                if (ch != null && ch.Kind == CamOpKind.Chamfer45 && ch.ParentOpId == src.Id)
+                    childChamfers.Add(ch);
+            }
+            for (int i = 0; i < childChamfers.Count; i++)
+            {
+                CamOperation chCopy = childChamfers[i].Clone();
+                chCopy.Id = AllocateOpId();
+                chCopy.ParentOpId = copy.Id;
+                chCopy.Name = string.Format(CultureInfo.InvariantCulture, "Фаска 45° C={0:0.##} [{1}]", chCopy.ChamferSize, copy.DisplayTitle());
+                Operations.Insert(++insertIdx, chCopy);
+            }
+            SyncAssociativeOperations();
+            return copy;
+        }
+
+        private static int GetTechStageOrder(CamOperation op)
+        {
+            if (op == null) return 99;
+            if (op.Kind == CamOpKind.FaceMill) return 0;
+            if (op.Kind == CamOpKind.Chamfer45) return 4;
+            if (op.Kind == CamOpKind.TextEngrave) return 3;
+            if (op.RestMachining) return 2;
+            return 1;
+        }
+
+        public void GroupOperationsByTool()
+        {
+            if (Operations == null || Operations.Count <= 1) return;
+            // Group by (SetupSide, TechStage) first, then within each bucket cluster identical tools consecutively
+            List<CamOperation> sorted = new List<CamOperation>(Operations.Count);
+            int[] sides = new int[] { 0, 1 };
+            for (int si = 0; si < sides.Length; si++)
+            {
+                int side = sides[si];
+                for (int stage = 0; stage <= 4; stage++)
+                {
+                    List<string> toolKeys = new List<string>();
+                    List<List<CamOperation>> clusters = new List<List<CamOperation>>();
+                    for (int i = 0; i < Operations.Count; i++)
+                    {
+                        CamOperation op = Operations[i];
+                        if (op == null) continue;
+                        int opSide = (op.SetupSide == 1) ? 1 : 0;
+                        if (opSide != side) continue;
+                        if (GetTechStageOrder(op) != stage) continue;
+
+                        ToolCategory cat = op.EffectiveToolCategory();
+                        double dRound = Math.Round(Math.Max(0.1, op.ToolD), 2);
+                        string key = op.ToolNumber.ToString(CultureInfo.InvariantCulture) + "|" + ((int)cat).ToString(CultureInfo.InvariantCulture) + "|" + dRound.ToString("0.00", CultureInfo.InvariantCulture);
+                        int kIdx = toolKeys.IndexOf(key);
+                        if (kIdx < 0)
+                        {
+                            toolKeys.Add(key);
+                            List<CamOperation> cl = new List<CamOperation>();
+                            cl.Add(op);
+                            clusters.Add(cl);
+                        }
+                        else
+                        {
+                            clusters[kIdx].Add(op);
+                        }
+                    }
+                    for (int ci = 0; ci < clusters.Count; ci++)
+                        sorted.AddRange(clusters[ci]);
+                }
+            }
+            if (sorted.Count == Operations.Count)
+            {
+                Operations.Clear();
+                Operations.AddRange(sorted);
+            }
         }
 
         public void ToWorkpieceLocal(double gx, double gy, out double lx, out double ly)
@@ -1340,8 +1616,13 @@ namespace NcStudioProbeGen
                 {
                     for (int i = 0; i < proj.Operations.Count; i++)
                     {
-                        if (proj.Operations[i] != null && proj.Operations[i].Enabled)
-                            activeOps.Add(proj.Operations[i]);
+                        CamOperation o = proj.Operations[i];
+                        if (o != null && o.Enabled)
+                        {
+                            if (proj.ActiveSetupSide >= 0 && (o.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide)
+                                continue;
+                            activeOps.Add(o);
+                        }
                     }
                 }
             }
@@ -1380,8 +1661,9 @@ namespace NcStudioProbeGen
                 return res;
             }
 
+            double topClearRef = Math.Max(zTop, zTop + Math.Max(0.0, wp.StockTopZ));
             double firstSafeRel = Math.Max(1.0, activeOps[0].SafeZ);
-            double firstSafeZ = zTop + firstSafeRel;
+            double firstSafeZ = topClearRef + firstSafeRel;
             bool spindleRunning = false;
             ToolCategory prevCat = activeOps[0].EffectiveToolCategory();
             double prevToolD = activeOps[0].ToolD;
@@ -1393,14 +1675,25 @@ namespace NcStudioProbeGen
 
             for (int oi = 0; oi < activeOps.Count; oi++)
             {
-                CamOperation op = activeOps[oi];
+                CamOperation origOp = activeOps[oi];
+                CamOperation op = origOp;
+                if (origOp.SetupSide == 1)
+                {
+                    op = origOp.Clone();
+                    bool mirrorX = (wp.FlipAxis == 1);
+                    bool mirrorY = (wp.FlipAxis == 0);
+                    PartProject.MirrorOperationGeometryInPlace(op, wp, mirrorX, mirrorY);
+                    AppendLineSafe(ctx.Sb, "' SETUP 2 (SIDE B) FLIP=" + (wp.FlipAxis == 1 ? "Y-AXIS(X->-X)" : "X-AXIS(Y->-Y)"));
+                }
                 ToolCategory curCat = op.EffectiveToolCategory();
                 double curToolD = Math.Max(0.1, op.ToolD);
                 double safeRel = Math.Max(1.0, op.SafeZ);
                 double appRel = Math.Max(0.5, op.ApproachZ);
                 if (appRel > safeRel) appRel = safeRel;
-                double safeZ = zTop + safeRel;
-                double appZ = zTop + appRel;
+                double opStartZ = Math.Max(0.0, op.StartZ);
+                double opZTop = zTop - opStartZ;
+                double safeZ = topClearRef + safeRel;
+                double appZ = Math.Min(safeZ, opZTop + appRel);
                 double feedXY = Math.Max(10.0, op.FeedXY);
                 double feedZ = Math.Max(10.0, op.FeedZ);
                 double feedEntry = Math.Max(10.0, op.FeedEntry);
@@ -1504,46 +1797,56 @@ namespace NcStudioProbeGen
 
                 if (op.Kind == CamOpKind.Chamfer45)
                 {
-                    GenerateChamfer(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, leadSize, Math.Min(30.0, rampDeg), overlap, safeZ, appZ);
+                    GenerateChamfer(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, leadSize, Math.Min(30.0, rampDeg), overlap, safeZ, appZ);
                 }
                 else if (op.Kind == CamOpKind.FaceMill)
                 {
                     ctx.EnableRestMap = (activeOps.Count == 1);
-                    double fmZTop = (wp.StockTopZ > 0.01) ? (zTop + wp.StockTopZ) : zTop;
-                    double fmSafeZ = fmZTop + safeRel;
-                    double fmAppZ = fmZTop + appRel;
+                    double fmZTop = (wp.StockTopZ > 0.01 && opStartZ < 1e-6) ? (zTop + wp.StockTopZ) : opZTop;
+                    double fmSafeZ = Math.Max(safeZ, fmZTop + safeRel);
+                    double fmAppZ = Math.Min(fmSafeZ, fmZTop + appRel);
                     GenerateFaceMill(ctx, op, wp.BaseX, wp.BaseY, fmZTop, feedXY, feedZ, feedEntry, rampDeg, fmSafeZ, fmAppZ);
                 }
                 else if (op.Kind == CamOpKind.RectPocket)
                 {
                     ctx.EnableRestMap = (activeOps.Count == 1);
-                    GenerateRectPocket(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, rampDeg, safeZ, appZ);
+                    GenerateRectPocket(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, rampDeg, safeZ, appZ);
                 }
                 else if (op.Kind == CamOpKind.HoleSingle || op.Kind == CamOpKind.HoleGrid || op.Kind == CamOpKind.HoleCircle)
                 {
                     ctx.EnableRestMap = (activeOps.Count == 1 && op.Kind == CamOpKind.HoleSingle && op.HoleMode == 0);
-                    GenerateHoles(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, safeZ, appZ);
+                    GenerateHoles(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, safeZ, appZ);
                 }
                 else if (op.Kind == CamOpKind.Slot)
                 {
-                    GenerateSlot(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, rampDeg, safeZ, appZ);
+                    GenerateSlot(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, rampDeg, safeZ, appZ);
                 }
                 else if (op.Kind == CamOpKind.Boss)
                 {
-                    GenerateBoss(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, leadSize, rampDeg, safeZ, appZ);
+                    GenerateBoss(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, leadSize, rampDeg, safeZ, appZ);
                 }
                 else if (op.Kind == CamOpKind.Contour)
                 {
-                    GenerateContour(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, leadSize, Math.Min(30.0, rampDeg), overlap, safeZ, appZ);
+                    GenerateContour(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, feedEntry, leadSize, Math.Min(30.0, rampDeg), overlap, safeZ, appZ);
+                }
+                else if (op.Kind == CamOpKind.TextEngrave)
+                {
+                    GenerateTextEngrave(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, safeZ, appZ);
                 }
 
                 // Stamp OpId and accumulate distance & time for this operation using its feeds
                 for (int si = localSegBefore; si < ctx.LocalPreviewSegs.Count; si++)
-                    ctx.LocalPreviewSegs[si].OpId = op.Id;
+                    ctx.LocalPreviewSegs[si].OpId = origOp.Id;
                 for (int si = segBefore; si < ctx.PreviewSegs.Count; si++)
                 {
                     ToolpathSeg sg = ctx.PreviewSegs[si];
-                    sg.OpId = op.Id;
+                    sg.OpId = origOp.Id;
+                    if (sg.Kind == 1 || sg.Kind == 3)
+                    {
+                        double minSegZ = Math.Min(sg.Z1, sg.Z2);
+                        if (minSegZ < zTop)
+                            ctx.MaxCutDepth = Math.Max(ctx.MaxCutDepth, zTop - minSegZ);
+                    }
                     double dx = sg.X2 - sg.X1, dy = sg.Y2 - sg.Y1, dz = sg.Z2 - sg.Z1;
                     double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
                     if (sg.Kind == 1) { ctx.CutLengthMm += len; ctx.EstMinutes += len / feedXY; }
@@ -1555,7 +1858,7 @@ namespace NcStudioProbeGen
                     EmitRapidZ(ctx, safeZ);
             }
 
-            double lastSafeZ = zTop + Math.Max(1.0, activeOps[activeOps.Count - 1].SafeZ);
+            double lastSafeZ = topClearRef + Math.Max(1.0, activeOps[activeOps.Count - 1].SafeZ);
             ctx.Sb.AppendLine("G00 Z" + FmtM(lastSafeZ));
             if (spindleRunning) ctx.Sb.AppendLine("M5");
             ctx.Sb.AppendLine("M30");
@@ -1648,14 +1951,23 @@ namespace NcStudioProbeGen
             CamGenResult parentRes, WorkpieceSpec wp, List<CamOperation> activeOps,
             List<MeasuredFeature> features, List<ScanPoint> points)
         {
+            bool hasSideA = false, hasSideB = false;
+            for (int i = 0; i < activeOps.Count; i++)
+            {
+                if (activeOps[i].SetupSide == 1) hasSideB = true;
+                else hasSideA = true;
+            }
+            bool multiSide = hasSideA && hasSideB;
+
             List<string> keys = new List<string>();
             List<List<CamOperation>> groups = new List<List<CamOperation>>();
             for (int i = 0; i < activeOps.Count; i++)
             {
                 CamOperation op = activeOps[i];
+                int side = (op.SetupSide == 1) ? 1 : 0;
                 ToolCategory cat = op.EffectiveToolCategory();
                 double dRound = Math.Round(Math.Max(0.1, op.ToolD), 2);
-                string key = op.ToolNumber.ToString(CultureInfo.InvariantCulture) + "|" + ((int)cat).ToString(CultureInfo.InvariantCulture) + "|" + dRound.ToString("0.00", CultureInfo.InvariantCulture);
+                string key = side.ToString(CultureInfo.InvariantCulture) + "|" + op.ToolNumber.ToString(CultureInfo.InvariantCulture) + "|" + ((int)cat).ToString(CultureInfo.InvariantCulture) + "|" + dRound.ToString("0.00", CultureInfo.InvariantCulture);
                 int idx = keys.IndexOf(key);
                 if (idx < 0)
                 {
@@ -1674,11 +1986,13 @@ namespace NcStudioProbeGen
             {
                 List<CamOperation> g = groups[gi];
                 CamOperation first = g[0];
+                int side = (first.SetupSide == 1) ? 1 : 0;
                 ToolCategory cat = first.EffectiveToolCategory();
                 double toolD = Math.Round(Math.Max(0.1, first.ToolD), 2);
                 string catLabel = CamOperation.ToolCategoryLabel(cat);
                 string catFile = catLabel.Replace(' ', '_');
-                string tPrefix = (first.ToolNumber > 0) ? ("T" + first.ToolNumber.ToString(CultureInfo.InvariantCulture) + "_") : "";
+                string sidePrefix = multiSide ? (side == 1 ? "S2_" : "S1_") : "";
+                string tPrefix = sidePrefix + ((first.ToolNumber > 0) ? ("T" + first.ToolNumber.ToString(CultureInfo.InvariantCulture) + "_") : "");
                 string dFile = toolD.ToString("0.##", CultureInfo.InvariantCulture).Replace('.', 'p');
 
                 PartProject chunkProj = new PartProject();
@@ -4318,15 +4632,19 @@ namespace NcStudioProbeGen
             bool climb = op.ClimbCut;
             bool useG02 = op.UseG02G03;
             int cutSide = op.CutSide; // 0=outside, 1=inside, 2=on-line
+            int tabsCount = Math.Max(0, Math.Min(8, op.TabsCount));
+            double tabsW = Math.Max(0.5, op.TabsWidth);
+            double tabsH = Math.Max(0.1, Math.Min(depth, op.TabsHeight));
+            double tabZLevel = Math.Min(zTop, (zTop - depth) + tabsH);
 
             // Draw part contour preview (Kind=2)
             EmitContourPreview(ctx, localPath, zTop);
 
-            ctx.Sb.AppendLine("' CONTOUR SIDE=" + cutSide + " CLOSED=" + (localPath.Closed ? "1" : "0") + " DEPTH=" + FmtM(depth) + " PASSES=" + zPasses);
+            ctx.Sb.AppendLine("' CONTOUR SIDE=" + cutSide + " CLOSED=" + (localPath.Closed ? "1" : "0") + " DEPTH=" + FmtM(depth) + " PASSES=" + zPasses + (tabsCount > 0 ? (" TABS=" + tabsCount) : ""));
 
             if (cutSide == 2)
             {
-                // On-line: exact Line + Bulge Arc primitives
+                // On-line: exact Line + Bulge Arc primitives (or discretized when tabs active on final layers)
                 if (localPath.Closed)
                 {
                     double area2 = localPath.ComputeSignedArea2();
@@ -4335,13 +4653,22 @@ namespace NcStudioProbeGen
                         localPath.ReverseInPlaceKeepStart();
                     }
 
+                    List<PointF> discOnLine = (tabsCount > 0) ? localPath.ToDiscretizedPoints(5.0) : null;
                     for (int p = 1; p <= zPasses; p++)
                     {
                         double curZ = zTop - dz * p;
-                        double zStartEntry = (p == 1) ? appZ : Math.Min(appZ, zTop - dz * (p - 1) + 0.5);
-                        ExecuteClosedBulgeContourPass(
-                            ctx, localPath, appZ, zStartEntry, curZ, feedXY, feedZ, feedEntry,
-                            leadSize, rampDeg, overlap, op.EntryZ, op.LeadType, climb, useG02, safeZ);
+                        if (tabsCount > 0 && curZ < tabZLevel - 1e-5 && discOnLine != null && discOnLine.Count >= 3)
+                        {
+                            EmitRapidZ(ctx, safeZ);
+                            ExecuteClosedPolyWithTabs(ctx, discOnLine, curZ, tabZLevel, appZ, feedXY, feedZ, feedEntry, tabsCount, tabsW + toolD, climb);
+                        }
+                        else
+                        {
+                            double zStartEntry = (p == 1) ? appZ : Math.Min(appZ, zTop - dz * (p - 1) + 0.5);
+                            ExecuteClosedBulgeContourPass(
+                                ctx, localPath, appZ, zStartEntry, curZ, feedXY, feedZ, feedEntry,
+                                leadSize, rampDeg, overlap, op.EntryZ, op.LeadType, climb, useG02, safeZ);
+                        }
                     }
                     EmitRapidZ(ctx, safeZ);
                 }
@@ -4359,7 +4686,7 @@ namespace NcStudioProbeGen
                     EmitRapidZ(ctx, safeZ);
                 }
                 ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
-                    "Контур по линии: {0} вершин, {1} слоёв Z", localPath.Vertices.Count, zPasses);
+                    "Контур по линии: {0} вершин, {1} слоёв Z{2}", localPath.Vertices.Count, zPasses, tabsCount > 0 ? (", мостики=" + tabsCount) : "");
                 return;
             }
 
@@ -4386,9 +4713,16 @@ namespace NcStudioProbeGen
                     double curZ = zTop - dz * p;
                     EmitRapidZ(ctx, safeZ);
                     List<PointF> passPoly = new List<PointF>(offPts);
-                    ExecuteClosedPolyWithStrategy(
-                        ctx, passPoly, zTop, curZ, appZ, feedXY, feedZ, feedEntry,
-                        leadSize, rampDeg, overlap, op.EntryZ, op.LeadType, ccw, (cutSide == 1), useG02);
+                    if (tabsCount > 0 && curZ < tabZLevel - 1e-5)
+                    {
+                        ExecuteClosedPolyWithTabs(ctx, passPoly, curZ, tabZLevel, appZ, feedXY, feedZ, feedEntry, tabsCount, tabsW + toolD, ccw);
+                    }
+                    else
+                    {
+                        ExecuteClosedPolyWithStrategy(
+                            ctx, passPoly, zTop, curZ, appZ, feedXY, feedZ, feedEntry,
+                            leadSize, rampDeg, overlap, op.EntryZ, op.LeadType, ccw, (cutSide == 1), useG02);
+                    }
                 }
                 EmitRapidZ(ctx, safeZ);
             }
@@ -4408,7 +4742,221 @@ namespace NcStudioProbeGen
             }
 
             ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
-                "Контур ({0}): {1} вершин, {2} слоёв Z", (cutSide == 0 ? "снаружи" : "внутри"), localPath.Vertices.Count, zPasses);
+                "Контур ({0}): {1} вершин, {2} слоёв Z{3}", (cutSide == 0 ? "снаружи" : "внутри"), localPath.Vertices.Count, zPasses, tabsCount > 0 ? (", мостики=" + tabsCount) : "");
+        }
+
+        private static void ExecuteClosedPolyWithTabs(
+            GenContext ctx, List<PointF> poly, double curZ, double tabZ, double appZ,
+            double feedXY, double feedZ, double feedEntry, int tabsCount, double effTabWidth, bool wantCcw)
+        {
+            if (poly == null || poly.Count < 3) return;
+            List<PointF> pts = new List<PointF>(poly);
+            double area2 = 0.0;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                PointF a = pts[i];
+                PointF b = pts[(i + 1) % pts.Count];
+                area2 += (double)a.X * b.Y - (double)b.X * a.Y;
+            }
+            bool isCcw = (area2 >= 0.0);
+            if (isCcw != wantCcw) pts.Reverse();
+
+            int n = pts.Count;
+            double[] edgeLens = new double[n];
+            double totalLen = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                PointF a = pts[i];
+                PointF b = pts[(i + 1) % n];
+                double d = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                edgeLens[i] = d;
+                totalLen += d;
+            }
+            if (totalLen < 1e-3) return;
+
+            double maxTabW = (totalLen / tabsCount) * 0.45;
+            double tabW = Math.Min(effTabWidth, maxTabW);
+            double halfW = tabW * 0.5;
+            double[] tabStarts = new double[tabsCount];
+            double[] tabEnds = new double[tabsCount];
+            for (int k = 0; k < tabsCount; k++)
+            {
+                double center = (k + 0.5) * (totalLen / tabsCount);
+                tabStarts[k] = Math.Max(0.0, center - halfW);
+                tabEnds[k] = Math.Min(totalLen, center + halfW);
+            }
+
+            EmitRapidXY(ctx, pts[0].X, pts[0].Y);
+            EmitRapidZ(ctx, appZ);
+            EmitCutZ(ctx, curZ, feedZ, 3);
+
+            bool inTab = false;
+            double distSoFar = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                PointF a = pts[i];
+                PointF b = pts[(i + 1) % n];
+                double eLen = edgeLens[i];
+                if (eLen < 1e-6) continue;
+
+                // Collect split parameters t in (0, 1) on this edge for tab start/end boundaries
+                List<double> splits = new List<double>();
+                splits.Add(0.0);
+                splits.Add(1.0);
+                double d0 = distSoFar;
+                double d1 = distSoFar + eLen;
+                for (int k = 0; k < tabsCount; k++)
+                {
+                    if (tabStarts[k] > d0 + 1e-5 && tabStarts[k] < d1 - 1e-5)
+                        splits.Add((tabStarts[k] - d0) / eLen);
+                    if (tabEnds[k] > d0 + 1e-5 && tabEnds[k] < d1 - 1e-5)
+                        splits.Add((tabEnds[k] - d0) / eLen);
+                }
+                splits.Sort();
+
+                for (int si = 0; si < splits.Count - 1; si++)
+                {
+                    double t0 = splits[si];
+                    double t1 = splits[si + 1];
+                    if (t1 - t0 < 1e-6) continue;
+                    double midD = d0 + (t0 + t1) * 0.5 * eLen;
+                    bool segInTab = false;
+                    for (int k = 0; k < tabsCount; k++)
+                    {
+                        if (midD >= tabStarts[k] - 1e-5 && midD <= tabEnds[k] + 1e-5)
+                        {
+                            segInTab = true;
+                            break;
+                        }
+                    }
+                    if (segInTab && !inTab)
+                    {
+                        EmitCutZ(ctx, tabZ, feedEntry, 3);
+                        inTab = true;
+                    }
+                    else if (!segInTab && inTab)
+                    {
+                        EmitCutZ(ctx, curZ, feedZ, 3);
+                        inTab = false;
+                    }
+                    double tx = a.X + (b.X - a.X) * t1;
+                    double ty = a.Y + (b.Y - a.Y) * t1;
+                    EmitCutXY(ctx, tx, ty, feedXY, 1);
+                }
+                distSoFar = d1;
+            }
+            if (inTab)
+                EmitCutZ(ctx, curZ, feedZ, 3);
+        }
+
+        public static List<PointF> ComputeContourTabMarkers(CamOperation op, WorkpieceSpec wp)
+        {
+            List<PointF> markers = new List<PointF>();
+            if (op == null || op.Kind != CamOpKind.Contour || op.TabsCount <= 0 || op.Contour == null || !op.Contour.Closed)
+                return markers;
+            List<PointF> disc = op.Contour.ToDiscretizedPoints(8.0);
+            if (disc.Count < 3) return markers;
+            double offCx, offCy;
+            op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
+            double shiftX = (wp != null ? wp.BaseX : 0.0) + offCx;
+            double shiftY = (wp != null ? wp.BaseY : 0.0) + offCy;
+
+            int n = disc.Count;
+            double totalLen = 0.0;
+            double[] lens = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                PointF a = disc[i];
+                PointF b = disc[(i + 1) % n];
+                double d = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                lens[i] = d;
+                totalLen += d;
+            }
+            if (totalLen < 1e-3) return markers;
+
+            int cnt = Math.Max(1, Math.Min(8, op.TabsCount));
+            for (int k = 0; k < cnt; k++)
+            {
+                double target = (k + 0.5) * (totalLen / cnt);
+                double acc = 0.0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (acc + lens[i] >= target || i == n - 1)
+                    {
+                        double t = (lens[i] > 1e-6) ? Math.Max(0.0, Math.Min(1.0, (target - acc) / lens[i])) : 0.0;
+                        PointF a = disc[i];
+                        PointF b = disc[(i + 1) % n];
+                        markers.Add(new PointF((float)(shiftX + a.X + (b.X - a.X) * t), (float)(shiftY + a.Y + (b.Y - a.Y) * t)));
+                        break;
+                    }
+                    acc += lens[i];
+                }
+            }
+            return markers;
+        }
+
+        // === OPERATION 9: TEXT ENGRAVING (SINGLE-LINE STROKE FONT) ===
+        private static void GenerateTextEngrave(
+            GenContext ctx, CamOperation op, double wpBaseX, double wpBaseY, double zTop,
+            double feedXY, double feedZ, double safeZ, double appZ)
+        {
+            string txt = op.EngraveText ?? "";
+            if (txt.Trim().Length == 0)
+            {
+                ctx.Sb.AppendLine("' ERROR: Empty engraving text");
+                ctx.StatusText = "Ошибка: пустой текст для гравировки!";
+                return;
+            }
+            double offCx, offCy;
+            op.GetEffectiveCenterOffset(ctx.Wp, out offCx, out offCy);
+            double cx = wpBaseX + offCx;
+            double cy = wpBaseY + offCy;
+            double depth = Math.Max(0.05, op.Depth);
+            double passZ = Math.Max(0.05, op.PassZ);
+            ctx.CutToolD = Math.Max(0.2, op.ToolD);
+            ctx.MaxCutDepth = Math.Max(ctx.MaxCutDepth, depth);
+
+            List<List<PointF>> strokes = StrokeFontEngraver.BuildTextStrokes(
+                txt, op.TextHeight, op.TextAngleDeg, op.TextMirrorX, cx, cy);
+            if (strokes.Count == 0)
+            {
+                ctx.Sb.AppendLine("' ERROR: No drawable strokes in engraving text");
+                ctx.StatusText = "Ошибка: нет символов для гравировки!";
+                return;
+            }
+
+            int zPasses = Math.Max(1, (int)Math.Ceiling(depth / passZ - 1e-6));
+            double dz = depth / zPasses;
+            AppendLineSafe(ctx.Sb, "' TEXT ENGRAVE \"" + txt + "\" H=" + FmtM(op.TextHeight) + " DEPTH=" + FmtM(depth) + " PASSES=" + zPasses);
+
+            bool firstStroke = true;
+            for (int p = 1; p <= zPasses; p++)
+            {
+                double curZ = zTop - dz * p;
+                for (int si = 0; si < strokes.Count; si++)
+                {
+                    List<PointF> st = strokes[si];
+                    if (st.Count < 2) continue;
+                    if (firstStroke)
+                    {
+                        EmitRapidZ(ctx, safeZ);
+                        EmitRapidXY(ctx, st[0].X, st[0].Y);
+                        EmitRapidZ(ctx, appZ);
+                        firstStroke = false;
+                    }
+                    else
+                    {
+                        EmitRapidZ(ctx, appZ);
+                        EmitRapidXY(ctx, st[0].X, st[0].Y);
+                    }
+                    EmitCutZ(ctx, curZ, feedZ, 3);
+                    for (int pi = 1; pi < st.Count; pi++)
+                        EmitCutXY(ctx, st[pi].X, st[pi].Y, feedXY, 1);
+                }
+            }
+            EmitRapidZ(ctx, safeZ);
+            ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
+                "Гравировка \"{0}\": {1} штрихов, {2} слоёв Z", txt, strokes.Count, zPasses);
         }
 
         private static void EmitContourPreview(GenContext ctx, ContourPath path, double zTop)

@@ -169,7 +169,8 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
-        public const string APP_VERSION = "6.1.2";
+        public const string APP_VERSION = "6.5.0";
+        public static bool IsSelfTestRunning = false;
         private bool isUserResizing = false;
         private const int WM_SETREDRAW = 0x000B;
 
@@ -270,7 +271,11 @@ namespace NcStudioProbeGen
                     droTimer.Dispose();
                     droTimer = null;
                 }
-                if (workspaceForm != null && !workspaceForm.IsDisposed) workspaceForm.StopAndDispose();
+                if (workspaceForm != null && !workspaceForm.IsDisposed)
+                {
+                    if (!IsSelfTestRunning) workspaceForm.AutoSaveLastProject();
+                    workspaceForm.StopAndDispose();
+                }
                 else
                 {
                     if (scanForm != null && !scanForm.IsDisposed) scanForm.StopAndDispose();
@@ -402,6 +407,7 @@ namespace NcStudioProbeGen
             if (workspaceForm != null && !workspaceForm.IsDisposed) return;
             workspaceForm = new UnifiedWorkspaceForm(this);
             workspaceForm.ApplySettingsDict(savedMillIni);
+            if (!IsSelfTestRunning) workspaceForm.TryAutoRestoreLastProject();
             workspaceForm.TopLevel = false;
             workspaceForm.FormBorderStyle = FormBorderStyle.None;
             workspaceForm.Dock = DockStyle.Fill;
@@ -4281,6 +4287,7 @@ namespace NcStudioProbeGen
                         selfTest = true;
                 }
             }
+            IsSelfTestRunning = selfTest;
             MainForm form = new MainForm();
             if (selfTest)
             {

@@ -14,6 +14,7 @@ namespace NcStudioProbeGen
     {
         public double X1, Y1, Z1, X2, Y2, Z2;
         public int Kind; // 0 = rapid, 1 = cut, 2 = part outline, 3 = lead-in/out/ramp
+        public int OpId = -1;
         public ToolpathSeg(double x1, double y1, double x2, double y2, int kind)
         {
             X1 = x1; Y1 = y1; Z1 = 0; X2 = x2; Y2 = y2; Z2 = 0; Kind = kind;
@@ -2812,7 +2813,7 @@ namespace NcStudioProbeGen
             // Shape 0: Rect
             lblBossX = MakeLbl("Ширина X (мм):", 8, 52, 140);
             tbBossX = MakeTb("40.0", 8, 69, 138);
-            lblBossY = MakeLbl("Высота Y (мм):", 156, 52, 142);
+            lblBossY = MakeLbl("Длина Y (мм):", 156, 52, 142);
             tbBossY = MakeTb("30.0", 156, 69, 142);
             lblBossCornerR = MakeLbl("Радиус углов R (мм):", 8, 98, 140);
             tbBossCornerR = MakeTb("0.0", 8, 115, 138);

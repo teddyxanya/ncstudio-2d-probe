@@ -47,6 +47,10 @@ namespace NcStudioProbeGen
         public double MachineMaxX = 300.0;
         public double MachineMaxY = 400.0;
         public double MachineMaxZ = 100.0;
+        public double StockTopZ = 0.0;
+        public double StockBottomZ = 0.0;
+        public double StockSideX = 0.0;
+        public double StockSideY = 0.0;
 
         public WorkpieceSpec Clone()
         {
@@ -65,7 +69,27 @@ namespace NcStudioProbeGen
             w.MachineMaxX = MachineMaxX;
             w.MachineMaxY = MachineMaxY;
             w.MachineMaxZ = MachineMaxZ;
+            w.StockTopZ = StockTopZ;
+            w.StockBottomZ = StockBottomZ;
+            w.StockSideX = StockSideX;
+            w.StockSideY = StockSideY;
             return w;
+        }
+
+        public void GetStockBounds(out double minX, out double maxX, out double minY, out double maxY, out double zBot, out double zTop)
+        {
+            double x0, y0, x1, y1;
+            GetLocalStockBounds(out x0, out y0, out x1, out y1);
+            double sx = Math.Max(0.0, StockSideX);
+            double sy = Math.Max(0.0, StockSideY);
+            double topA = Math.Max(0.0, StockTopZ);
+            double botA = Math.Max(0.0, StockBottomZ);
+            minX = x0 - sx;
+            maxX = x1 + sx;
+            minY = y0 - sy;
+            maxY = y1 + sy;
+            zTop = ZTop + topA;
+            zBot = ZTop - Math.Max(0.1, Thickness) - botA;
         }
 
         public void GetLocalStockBounds(out double x0, out double y0, out double x1, out double y1)
@@ -265,6 +289,7 @@ namespace NcStudioProbeGen
         public int Id = 0;
         public string Name = "";
         public bool Enabled = true;
+        public bool ShowToolpath = true;
         public CamOpKind Kind = CamOpKind.Chamfer45;
         public ToolCategory ToolCat = ToolCategory.ChamferMill90;
         public bool ExplicitToolCategory = false;
@@ -689,6 +714,7 @@ namespace NcStudioProbeGen
             c.Id = Id;
             c.Name = Name;
             c.Enabled = Enabled;
+            c.ShowToolpath = ShowToolpath;
             c.Kind = Kind;
             c.ToolCat = ToolCat;
             c.ExplicitToolCategory = ExplicitToolCategory;
@@ -1474,6 +1500,7 @@ namespace NcStudioProbeGen
                     AppendLineSafe(ctx.Sb, "' === OP " + (oi + 1) + ": " + op.DisplayTitle() + " ===");
 
                 int segBefore = ctx.PreviewSegs.Count;
+                int localSegBefore = ctx.LocalPreviewSegs.Count;
 
                 if (op.Kind == CamOpKind.Chamfer45)
                 {
@@ -1482,7 +1509,10 @@ namespace NcStudioProbeGen
                 else if (op.Kind == CamOpKind.FaceMill)
                 {
                     ctx.EnableRestMap = (activeOps.Count == 1);
-                    GenerateFaceMill(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, rampDeg, safeZ, appZ);
+                    double fmZTop = (wp.StockTopZ > 0.01) ? (zTop + wp.StockTopZ) : zTop;
+                    double fmSafeZ = fmZTop + safeRel;
+                    double fmAppZ = fmZTop + appRel;
+                    GenerateFaceMill(ctx, op, wp.BaseX, wp.BaseY, fmZTop, feedXY, feedZ, feedEntry, rampDeg, fmSafeZ, fmAppZ);
                 }
                 else if (op.Kind == CamOpKind.RectPocket)
                 {
@@ -1507,10 +1537,13 @@ namespace NcStudioProbeGen
                     GenerateContour(ctx, op, wp.BaseX, wp.BaseY, zTop, feedXY, feedZ, feedEntry, leadSize, Math.Min(30.0, rampDeg), overlap, safeZ, appZ);
                 }
 
-                // Accumulate distance & time for this operation using its feeds
+                // Stamp OpId and accumulate distance & time for this operation using its feeds
+                for (int si = localSegBefore; si < ctx.LocalPreviewSegs.Count; si++)
+                    ctx.LocalPreviewSegs[si].OpId = op.Id;
                 for (int si = segBefore; si < ctx.PreviewSegs.Count; si++)
                 {
                     ToolpathSeg sg = ctx.PreviewSegs[si];
+                    sg.OpId = op.Id;
                     double dx = sg.X2 - sg.X1, dy = sg.Y2 - sg.Y1, dz = sg.Z2 - sg.Z1;
                     double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
                     if (sg.Kind == 1) { ctx.CutLengthMm += len; ctx.EstMinutes += len / feedXY; }

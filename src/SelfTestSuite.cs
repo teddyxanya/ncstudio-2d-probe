@@ -51,6 +51,9 @@ namespace NcStudioProbeGen
                 // 4h. v6.3.0 Feature Tests (Boss 3 shapes, associative chamfer 0/3/8, SolidModelRenderer, header checkboxes)
                 TestV630Features(main, ws, mill);
 
+                // 4i. v6.4.0 Feature Tests (stock allowances, GetStockBounds, ShowToolpath + OpId, vector SolidModelRenderer, axis naming, workflow toggle)
+                TestV640Features(main, ws, mill);
+
                 // 5. Preserve Legacy Self-Tests
                 ws.SwitchSubMode(false);
                 Application.DoEvents();
@@ -1290,6 +1293,124 @@ namespace NcStudioProbeGen
             }
             if (!foundSolid || !foundTp)
                 throw new InvalidOperationException("Missing v6.3.0 header checkboxes: Solid3D=" + foundSolid + ", Toolpath=" + foundTp);
+        }
+
+        // =========================================================================
+        // 4i. v6.4.0 Feature Tests
+        // =========================================================================
+        private static void TestV640Features(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. WorkpieceSpec stock allowances & GetStockBounds
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.Shape = 0;
+            wp.OriginMode = 0; // Center
+            wp.WidthX = 100.0;
+            wp.LengthY = 80.0;
+            wp.Thickness = 20.0;
+            wp.ZTop = 0.0;
+            wp.StockTopZ = 2.0;
+            wp.StockBottomZ = 3.0;
+            wp.StockSideX = 5.0;
+            wp.StockSideY = 4.0;
+
+            double minX, maxX, minY, maxY, zBot, zTop;
+            wp.GetStockBounds(out minX, out maxX, out minY, out maxY, out zBot, out zTop);
+            if (Math.Abs(minX - (-55.0)) > 1e-6 || Math.Abs(maxX - 55.0) > 1e-6 ||
+                Math.Abs(minY - (-44.0)) > 1e-6 || Math.Abs(maxY - 44.0) > 1e-6 ||
+                Math.Abs(zTop - 2.0) > 1e-6 || Math.Abs(zBot - (-23.0)) > 1e-6)
+            {
+                throw new InvalidOperationException("WorkpieceSpec.GetStockBounds (OriginMode=0) mismatch");
+            }
+
+            wp.OriginMode = 1; // BL corner
+            wp.GetStockBounds(out minX, out maxX, out minY, out maxY, out zBot, out zTop);
+            if (Math.Abs(minX - (-5.0)) > 1e-6 || Math.Abs(maxX - 105.0) > 1e-6 ||
+                Math.Abs(minY - (-4.0)) > 1e-6 || Math.Abs(maxY - 84.0) > 1e-6)
+            {
+                throw new InvalidOperationException("WorkpieceSpec.GetStockBounds (OriginMode=1) mismatch");
+            }
+
+            // 2. CamOperation.ShowToolpath + ToolpathSeg.OpId
+            PartProject proj = new PartProject();
+            proj.Workpiece = wp.Clone();
+            proj.Workpiece.OriginMode = 0;
+
+            CamOperation opFace = CamOperation.CreateDefault(CamOpKind.FaceMill);
+            opFace.WidthX = 100.0; opFace.WidthY = 80.0; opFace.ToolD = 20.0;
+            opFace.Depth = 2.0; opFace.PassZ = 1.0;
+            proj.AddOperation(opFace);
+
+            CamOperation opPocket = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            opPocket.WidthX = 30.0; opPocket.WidthY = 20.0; opPocket.CornerRadius = 4.0;
+            opPocket.ToolD = 6.0; opPocket.Depth = 4.0; opPocket.PassZ = 2.0;
+            opPocket.ShowToolpath = false;
+            proj.AddOperation(opPocket);
+
+            if (!opPocket.Enabled)
+                throw new InvalidOperationException("ShowToolpath=false must not disable op.Enabled");
+
+            CamGenResult res = CamProjectGenerator.Generate(proj, null, null);
+            bool foundFaceId = false, foundPocketId = false;
+            for (int i = 0; i < res.PreviewSegs.Count; i++)
+            {
+                if (res.PreviewSegs[i].OpId == opFace.Id) foundFaceId = true;
+                if (res.PreviewSegs[i].OpId == opPocket.Id) foundPocketId = true;
+            }
+            if (!foundFaceId || !foundPocketId)
+                throw new InvalidOperationException("ToolpathSeg.OpId not populated for all operations (face=" + foundFaceId + ", pocket=" + foundPocketId + ")");
+
+            // Verify FaceMill respects StockTopZ=2.0 (first cut around Z=1.0, above finished ZTop=0.0)
+            if (!res.GCode.Contains("Z1"))
+                throw new InvalidOperationException("FaceMill did not start from wp.ZTop + wp.StockTopZ");
+
+            // 3. Vector SolidModelRenderer smoke test with stock allowances, rounded pocket, boss, and chamfers
+            CamOperation opBoss = CamOperation.CreateDefault(CamOpKind.Boss);
+            opBoss.BossShape = 0; opBoss.WidthX = 36.0; opBoss.WidthY = 24.0; opBoss.CornerRadius = 4.0;
+            opBoss.Depth = 5.0; opBoss.BossClearMargin = 10.0; opBoss.OffsetX = -22.0;
+            proj.AddOperation(opBoss);
+            proj.CreateAssociativeChamfer(opBoss.Id, 1.0);
+            proj.CreateAssociativeChamfer(opPocket.Id, 1.0);
+            proj.CreateAssociativeChamfer(0, 1.0);
+
+            using (SolidModelRenderer renderer = new SolidModelRenderer())
+            using (Bitmap bmp = new Bitmap(400, 300))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    renderer.InvalidateModel();
+                    renderer.Render3D(g, new Rectangle(0, 0, 400, 300), proj, -0.65, 0.58, 1.0, 0.0, 0.0, 1.0, false);
+                }
+                int nonBg = 0;
+                Color bg = Color.FromArgb(255, 0x12, 0x16, 0x1E);
+                for (int y = 0; y < bmp.Height; y += 3)
+                {
+                    for (int x = 0; x < bmp.Width; x += 3)
+                    {
+                        Color px = bmp.GetPixel(x, y);
+                        if (px.A == 255 && (Math.Abs(px.R - bg.R) > 4 || Math.Abs(px.G - bg.G) > 4 || Math.Abs(px.B - bg.B) > 4))
+                            nonBg++;
+                    }
+                }
+                if (nonBg < 200)
+                    throw new InvalidOperationException("Vector SolidModelRenderer rendered too few non-bg pixels: " + nonBg);
+            }
+
+            // 4. Axis terminology: NO "Высота Y" / "Высота (Y)" in MillForm or UnifiedWorkspaceForm
+            List<Label> allLabels = new List<Label>();
+            CollectControlsOfType<Label>(mill, allLabels);
+            CollectControlsOfType<Label>(ws, allLabels);
+            for (int i = 0; i < allLabels.Count; i++)
+            {
+                string txt = allLabels[i].Text ?? "";
+                if (txt.Contains("Высота Y") || txt.Contains("Высота (Y)"))
+                    throw new InvalidOperationException("Found deprecated axis label: '" + txt + "'");
+            }
+
+            // 5. Workflow stage buttons ("1. Модель" / "2. Обработка")
+            List<Button> wsBtns = new List<Button>();
+            CollectControlsOfType<Button>(ws, wsBtns);
+            if (FindButtonByText(wsBtns, "1. Модель") == null || FindButtonByText(wsBtns, "2. Обработка") == null)
+                throw new InvalidOperationException("Missing 2-stage workflow toggle buttons ('1. Модель' / '2. Обработка')");
         }
 
         private static string BuildTestInchDxf()

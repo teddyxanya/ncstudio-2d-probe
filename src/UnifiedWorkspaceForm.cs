@@ -17,6 +17,7 @@ namespace NcStudioProbeGen
         private ToolLibrary toolLibrary = new ToolLibrary();
         private CamGenResult lastGenResult = null;
         private bool isCamMode = true;
+        private bool isCamStageModel = false; // false = "2. Обработка", true = "1. Модель"
         private bool inspectorWorkpieceMode = false; // false = Operation editor, true = Workpiece editor
         private int activeCenterView = 0; // 0 = 2D, 1 = 3D, 2 = Z-map, 3 = G-code
         private string activeFocusParam = "";
@@ -56,8 +57,10 @@ namespace NcStudioProbeGen
         private Button btnModeCmm, btnModeCam;
         private Panel pnlCmmHost, pnlCamHost;
         private Button btnTreeWorkpiece, btnTreeTools;
+        private Button btnStageModel, btnStageCam, btnToggleOpTp;
         private GroupBox gbWorkpiece;
         private TextBox tbWpX, tbWpY, tbWpZ, tbWpWidthX, tbWpLengthY, tbWpThick, tbWpAngle;
+        private TextBox tbStockTopZ, tbStockBottomZ, tbStockSideX, tbStockSideY;
         private TextBox tbMachX, tbMachY, tbMachZ;
         private ComboBox cbWpOrigin, cbWpShape;
         private CheckBox chkWpRot, chkMachLimits;
@@ -454,8 +457,57 @@ namespace NcStudioProbeGen
             splitOuter.Panel1.Controls.Add(pnlSubModes);
         }
 
+        public void SetWorkflowStage(bool modelOnly)
+        {
+            isCamStageModel = modelOnly;
+            if (btnStageModel != null)
+            {
+                btnStageModel.BackColor = modelOnly ? Color.FromArgb(35, 118, 92) : Color.FromArgb(32, 38, 50);
+                btnStageModel.ForeColor = modelOnly ? Color.White : Color.FromArgb(165, 180, 204);
+            }
+            if (btnStageCam != null)
+            {
+                btnStageCam.BackColor = !modelOnly ? Color.FromArgb(31, 92, 168) : Color.FromArgb(32, 38, 50);
+                btnStageCam.ForeColor = !modelOnly ? Color.White : Color.FromArgb(165, 180, 204);
+            }
+            if (chkShowToolpath != null)
+                chkShowToolpath.Checked = !modelOnly;
+            if (!modelOnly)
+                RefreshProjectGeneration();
+            else if (pnlCanvas != null)
+                pnlCanvas.Invalidate();
+        }
+
         private void BuildProjectTree()
         {
+            // Stage switcher: 1. Модель | 2. Обработка
+            Panel pnlStageBar = new Panel();
+            pnlStageBar.Dock = DockStyle.Top;
+            pnlStageBar.Height = 26;
+            pnlStageBar.BackColor = Color.FromArgb(24, 29, 38);
+            pnlStageBar.Padding = new Padding(0, 0, 0, 3);
+
+            TableLayoutPanel tlpStage = new TableLayoutPanel();
+            tlpStage.Dock = DockStyle.Fill;
+            tlpStage.ColumnCount = 2;
+            tlpStage.RowCount = 1;
+            tlpStage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
+            tlpStage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
+            tlpStage.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            btnStageModel = MakeMiniActBtn("1. Модель", Color.FromArgb(32, 38, 50));
+            btnStageModel.ForeColor = Color.FromArgb(165, 180, 204);
+            btnStageModel.Click += delegate { SetWorkflowStage(true); };
+            btnStageCam = MakeMiniActBtn("2. Обработка", Color.FromArgb(31, 92, 168));
+            btnStageCam.Click += delegate { SetWorkflowStage(false); };
+            if (visToolTip == null) visToolTip = new ToolTip();
+            visToolTip.SetToolTip(btnStageModel, "Режим моделирования детали и фасок (без линий G-кода)");
+            visToolTip.SetToolTip(btnStageCam, "Режим обработки (показать траектории и пересчитать УП)");
+
+            tlpStage.Controls.Add(btnStageModel, 0, 0);
+            tlpStage.Controls.Add(btnStageCam, 1, 0);
+            pnlStageBar.Controls.Add(tlpStage);
+
             // Top node buttons: Workpiece & Tool Library
             Panel pnlTreeTop = new Panel();
             pnlTreeTop.Dock = DockStyle.Top;
@@ -545,22 +597,27 @@ namespace NcStudioProbeGen
             TableLayoutPanel tlpAssocAct = new TableLayoutPanel();
             tlpAssocAct.Dock = DockStyle.Top;
             tlpAssocAct.Height = 25;
-            tlpAssocAct.ColumnCount = 2;
+            tlpAssocAct.ColumnCount = 3;
             tlpAssocAct.RowCount = 1;
-            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
-            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
+            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
+            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30F));
             tlpAssocAct.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            Button btnAssocChamfer = MakeMiniActBtn("+Фаска к эл.", Color.FromArgb(44, 92, 118));
+            Button btnAssocChamfer = MakeMiniActBtn("+Фаска", Color.FromArgb(44, 92, 118));
             btnAssocChamfer.Click += delegate { AddAssociativeChamferToSelected(); };
-            Button btnRestMach = MakeMiniActBtn("+Доработка", Color.FromArgb(112, 76, 38));
+            Button btnRestMach = MakeMiniActBtn("+Дораб.", Color.FromArgb(112, 76, 38));
             btnRestMach.Click += delegate { AddRestMachiningToSelected(); };
+            btnToggleOpTp = MakeMiniActBtn("👁 Траект.", Color.FromArgb(46, 64, 86));
+            btnToggleOpTp.Click += delegate { ToggleSelectedOpToolpath(); };
             if (visToolTip == null) visToolTip = new ToolTip();
             visToolTip.SetToolTip(btnAssocChamfer, "Создать ассоциативную фаску, привязанную к выбранной операции");
             visToolTip.SetToolTip(btnRestMach, "Создать операцию доработки углов меньшей фрезой");
+            visToolTip.SetToolTip(btnToggleOpTp, "Показать/скрыть траекторию выбранной операции (не выключая её)");
 
             tlpAssocAct.Controls.Add(btnAssocChamfer, 0, 0);
             tlpAssocAct.Controls.Add(btnRestMach, 1, 0);
+            tlpAssocAct.Controls.Add(btnToggleOpTp, 2, 0);
 
             TableLayoutPanel tlpListAct = new TableLayoutPanel();
             tlpListAct.Dock = DockStyle.Bottom;
@@ -618,10 +675,23 @@ namespace NcStudioProbeGen
             lstProjectOps.ItemCheck += delegate(object s, ItemCheckEventArgs ice) {
                 if (suppressOpList) return;
                 int idx = ice.Index;
+                int keepSel = selectedOpIndex;
                 if (idx >= 0 && idx < project.Operations.Count)
                 {
                     project.Operations[idx].Enabled = (ice.NewValue == CheckState.Checked);
                     ScheduleProjectRegen();
+                    if (keepSel >= 0 && keepSel < lstProjectOps.Items.Count && lstProjectOps.IsHandleCreated)
+                    {
+                        lstProjectOps.BeginInvoke(new MethodInvoker(delegate {
+                            if (lstProjectOps == null || lstProjectOps.IsDisposed) return;
+                            if (keepSel >= 0 && keepSel < lstProjectOps.Items.Count && lstProjectOps.SelectedIndex != keepSel)
+                            {
+                                suppressOpList = true;
+                                try { lstProjectOps.SelectedIndex = keepSel; selectedOpIndex = keepSel; }
+                                finally { suppressOpList = false; }
+                            }
+                        }));
+                    }
                 }
             };
 
@@ -630,6 +700,7 @@ namespace NcStudioProbeGen
             pnlCamHost.Controls.Add(pnlOpActions);
             pnlCamHost.Controls.Add(pnlAddWrap);
             pnlCamHost.Controls.Add(pnlTreeTop);
+            pnlCamHost.Controls.Add(pnlStageBar);
         }
 
         private void AddQuickOpBtn(TableLayoutPanel tlp, string text, CamOpKind kind, int col, int row)
@@ -1354,15 +1425,15 @@ namespace NcStudioProbeGen
             };
             gbWorkpiece.Controls.Add(cbWpShape);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Толщина H:", 188, 90, 68));
+            gbWorkpiece.Controls.Add(MakeLbl("Высота Z:", 188, 90, 68));
             tbWpThick = MakeWpTb("10.0", 258, 87, 58, "wpH");
             gbWorkpiece.Controls.Add(tbWpThick);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Габарит X / Ø:", 10, 122, 86));
+            gbWorkpiece.Controls.Add(MakeLbl("Ширина X / Ø:", 10, 122, 86));
             tbWpWidthX = MakeWpTb("100.0", 98, 119, 64, "wpW");
             gbWorkpiece.Controls.Add(tbWpWidthX);
 
-            gbWorkpiece.Controls.Add(MakeLbl("Габарит Y:", 172, 122, 64));
+            gbWorkpiece.Controls.Add(MakeLbl("Длина Y:", 172, 122, 64));
             tbWpLengthY = MakeWpTb("60.0", 238, 119, 78, "wpL");
             gbWorkpiece.Controls.Add(tbWpLengthY);
 
@@ -1400,7 +1471,28 @@ namespace NcStudioProbeGen
             };
             gbWorkpiece.Controls.Add(btnWpReset);
 
-            Button btnWpDro = MakeWpSmallBtn("Взять DRO", 10, 186, 98, Color.FromArgb(46, 72, 112));
+            Label lStock = new Label();
+            lStock.Text = "Припуск заготовки (мм):";
+            lStock.Location = new Point(10, 181);
+            lStock.Size = new Size(190, 16);
+            lStock.ForeColor = Color.FromArgb(230, 162, 60);
+            lStock.Font = new Font("Segoe UI", 7.7F, FontStyle.Bold);
+            gbWorkpiece.Controls.Add(lStock);
+
+            gbWorkpiece.Controls.Add(MakeLbl("Z+:", 10, 202, 22));
+            tbStockTopZ = MakeWpTb("0", 33, 199, 44, "stockZTop");
+            gbWorkpiece.Controls.Add(tbStockTopZ);
+            gbWorkpiece.Controls.Add(MakeLbl("Z-:", 84, 202, 20));
+            tbStockBottomZ = MakeWpTb("0", 105, 199, 44, "stockZBot");
+            gbWorkpiece.Controls.Add(tbStockBottomZ);
+            gbWorkpiece.Controls.Add(MakeLbl("X±:", 156, 202, 24));
+            tbStockSideX = MakeWpTb("0", 181, 199, 44, "stockSideX");
+            gbWorkpiece.Controls.Add(tbStockSideX);
+            gbWorkpiece.Controls.Add(MakeLbl("Y±:", 232, 202, 24));
+            tbStockSideY = MakeWpTb("0", 257, 199, 44, "stockSideY");
+            gbWorkpiece.Controls.Add(tbStockSideY);
+
+            Button btnWpDro = MakeWpSmallBtn("Взять DRO", 10, 228, 98, Color.FromArgb(46, 72, 112));
             btnWpDro.Click += delegate {
                 double dx, dy, dz;
                 if (main.TryGetLiveDro(out dx, out dy, out dz))
@@ -1413,7 +1505,7 @@ namespace NcStudioProbeGen
             };
             gbWorkpiece.Controls.Add(btnWpDro);
 
-            Button btnWpCorners = MakeWpSmallBtn("По углам", 112, 186, 98, Color.FromArgb(35, 96, 118));
+            Button btnWpCorners = MakeWpSmallBtn("По углам", 112, 228, 98, Color.FromArgb(35, 96, 118));
             btnWpCorners.Click += delegate {
                 bool isInt; List<ScanPoint> cPts; MeasuredFeature feat;
                 if (!ScanForm.ShowCornersDialog(this, main, false, "Применить к заготовке", out isInt, out cPts, out feat)) return;
@@ -1432,7 +1524,7 @@ namespace NcStudioProbeGen
             };
             gbWorkpiece.Controls.Add(btnWpCorners);
 
-            Button btnWpProbe = MakeWpSmallBtn("Обмер КИМ", 214, 186, 102, Color.FromArgb(35, 118, 72));
+            Button btnWpProbe = MakeWpSmallBtn("Обмер КИМ", 214, 228, 102, Color.FromArgb(35, 118, 72));
             btnWpProbe.Click += delegate { SwitchSubMode(false); };
             gbWorkpiece.Controls.Add(btnWpProbe);
 
@@ -1440,7 +1532,7 @@ namespace NcStudioProbeGen
             chkMachLimits = new CheckBox();
             chkMachLimits.Text = "Поле станка (мм):";
             chkMachLimits.Checked = true;
-            chkMachLimits.Location = new Point(10, 222);
+            chkMachLimits.Location = new Point(10, 260);
             chkMachLimits.Size = new Size(134, 22);
             chkMachLimits.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
             chkMachLimits.ForeColor = Color.FromArgb(255, 215, 130);
@@ -1449,19 +1541,19 @@ namespace NcStudioProbeGen
             };
             gbWorkpiece.Controls.Add(chkMachLimits);
 
-            gbWorkpiece.Controls.Add(MakeLbl("X:", 10, 249, 18));
-            tbMachX = MakeWpTb("300", 28, 246, 68, "machX");
+            gbWorkpiece.Controls.Add(MakeLbl("X:", 10, 287, 18));
+            tbMachX = MakeWpTb("300", 28, 284, 68, "machX");
             gbWorkpiece.Controls.Add(tbMachX);
-            gbWorkpiece.Controls.Add(MakeLbl("Y:", 108, 249, 18));
-            tbMachY = MakeWpTb("400", 126, 246, 68, "machY");
+            gbWorkpiece.Controls.Add(MakeLbl("Y:", 108, 287, 18));
+            tbMachY = MakeWpTb("400", 126, 284, 68, "machY");
             gbWorkpiece.Controls.Add(tbMachY);
-            gbWorkpiece.Controls.Add(MakeLbl("Z:", 206, 249, 18));
-            tbMachZ = MakeWpTb("100", 224, 246, 68, "machZ");
+            gbWorkpiece.Controls.Add(MakeLbl("Z:", 206, 287, 18));
+            tbMachZ = MakeWpTb("100", 224, 284, 68, "machZ");
             gbWorkpiece.Controls.Add(tbMachZ);
 
             Label lHelp = new Label();
             lHelp.Text = "Совет: кликните по операции в дереве слева\r\nили прямо по элементу на 2D-чертеже,\r\nчтобы редактировать её параметры здесь.";
-            lHelp.Location = new Point(10, 282);
+            lHelp.Location = new Point(10, 316);
             lHelp.Size = new Size(306, 52);
             lHelp.ForeColor = Color.FromArgb(148, 170, 200);
             lHelp.Font = new Font("Segoe UI", 8.0F);
@@ -1578,6 +1670,10 @@ namespace NcStudioProbeGen
                 if (tbWpThick != null) tbWpThick.Text = wp.Thickness.ToString("0.###", CultureInfo.InvariantCulture);
                 if (tbWpAngle != null) tbWpAngle.Text = wp.AngleDeg.ToString("0.00", CultureInfo.InvariantCulture);
                 if (chkWpRot != null) chkWpRot.Checked = wp.ApplyRotation;
+                if (tbStockTopZ != null) tbStockTopZ.Text = wp.StockTopZ.ToString("0.###", CultureInfo.InvariantCulture);
+                if (tbStockBottomZ != null) tbStockBottomZ.Text = wp.StockBottomZ.ToString("0.###", CultureInfo.InvariantCulture);
+                if (tbStockSideX != null) tbStockSideX.Text = wp.StockSideX.ToString("0.###", CultureInfo.InvariantCulture);
+                if (tbStockSideY != null) tbStockSideY.Text = wp.StockSideY.ToString("0.###", CultureInfo.InvariantCulture);
                 if (chkMachLimits != null) chkMachLimits.Checked = wp.EnableMachineLimits;
                 if (tbMachX != null) tbMachX.Text = wp.MachineMaxX.ToString("0.#", CultureInfo.InvariantCulture);
                 if (tbMachY != null) tbMachY.Text = wp.MachineMaxY.ToString("0.#", CultureInfo.InvariantCulture);
@@ -1611,6 +1707,10 @@ namespace NcStudioProbeGen
             wp.Thickness = Math.Max(0.1, ParseD(tbWpThick, wp.Thickness));
             wp.AngleDeg = ParseD(tbWpAngle, wp.AngleDeg);
             if (chkWpRot != null) wp.ApplyRotation = chkWpRot.Checked;
+            wp.StockTopZ = Math.Max(0.0, ParseD(tbStockTopZ, wp.StockTopZ));
+            wp.StockBottomZ = Math.Max(0.0, ParseD(tbStockBottomZ, wp.StockBottomZ));
+            wp.StockSideX = Math.Max(0.0, ParseD(tbStockSideX, wp.StockSideX));
+            wp.StockSideY = Math.Max(0.0, ParseD(tbStockSideY, wp.StockSideY));
             if (chkMachLimits != null) wp.EnableMachineLimits = chkMachLimits.Checked;
             wp.MachineMaxX = Math.Max(10.0, ParseD(tbMachX, wp.MachineMaxX));
             wp.MachineMaxY = Math.Max(10.0, ParseD(tbMachY, wp.MachineMaxY));
@@ -1623,6 +1723,33 @@ namespace NcStudioProbeGen
             }
         }
 
+        private string FormatOpListItem(int index, CamOperation op)
+        {
+            string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
+            string tpBadge = op.ShowToolpath ? "" : "[—] ";
+            return tpBadge + (index + 1) + ". " + op.DisplayTitle() + tBadge;
+        }
+
+        private void ToggleSelectedOpToolpath()
+        {
+            if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
+            CamOperation op = project.Operations[selectedOpIndex];
+            op.ShowToolpath = !op.ShowToolpath;
+            UpdateSelectedOpListTitle();
+            if (pnlCanvas != null) pnlCanvas.Invalidate();
+            if (lblProjectStatus != null)
+                lblProjectStatus.Text = op.ShowToolpath
+                    ? ("Траектория показана: " + op.DisplayTitle())
+                    : ("Траектория скрыта: " + op.DisplayTitle());
+        }
+
+        private bool IsSegToolpathVisible(ToolpathSeg s)
+        {
+            if (s.OpId <= 0) return true;
+            CamOperation op = project.FindOperationById(s.OpId);
+            return (op == null || op.ShowToolpath);
+        }
+
         public void RefreshOpsList(int selectIdx)
         {
             if (lstProjectOps == null) return;
@@ -1633,8 +1760,7 @@ namespace NcStudioProbeGen
                 for (int i = 0; i < project.Operations.Count; i++)
                 {
                     CamOperation op = project.Operations[i];
-                    string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
-                    lstProjectOps.Items.Add((i + 1) + ". " + op.DisplayTitle() + tBadge, op.Enabled);
+                    lstProjectOps.Items.Add(FormatOpListItem(i, op), op.Enabled);
                 }
                 if (selectIdx >= 0 && selectIdx < lstProjectOps.Items.Count)
                 {
@@ -1654,8 +1780,7 @@ namespace NcStudioProbeGen
             try
             {
                 CamOperation op = project.Operations[selectedOpIndex];
-                string tBadge = (op.ToolNumber > 0) ? (" [T" + op.ToolNumber + "]") : "";
-                lstProjectOps.Items[selectedOpIndex] = (selectedOpIndex + 1) + ". " + op.DisplayTitle() + tBadge;
+                lstProjectOps.Items[selectedOpIndex] = FormatOpListItem(selectedOpIndex, op);
                 lstProjectOps.SetItemChecked(selectedOpIndex, op.Enabled);
             }
             finally { suppressOpList = false; }
@@ -2484,7 +2609,7 @@ namespace NcStudioProbeGen
                             for (int i = 0; i < segs.Count; i++)
                             {
                                 ToolpathSeg s = segs[i];
-                                if (s.Kind != want) continue;
+                                if (s.Kind != want || !IsSegToolpathVisible(s)) continue;
                                 g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(s.X2, s.Y2, s.Z2));
                             }
                         }
@@ -2588,6 +2713,30 @@ namespace NcStudioProbeGen
                     g.DrawEllipse(wpPen, (float)(ox + wp.BaseX * scale) - rr, (float)(oy - wp.BaseY * scale) - rr, rr * 2, rr * 2);
                 }
             }
+            // Raw stock allowance outline (amber dashed) when StockSideX/Y > 0
+            if (wp.StockSideX > 0.01 || wp.StockSideY > 0.01)
+            {
+                double rx0 = sx0 - wp.StockSideX, rx1 = sx1 + wp.StockSideX;
+                double ry0 = sy0 - wp.StockSideY, ry1 = sy1 + wp.StockSideY;
+                double[,] rawCorners = new double[,] { { rx0, ry0 }, { rx1, ry0 }, { rx1, ry1 }, { rx0, ry1 } };
+                PointF[] rawScr = new PointF[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    double rx, ry;
+                    CamProjectGenerator.RotateXY(rawCorners[i, 0], rawCorners[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
+                    rawScr[i] = new PointF((float)(ox + rx * scale), (float)(oy - ry * scale));
+                }
+                using (Pen rawPen = new Pen(Color.FromArgb(200, 230, 162, 60), 1.3F))
+                {
+                    rawPen.DashStyle = DashStyle.Dash;
+                    if (wp.Shape == 0) g.DrawPolygon(rawPen, rawScr);
+                    else
+                    {
+                        float rr = (float)((wp.WidthX * 0.5 + Math.Max(wp.StockSideX, wp.StockSideY)) * scale);
+                        g.DrawEllipse(rawPen, (float)(ox + wp.BaseX * scale) - rr, (float)(oy - wp.BaseY * scale) - rr, rr * 2, rr * 2);
+                    }
+                }
+            }
 
             // Clickable operation markers (hit-test boxes using effective center & feature size)
             for (int oi = 0; oi < project.Operations.Count; oi++)
@@ -2643,7 +2792,7 @@ namespace NcStudioProbeGen
                         for (int i = 0; i < segs.Count; i++)
                         {
                             ToolpathSeg s = segs[i];
-                            if (s.Kind != want) continue;
+                            if (s.Kind != want || !IsSegToolpathVisible(s)) continue;
                             g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
                                            (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
                         }

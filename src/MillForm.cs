@@ -459,8 +459,12 @@ namespace NcStudioProbeGen
         private Panel pnlToolRow;
         private ComboBox cbToolPreset;
         private Button[] anchorButtons = new Button[9];
+        private Button[] featureAnchorButtons = new Button[9];
         private int selectedAnchor = 4; // 0=TL,1=TC,2=TR,3=ML,4=MC(Center),5=MR,6=BL,7=BC,8=BR
+        private int selectedFeatureAnchor = 4; // 0..8 feature's own anchor
         private Label lblAnchorName;
+        private Label lblFeatureAnchorName;
+        private PartProject boundProject = null;
         private static readonly string[] AnchorLabels = new string[] {
             "Лев.верх", "Верх", "Прав.верх",
             "Лево", "Центр", "Право",
@@ -468,7 +472,7 @@ namespace NcStudioProbeGen
         };
 
         private Panel pnlLeft, pnlRightHost, pnlOpOffset;
-        private Panel pnlOpChamfer, pnlOpFace, pnlOpBore, pnlOpPocket, pnlOpGrid, pnlOpCircle, pnlOpSlot, pnlOpContour;
+        private Panel pnlOpChamfer, pnlOpFace, pnlOpBore, pnlOpPocket, pnlOpGrid, pnlOpCircle, pnlOpSlot, pnlOpContour, pnlOpBoss;
         private GroupBox gbSource, gbCommon;
         private Panel pnlAdvWrap, pnlAdvanced;
         private Button btnAdvToggle;
@@ -518,13 +522,17 @@ namespace NcStudioProbeGen
         private ToolTip millTip = new ToolTip();
 
         // Chamfer controls
-        private Label lblChDimX, lblChDimY, lblChEdgeDir, lblChScanInfo, lblChCalc, lblUseG02G03;
-        private TextBox tbChDimX, tbChDimY, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
+        private Label lblChGeomHdr, lblChParentOp, lblChDimX, lblChDimY, lblChCornerR, lblChSlotAngle, lblChEdgeDir, lblChScanInfo, lblChCalc, lblUseG02G03;
+        private Label lblChSizeHdr, lblChToolDHdr;
+        private ComboBox cbChParentOp;
+        private List<int> chParentOpIds = new List<int>();
+        private TextBox tbChDimX, tbChDimY, tbChCornerR, tbChSlotAngle, tbChSize, tbChToolD, tbChTipD, tbChExtraZ;
         private CheckBox chkChClosed, chkUseG02G03;
         private Button btnChReloadScan, btnRefreshCmmTargets;
         private CheckedListBox clbCmmTargets;
         private List<int> cmmTargetIds = new List<int>();
         private bool suppressCmmCheck = false;
+        private bool suppressParentOp = false;
 
         // FaceMill controls
         private TextBox tbFaceX, tbFaceY, tbFaceToolD, tbFaceStepPct, tbFaceTotalZ, tbFacePassZ, tbFaceOver, tbFaceOverY;
@@ -534,8 +542,8 @@ namespace NcStudioProbeGen
         private CheckBox chkBoreSpring;
 
         // RectPocket controls
-        private TextBox tbPocketX, tbPocketY, tbPocketDepth, tbPocketPassZ, tbPocketToolD, tbPocketStepPct, tbFinishAllowance;
-        private CheckBox chkPocketFinish;
+        private TextBox tbPocketX, tbPocketY, tbPocketDepth, tbPocketPassZ, tbPocketToolD, tbPocketStepPct, tbPocketCornerR, tbPrevToolD, tbFinishAllowance;
+        private CheckBox chkPocketFinish, chkRestMachining;
 
         // HoleGrid controls
         private TextBox tbGridHoleD, tbGridDepth, tbGridToolD, tbGridPitchOrPeck, tbGridStepX, tbGridStepY, tbGridCountX, tbGridCountY;
@@ -552,6 +560,14 @@ namespace NcStudioProbeGen
         private TextBox tbContourDepth, tbContourPassZ, tbContourToolD;
         private CheckBox chkContourClosed;
         private Label lblContourInfo;
+
+        // Boss controls
+        private ComboBox cbBossShape;
+        private Label lblBossX, lblBossY, lblBossCornerR, lblBossD, lblBossSlotLen, lblBossSlotWidth, lblBossSlotAngle;
+        private Label lblBossDepth, lblBossPassZ, lblBossToolD, lblBossStepPct, lblBossClearMargin, lblBossFinishAllow;
+        private TextBox tbBossX, tbBossY, tbBossCornerR, tbBossD, tbBossSlotLen, tbBossSlotWidth, tbBossSlotAngle;
+        private TextBox tbBossDepth, tbBossPassZ, tbBossToolD, tbBossStepPct, tbBossClearMargin, tbBossFinishAllow;
+        private CheckBox chkBossFinish;
 
         // Common & Advanced controls
         private TextBox tbFeedEntry, tbLeadSize, tbRampDeg, tbOverlap;
@@ -715,6 +731,9 @@ namespace NcStudioProbeGen
                 if (tbSlotStepPct != null) tbSlotStepPct.Text = sStep;
                 if (tbContourToolD != null) tbContourToolD.Text = sd;
                 if (tbContourPassZ != null) tbContourPassZ.Text = sAp;
+                if (tbBossToolD != null) tbBossToolD.Text = sd;
+                if (tbBossPassZ != null) tbBossPassZ.Text = sAp;
+                if (tbBossStepPct != null) tbBossStepPct.Text = sStep;
             }
             finally { suppressMillRegen = oldSup; }
             RegenerateMillCode();
@@ -739,10 +758,92 @@ namespace NcStudioProbeGen
                 anchorButtons[i].FlatAppearance.BorderColor = active ? Color.FromArgb(135, 205, 255) : Color.FromArgb(72, 84, 106);
             }
             if (lblAnchorName != null)
-                lblAnchorName.Text = (selectedAnchor >= 0) ? ("Точка: " + AnchorLabels[selectedAnchor]) : "Точка: Своя";
+                lblAnchorName.Text = (selectedAnchor >= 0) ? ("Загот.: " + AnchorLabels[selectedAnchor]) : "Загот.: Своя";
             if (applyToOffset && selectedAnchor >= 0)
             {
                 ApplyAnchorPresetToOffset(selectedAnchor);
+            }
+        }
+
+        public void SetFeatureAnchor(int idx, bool regen)
+        {
+            if (idx < 0 || idx > 8) idx = 4;
+            selectedFeatureAnchor = idx;
+            if (boundOperation != null) boundOperation.FeatureAnchor = selectedFeatureAnchor;
+            for (int i = 0; i < 9; i++)
+            {
+                if (featureAnchorButtons[i] == null) continue;
+                bool active = (i == selectedFeatureAnchor);
+                featureAnchorButtons[i].BackColor = active ? Color.FromArgb(204, 140, 32) : Color.FromArgb(46, 54, 70);
+                featureAnchorButtons[i].FlatAppearance.BorderColor = active ? Color.FromArgb(255, 220, 120) : Color.FromArgb(72, 84, 106);
+            }
+            if (lblFeatureAnchorName != null)
+                lblFeatureAnchorName.Text = "Деталь: " + AnchorLabels[selectedFeatureAnchor];
+            if (regen && !suppressMillRegen)
+            {
+                SyncAnchorHighlightFromOffsets();
+                RegenerateMillCode();
+            }
+        }
+
+        private void GetCurrentFeatureSpan(out double spanX, out double spanY)
+        {
+            spanX = 0.0;
+            spanY = 0.0;
+            if (boundOperation != null)
+            {
+                SyncControlsToModel();
+                boundOperation.GetFeatureSize(out spanX, out spanY);
+                return;
+            }
+            int op = (cbOp != null) ? cbOp.SelectedIndex : 0;
+            if (op == 0)
+            {
+                int g = (cbChGeom != null) ? cbChGeom.SelectedIndex : 0;
+                if (g == 0 || g == 1) { spanX = ParseM(tbChDimX, 0.0); spanY = ParseM(tbChDimY, 0.0); }
+                else if (g == 2 || g == 3) { spanX = spanY = ParseM(tbChDimX, 0.0); }
+                else if (g == 7 || g == 8)
+                {
+                    double len = ParseM(tbChDimX, 0.0), w = ParseM(tbChDimY, 0.0);
+                    double rad = ParseM(tbChSlotAngle, 0.0) * Math.PI / 180.0;
+                    double c = Math.Abs(Math.Cos(rad)), s = Math.Abs(Math.Sin(rad));
+                    spanX = (len - w) * c + w;
+                    spanY = (len - w) * s + w;
+                }
+            }
+            else if (op == 1) { spanX = ParseM(tbFaceX, 0.0); spanY = ParseM(tbFaceY, 0.0); }
+            else if (op == 2) { spanX = spanY = ParseM(tbBoreHoleD, 0.0); }
+            else if (op == 3) { spanX = ParseM(tbPocketX, 0.0); spanY = ParseM(tbPocketY, 0.0); }
+            else if (op == 4)
+            {
+                int nx = Math.Max(1, (int)Math.Round(ParseM(tbGridCountX, 1.0)));
+                int ny = Math.Max(1, (int)Math.Round(ParseM(tbGridCountY, 1.0)));
+                double hd = ParseM(tbGridHoleD, 0.0);
+                spanX = (nx - 1) * ParseM(tbGridStepX, 0.0) + hd;
+                spanY = (ny - 1) * ParseM(tbGridStepY, 0.0) + hd;
+            }
+            else if (op == 5) { spanX = spanY = ParseM(tbCirclePcd, 0.0) + ParseM(tbCircleHoleD, 0.0); }
+            else if (op == 6)
+            {
+                double len = ParseM(tbSlotLen, 0.0), w = ParseM(tbSlotWidth, 0.0);
+                double rad = ParseM(tbSlotAngle, 0.0) * Math.PI / 180.0;
+                double c = Math.Abs(Math.Cos(rad)), s = Math.Abs(Math.Sin(rad));
+                spanX = (len - w) * c + w;
+                spanY = (len - w) * s + w;
+            }
+            else if (op == 8)
+            {
+                int bs = (cbBossShape != null) ? cbBossShape.SelectedIndex : 0;
+                if (bs == 1) { spanX = spanY = ParseM(tbBossD, 0.0); }
+                else if (bs == 2)
+                {
+                    double len = ParseM(tbBossSlotLen, 0.0), w = ParseM(tbBossSlotWidth, 0.0);
+                    double rad = ParseM(tbBossSlotAngle, 0.0) * Math.PI / 180.0;
+                    double c = Math.Abs(Math.Cos(rad)), s = Math.Abs(Math.Sin(rad));
+                    spanX = (len - w) * c + w;
+                    spanY = (len - w) * s + w;
+                }
+                else { spanX = ParseM(tbBossX, 0.0); spanY = ParseM(tbBossY, 0.0); }
             }
         }
 
@@ -759,43 +860,9 @@ namespace NcStudioProbeGen
             int row = anchorIdx / 3; // 0=T, 1=M, 2=B
             tx = (col == 0) ? x0 : (col == 1 ? (x0 + x1) * 0.5 : x1);
             ty = (row == 0) ? y1 : (row == 1 ? (y0 + y1) * 0.5 : y0);
-
-            double opSpanX = 0.0, opSpanY = 0.0;
-            bool opUsesCorner = (cbLocalOrigin != null && cbLocalOrigin.Visible && cbLocalOrigin.SelectedIndex == 1);
-            int op = (cbOp != null) ? cbOp.SelectedIndex : 0;
-            if (op == 4)
-            {
-                int nx = Math.Max(1, (int)Math.Round(ParseM(tbGridCountX, 1.0)));
-                int ny = Math.Max(1, (int)Math.Round(ParseM(tbGridCountY, 1.0)));
-                opSpanX = (nx - 1) * ParseM(tbGridStepX, 0.0);
-                opSpanY = (ny - 1) * ParseM(tbGridStepY, 0.0);
-                opUsesCorner = true;
-            }
-            else if (opUsesCorner)
-            {
-                if (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1))
-                {
-                    opSpanX = ParseM(tbChDimX, 0.0);
-                    opSpanY = ParseM(tbChDimY, 0.0);
-                }
-                else if (op == 1) { opSpanX = ParseM(tbFaceX, 0.0); opSpanY = ParseM(tbFaceY, 0.0); }
-                else if (op == 3) { opSpanX = ParseM(tbPocketX, 0.0); opSpanY = ParseM(tbPocketY, 0.0); }
-                else if (op == 6)
-                {
-                    double len = ParseM(tbSlotLen, 0.0);
-                    double ang = ParseM(tbSlotAngle, 0.0) * Math.PI / 180.0;
-                    opSpanX = len * Math.Cos(ang);
-                    opSpanY = len * Math.Sin(ang);
-                }
-            }
-
-            if (opUsesCorner)
-            {
-                if (col == 1) tx -= opSpanX * 0.5;
-                else if (col == 2) tx -= opSpanX;
-                if (row == 1) ty -= opSpanY * 0.5;
-                else if (row == 0) ty -= opSpanY;
-            }
+            // Because PartProject computes cx = OffsetX - fCol*sizeX/2, cy = OffsetY - fRow*sizeY/2,
+            // placing (OffsetX, OffsetY) directly at the workpiece anchor (tx, ty) aligns
+            // the feature's chosen FeatureAnchor point exactly onto the workpiece anchor point!
         }
 
         public void SyncAnchorHighlightFromOffsets()
@@ -839,49 +906,12 @@ namespace NcStudioProbeGen
             double wpCx = (wp.Shape == 1 || wp.OriginMode == 0) ? 0.0 : (wp.WidthX * 0.5);
             double wpCy = (wp.Shape == 1 || wp.OriginMode == 0) ? 0.0 : (wp.LengthY * 0.5);
 
-            double opSpanX = 0.0;
-            double opSpanY = 0.0;
-            bool opUsesCornerOrigin = (cbLocalOrigin != null && cbLocalOrigin.Visible && cbLocalOrigin.SelectedIndex == 1);
-            int op = (cbOp != null) ? cbOp.SelectedIndex : 0;
-
-            if (op == 4) // HoleGrid: anchor is usually first hole, so center whole grid span!
-            {
-                int nx = Math.Max(1, (int)Math.Round(ParseM(tbGridCountX, 1.0)));
-                int ny = Math.Max(1, (int)Math.Round(ParseM(tbGridCountY, 1.0)));
-                double sx = ParseM(tbGridStepX, 0.0);
-                double sy = ParseM(tbGridStepY, 0.0);
-                opSpanX = (nx - 1) * sx;
-                opSpanY = (ny - 1) * sy;
-                opUsesCornerOrigin = true;
-            }
-            else if (opUsesCornerOrigin)
-            {
-                if (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1))
-                {
-                    opSpanX = ParseM(tbChDimX, 0.0);
-                    opSpanY = ParseM(tbChDimY, 0.0);
-                }
-                else if (op == 1)
-                {
-                    opSpanX = ParseM(tbFaceX, 0.0);
-                    opSpanY = ParseM(tbFaceY, 0.0);
-                }
-                else if (op == 3)
-                {
-                    opSpanX = ParseM(tbPocketX, 0.0);
-                    opSpanY = ParseM(tbPocketY, 0.0);
-                }
-                else if (op == 6)
-                {
-                    double len = ParseM(tbSlotLen, 0.0);
-                    double ang = ParseM(tbSlotAngle, 0.0) * Math.PI / 180.0;
-                    opSpanX = len * Math.Cos(ang);
-                    opSpanY = len * Math.Sin(ang);
-                }
-            }
-
-            double targetX = wpCx - (opUsesCornerOrigin ? opSpanX * 0.5 : 0.0);
-            double targetY = wpCy - (opUsesCornerOrigin ? opSpanY * 0.5 : 0.0);
+            double spanX, spanY;
+            GetCurrentFeatureSpan(out spanX, out spanY);
+            int fCol = (selectedFeatureAnchor % 3) - 1;
+            int fRow = 1 - (selectedFeatureAnchor / 3);
+            double targetX = wpCx + fCol * spanX * 0.5;
+            double targetY = wpCy + fRow * spanY * 0.5;
 
             suppressMillRegen = true;
             if (centerX && tbOpOffsetX != null) tbOpOffsetX.Text = targetX.ToString("0.###", CultureInfo.InvariantCulture);
@@ -927,6 +957,7 @@ namespace NcStudioProbeGen
                 if (cbOp != null) cbOp.SelectedIndex = KindToComboIdx(op.Kind);
                 if (tbOpOffsetX != null) tbOpOffsetX.Text = op.OffsetX.ToString("0.###", CultureInfo.InvariantCulture);
                 if (tbOpOffsetY != null) tbOpOffsetY.Text = op.OffsetY.ToString("0.###", CultureInfo.InvariantCulture);
+                SetFeatureAnchor(op.FeatureAnchor, false);
                 if (cbLocalOrigin != null) cbLocalOrigin.SelectedIndex = (op.OriginMode == 1) ? 1 : 0;
 
                 // Common & Advanced
@@ -949,10 +980,21 @@ namespace NcStudioProbeGen
                 // Kind-specific
                 if (op.Kind == CamOpKind.Chamfer45)
                 {
-                    if (cbChGeom != null) cbChGeom.SelectedIndex = Math.Max(0, Math.Min(6, op.ChamferGeom));
+                    if (cbChGeom != null) cbChGeom.SelectedIndex = Math.Max(0, Math.Min(8, op.ChamferGeom));
                     if (cbChEdgeDir != null) cbChEdgeDir.SelectedIndex = Math.Max(0, Math.Min(3, op.ChamferEdgeDir));
-                    if (tbChDimX != null) tbChDimX.Text = FmtM(op.WidthX);
-                    if (tbChDimY != null) tbChDimY.Text = FmtM(op.WidthY);
+                    if (op.ChamferGeom == 7 || op.ChamferGeom == 8)
+                    {
+                        if (tbChDimX != null) tbChDimX.Text = FmtM(op.SlotLength);
+                        if (tbChDimY != null) tbChDimY.Text = FmtM(op.SlotWidth);
+                        if (tbChSlotAngle != null) tbChSlotAngle.Text = FmtM(op.SlotAngleDeg);
+                    }
+                    else
+                    {
+                        double chDx = ((op.ChamferGeom == 2 || op.ChamferGeom == 3) && op.WidthX <= 0.05 && op.HoleD > 0.05) ? op.HoleD : op.WidthX;
+                        if (tbChDimX != null) tbChDimX.Text = FmtM(chDx);
+                        if (tbChDimY != null) tbChDimY.Text = FmtM(op.WidthY);
+                    }
+                    if (tbChCornerR != null) tbChCornerR.Text = FmtM(op.CornerRadius);
                     if (tbChSize != null) tbChSize.Text = FmtM(op.ChamferSize);
                     if (tbChToolD != null) tbChToolD.Text = FmtM(op.ToolD);
                     if (tbChTipD != null) tbChTipD.Text = FmtM(op.ChamferTipD);
@@ -960,6 +1002,7 @@ namespace NcStudioProbeGen
                     if (chkChClosed != null) chkChClosed.Checked = op.ChamferScanClosed;
                     if (cbChScanSide != null) cbChScanSide.SelectedIndex = Math.Max(0, Math.Min(2, op.ChamferScanSide));
                     selectedContourFeatureId = op.SelectedContourFeatureId;
+                    RefreshParentOpsList(boundProject);
                     if (op.ChamferGeom == 6 && clbCmmTargets != null)
                     {
                         RefreshCmmTargetsList(false);
@@ -997,6 +1040,13 @@ namespace NcStudioProbeGen
                     if (tbPocketPassZ != null) tbPocketPassZ.Text = FmtM(op.PassZ);
                     if (tbPocketToolD != null) tbPocketToolD.Text = FmtM(op.ToolD);
                     if (tbPocketStepPct != null) tbPocketStepPct.Text = FmtM(op.StepPct);
+                    if (tbPocketCornerR != null) tbPocketCornerR.Text = FmtM(op.CornerRadius);
+                    if (chkRestMachining != null) chkRestMachining.Checked = op.RestMachining;
+                    if (tbPrevToolD != null)
+                    {
+                        tbPrevToolD.Text = FmtM(op.PrevToolD);
+                        tbPrevToolD.Enabled = op.RestMachining;
+                    }
                     if (chkPocketFinish != null) chkPocketFinish.Checked = op.FinishWall;
                 }
                 else if (op.Kind == CamOpKind.HoleGrid)
@@ -1044,6 +1094,28 @@ namespace NcStudioProbeGen
                     if (chkContourClosed != null) chkContourClosed.Checked = (op.Contour != null) ? op.Contour.Closed : true;
                     UpdateContourInfoLabel(op);
                 }
+                else if (op.Kind == CamOpKind.Boss)
+                {
+                    if (cbBossShape != null) cbBossShape.SelectedIndex = Math.Max(0, Math.Min(2, op.BossShape));
+                    if (tbBossX != null) tbBossX.Text = FmtM(op.WidthX);
+                    if (tbBossY != null) tbBossY.Text = FmtM(op.WidthY);
+                    if (tbBossCornerR != null) tbBossCornerR.Text = FmtM(op.CornerRadius);
+                    if (tbBossD != null) tbBossD.Text = FmtM(op.HoleD);
+                    if (tbBossSlotLen != null) tbBossSlotLen.Text = FmtM(op.SlotLength);
+                    if (tbBossSlotWidth != null) tbBossSlotWidth.Text = FmtM(op.SlotWidth);
+                    if (tbBossSlotAngle != null) tbBossSlotAngle.Text = FmtM(op.SlotAngleDeg);
+                    if (tbBossDepth != null) tbBossDepth.Text = FmtM(op.Depth);
+                    if (tbBossPassZ != null) tbBossPassZ.Text = FmtM(op.PassZ);
+                    if (tbBossToolD != null) tbBossToolD.Text = FmtM(op.ToolD);
+                    if (tbBossStepPct != null) tbBossStepPct.Text = FmtM(op.StepPct);
+                    if (tbBossClearMargin != null) tbBossClearMargin.Text = FmtM(op.BossClearMargin);
+                    if (chkBossFinish != null) chkBossFinish.Checked = op.FinishWall;
+                    if (tbBossFinishAllow != null)
+                    {
+                        tbBossFinishAllow.Text = FmtM(op.FinishAllowance);
+                        tbBossFinishAllow.Enabled = op.FinishWall;
+                    }
+                }
             }
             finally { suppressMillRegen = false; }
             if (pnlLeft != null) pnlLeft.AutoScrollPosition = new Point(0, 0);
@@ -1062,6 +1134,7 @@ namespace NcStudioProbeGen
             if (k == CamOpKind.HoleCircle) return 5;
             if (k == CamOpKind.Slot) return 6;
             if (k == CamOpKind.Contour) return 7;
+            if (k == CamOpKind.Boss) return 8;
             return 0;
         }
 
@@ -1075,6 +1148,7 @@ namespace NcStudioProbeGen
             if (idx == 5) return CamOpKind.HoleCircle;
             if (idx == 6) return CamOpKind.Slot;
             if (idx == 7) return CamOpKind.Contour;
+            if (idx == 8) return CamOpKind.Boss;
             return CamOpKind.Chamfer45;
         }
 
@@ -1103,6 +1177,7 @@ namespace NcStudioProbeGen
                 op.OffsetX = ParseM(tbOpOffsetX, 0.0);
                 op.OffsetY = ParseM(tbOpOffsetY, 0.0);
             }
+            op.FeatureAnchor = Math.Max(0, Math.Min(8, selectedFeatureAnchor));
             if (cbLocalOrigin != null) op.OriginMode = (cbLocalOrigin.SelectedIndex == 1) ? 1 : 0;
 
             op.SpindleRpm = (int)Math.Round(ParseM(tbSpindle, 12000));
@@ -1123,10 +1198,23 @@ namespace NcStudioProbeGen
 
             if (kind == CamOpKind.Chamfer45)
             {
+                if (cbChParentOp != null && cbChParentOp.SelectedIndex >= 0 && cbChParentOp.SelectedIndex < chParentOpIds.Count)
+                    op.ParentOpId = chParentOpIds[cbChParentOp.SelectedIndex];
                 if (cbChGeom != null) op.ChamferGeom = cbChGeom.SelectedIndex;
                 if (cbChEdgeDir != null) op.ChamferEdgeDir = cbChEdgeDir.SelectedIndex;
-                op.WidthX = Math.Max(0.5, ParseM(tbChDimX, 100.0));
-                op.WidthY = Math.Max(0.5, ParseM(tbChDimY, 60.0));
+                if (op.ChamferGeom == 7 || op.ChamferGeom == 8)
+                {
+                    op.SlotLength = Math.Max(0.5, ParseM(tbChDimX, 40.0));
+                    op.SlotWidth = Math.Max(0.5, ParseM(tbChDimY, 10.0));
+                    if (tbChSlotAngle != null) op.SlotAngleDeg = ParseM(tbChSlotAngle, 0.0);
+                }
+                else
+                {
+                    op.WidthX = Math.Max(0.5, ParseM(tbChDimX, 100.0));
+                    op.WidthY = Math.Max(0.5, ParseM(tbChDimY, 60.0));
+                    if (op.ChamferGeom == 2 || op.ChamferGeom == 3) op.HoleD = op.WidthX;
+                }
+                if (tbChCornerR != null) op.CornerRadius = Math.Max(0.0, ParseM(tbChCornerR, 0.0));
                 op.ChamferSize = Math.Max(0.05, ParseM(tbChSize, 1.0));
                 op.ToolD = Math.Max(0.5, ParseM(tbChToolD, 6.0));
                 op.ChamferTipD = Math.Max(0.0, ParseM(tbChTipD, 0.5));
@@ -1173,6 +1261,9 @@ namespace NcStudioProbeGen
                 op.PassZ = Math.Max(0.05, ParseM(tbPocketPassZ, 1.0));
                 op.ToolD = Math.Max(0.5, ParseM(tbPocketToolD, 6.0));
                 op.StepPct = Math.Max(10.0, Math.Min(95.0, ParseM(tbPocketStepPct, 60.0)));
+                if (tbPocketCornerR != null) op.CornerRadius = Math.Max(0.0, ParseM(tbPocketCornerR, 0.0));
+                if (chkRestMachining != null) op.RestMachining = chkRestMachining.Checked;
+                if (tbPrevToolD != null) op.PrevToolD = Math.Max(0.0, ParseM(tbPrevToolD, 0.0));
                 if (chkPocketFinish != null) op.FinishWall = chkPocketFinish.Checked;
             }
             else if (kind == CamOpKind.HoleGrid)
@@ -1222,6 +1313,24 @@ namespace NcStudioProbeGen
                 if (op.Contour == null) op.Contour = new ContourPath();
                 if (chkContourClosed != null) op.Contour.Closed = chkContourClosed.Checked;
                 UpdateContourInfoLabel(op);
+            }
+            else if (kind == CamOpKind.Boss)
+            {
+                if (cbBossShape != null) op.BossShape = Math.Max(0, Math.Min(2, cbBossShape.SelectedIndex));
+                op.WidthX = Math.Max(0.5, ParseM(tbBossX, 40.0));
+                op.WidthY = Math.Max(0.5, ParseM(tbBossY, 30.0));
+                if (tbBossCornerR != null) op.CornerRadius = Math.Max(0.0, ParseM(tbBossCornerR, 0.0));
+                if (tbBossD != null) op.HoleD = Math.Max(0.5, ParseM(tbBossD, 30.0));
+                if (tbBossSlotLen != null) op.SlotLength = Math.Max(0.5, ParseM(tbBossSlotLen, 40.0));
+                if (tbBossSlotWidth != null) op.SlotWidth = Math.Max(0.5, ParseM(tbBossSlotWidth, 16.0));
+                if (tbBossSlotAngle != null) op.SlotAngleDeg = ParseM(tbBossSlotAngle, 0.0);
+                op.Depth = Math.Max(0.1, ParseM(tbBossDepth, 5.0));
+                op.PassZ = Math.Max(0.05, ParseM(tbBossPassZ, 1.0));
+                op.ToolD = Math.Max(0.5, ParseM(tbBossToolD, 6.0));
+                op.StepPct = Math.Max(10.0, Math.Min(95.0, ParseM(tbBossStepPct, 60.0)));
+                if (tbBossClearMargin != null) op.BossClearMargin = Math.Max(0.0, ParseM(tbBossClearMargin, 0.0));
+                if (chkBossFinish != null) op.FinishWall = chkBossFinish.Checked;
+                if (tbBossFinishAllow != null) op.FinishAllowance = Math.Max(0.0, ParseM(tbBossFinishAllow, 0.15));
             }
         }
 
@@ -1753,7 +1862,8 @@ namespace NcStudioProbeGen
                 "5. Сетка отверстий (массив X×Y)",
                 "6. Отверстия по окружности (PCD)",
                 "7. Паз (прямой / под углом)",
-                "8. Произвольный контур / DXF"
+                "8. Произвольный контур / DXF",
+                "9. Бобышка / Экструд"
             });
             cbOp.SelectedIndex = 0;
             cbOp.SelectedIndexChanged += delegate {
@@ -1921,22 +2031,32 @@ namespace NcStudioProbeGen
             millTip.SetToolTip(btnOpenLib, "Открыть библиотеку фрез и свёрл");
             pnlToolRow.Controls.Add(btnOpenLib);
 
-            // === 2B. WORKPIECE-LOCAL OFFSET + 9-POINT ANCHOR MATRIX ===
+            // === 2B. WORKPIECE-LOCAL OFFSET + DUAL 9-POINT ANCHOR MATRICES ===
             pnlOpOffset = new Panel();
             pnlOpOffset.Location = new Point(10, 54);
-            pnlOpOffset.Size = new Size(306, 78);
+            pnlOpOffset.Size = new Size(306, 98);
             pnlOpOffset.BackColor = Color.FromArgb(35, 41, 52);
             pnlOpOffset.Visible = false;
             pnlLeft.Controls.Add(pnlOpOffset);
 
-            // 3x3 anchor matrix (ShopMill / Carbide Create style)
+            lblAnchorName = MakeLbl("Загот.: Центр", 6, 4, 146);
+            lblAnchorName.ForeColor = Color.FromArgb(145, 205, 255);
+            lblAnchorName.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            pnlOpOffset.Controls.Add(lblAnchorName);
+
+            lblFeatureAnchorName = MakeLbl("Деталь: Центр", 156, 4, 144);
+            lblFeatureAnchorName.ForeColor = Color.FromArgb(255, 209, 102);
+            lblFeatureAnchorName.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            pnlOpOffset.Controls.Add(lblFeatureAnchorName);
+
+            // Workpiece 3x3 anchor matrix (blue)
             for (int r = 0; r < 3; r++)
             {
                 for (int c = 0; c < 3; c++)
                 {
                     int aIdx = r * 3 + c;
                     Button ba = new Button();
-                    ba.Location = new Point(6 + c * 22, 6 + r * 22);
+                    ba.Location = new Point(6 + c * 22, 23 + r * 22);
                     ba.Size = new Size(20, 20);
                     ba.Text = (aIdx == 4) ? "●" : "";
                     ba.Font = new Font("Segoe UI", 6.5F);
@@ -1944,21 +2064,44 @@ namespace NcStudioProbeGen
                     ba.FlatStyle = FlatStyle.Flat;
                     ba.FlatAppearance.BorderSize = 1;
                     ba.Click += delegate { SetAnchor(aIdx, true); };
-                    millTip.SetToolTip(ba, "Привязать операцию: " + AnchorLabels[aIdx]);
+                    millTip.SetToolTip(ba, "Точка на заготовке: " + AnchorLabels[aIdx]);
                     anchorButtons[aIdx] = ba;
                     pnlOpOffset.Controls.Add(ba);
                 }
             }
-            lblAnchorName = MakeLbl("Точка: Центр", 78, 5, 116);
-            lblAnchorName.ForeColor = Color.FromArgb(145, 205, 255);
-            lblAnchorName.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
-            pnlOpOffset.Controls.Add(lblAnchorName);
 
-            pnlOpOffset.Controls.Add(MakeLbl("X:", 78, 25, 18));
-            tbOpOffsetX = MakeTb("0.0", 96, 23, 62);
+            Label lblAnchorLink = MakeLbl("←", 71, 46, 12);
+            lblAnchorLink.ForeColor = Color.FromArgb(150, 175, 205);
+            lblAnchorLink.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            lblAnchorLink.TextAlign = ContentAlignment.MiddleCenter;
+            pnlOpOffset.Controls.Add(lblAnchorLink);
+
+            // Feature 3x3 anchor matrix (amber)
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    int fIdx = r * 3 + c;
+                    Button bf = new Button();
+                    bf.Location = new Point(84 + c * 22, 23 + r * 22);
+                    bf.Size = new Size(20, 20);
+                    bf.Text = (fIdx == 4) ? "◆" : "";
+                    bf.Font = new Font("Segoe UI", 6.5F);
+                    bf.ForeColor = Color.White;
+                    bf.FlatStyle = FlatStyle.Flat;
+                    bf.FlatAppearance.BorderSize = 1;
+                    bf.Click += delegate { SetFeatureAnchor(fIdx, true); };
+                    millTip.SetToolTip(bf, "Якорь детали (операции): " + AnchorLabels[fIdx]);
+                    featureAnchorButtons[fIdx] = bf;
+                    pnlOpOffset.Controls.Add(bf);
+                }
+            }
+
+            pnlOpOffset.Controls.Add(MakeLbl("X:", 156, 25, 16));
+            tbOpOffsetX = MakeTb("0.0", 172, 23, 52);
             pnlOpOffset.Controls.Add(tbOpOffsetX);
-            pnlOpOffset.Controls.Add(MakeLbl("Y:", 164, 25, 18));
-            tbOpOffsetY = MakeTb("0.0", 182, 23, 62);
+            pnlOpOffset.Controls.Add(MakeLbl("Y:", 228, 25, 16));
+            tbOpOffsetY = MakeTb("0.0", 244, 23, 54);
             pnlOpOffset.Controls.Add(tbOpOffsetY);
             WireFocusParam(tbOpOffsetX, "offsetX");
             WireFocusParam(tbOpOffsetY, "offsetY");
@@ -1967,42 +2110,43 @@ namespace NcStudioProbeGen
 
             Button btnCenterXY = new Button();
             btnCenterXY.Text = "По центру";
-            btnCenterXY.Location = new Point(78, 49);
-            btnCenterXY.Size = new Size(88, 22);
+            btnCenterXY.Location = new Point(156, 48);
+            btnCenterXY.Size = new Size(142, 20);
             btnCenterXY.BackColor = Color.FromArgb(35, 96, 118);
             btnCenterXY.ForeColor = Color.White;
             btnCenterXY.FlatStyle = FlatStyle.Flat;
             btnCenterXY.FlatAppearance.BorderColor = Color.FromArgb(58, 130, 158);
-            btnCenterXY.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            btnCenterXY.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
             btnCenterXY.Click += delegate { CenterOperationOnWorkpiece(true, true); };
             millTip.SetToolTip(btnCenterXY, "Поставить операцию по центру заготовки.");
             pnlOpOffset.Controls.Add(btnCenterXY);
 
             Button btnCenterX = new Button();
             btnCenterX.Text = "Центр X";
-            btnCenterX.Location = new Point(170, 49);
-            btnCenterX.Size = new Size(64, 22);
+            btnCenterX.Location = new Point(156, 70);
+            btnCenterX.Size = new Size(69, 20);
             btnCenterX.BackColor = Color.FromArgb(46, 56, 74);
             btnCenterX.ForeColor = Color.White;
             btnCenterX.FlatStyle = FlatStyle.Flat;
             btnCenterX.FlatAppearance.BorderColor = Color.FromArgb(72, 86, 110);
-            btnCenterX.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            btnCenterX.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
             btnCenterX.Click += delegate { CenterOperationOnWorkpiece(true, false); };
             pnlOpOffset.Controls.Add(btnCenterX);
 
             Button btnCenterY = new Button();
             btnCenterY.Text = "Центр Y";
-            btnCenterY.Location = new Point(238, 49);
-            btnCenterY.Size = new Size(62, 22);
+            btnCenterY.Location = new Point(229, 70);
+            btnCenterY.Size = new Size(69, 20);
             btnCenterY.BackColor = Color.FromArgb(46, 56, 74);
             btnCenterY.ForeColor = Color.White;
             btnCenterY.FlatStyle = FlatStyle.Flat;
             btnCenterY.FlatAppearance.BorderColor = Color.FromArgb(72, 86, 110);
-            btnCenterY.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            btnCenterY.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
             btnCenterY.Click += delegate { CenterOperationOnWorkpiece(false, true); };
             pnlOpOffset.Controls.Add(btnCenterY);
 
             SetAnchor(4, false);
+            SetFeatureAnchor(4, false);
 
             // Unified Local Origin panel (placed inside active operation area or right before op fields)
             lblLocalOrigin = MakeLbl("Привязка X/Y:", 10, 54, 92);
@@ -2031,6 +2175,7 @@ namespace NcStudioProbeGen
             BuildOpHoleCirclePanel();
             BuildOpSlotPanel();
             BuildOpContourPanel();
+            BuildOpBossPanel();
 
             // === COMMON CUTTING PARAMETERS ===
             gbCommon = new GroupBox();
@@ -2134,7 +2279,7 @@ namespace NcStudioProbeGen
 
             chkPauseToolChange = new CheckBox();
             chkPauseToolChange.Text = "Пауза M00 при смене инстр.";
-            chkPauseToolChange.Checked = true;
+            chkPauseToolChange.Checked = false;
             chkPauseToolChange.Location = new Point(150, ay);
             chkPauseToolChange.Size = new Size(152, 22);
             chkPauseToolChange.Font = new Font("Segoe UI", 7.6F);
@@ -2196,14 +2341,37 @@ namespace NcStudioProbeGen
         {
             pnlOpChamfer = new Panel();
             pnlOpChamfer.Location = new Point(10, 200);
-            pnlOpChamfer.Size = new Size(306, 240);
+            pnlOpChamfer.Size = new Size(306, 286);
             pnlOpChamfer.BackColor = Color.FromArgb(44, 50, 64);
             pnlLeft.Controls.Add(pnlOpChamfer);
 
-            pnlOpChamfer.Controls.Add(MakeLbl("Геометрия фаски:", 8, 6, 280));
+            lblChParentOp = MakeLbl("Привязка к элементу:", 8, 4, 290);
+            lblChParentOp.ForeColor = Color.FromArgb(145, 205, 255);
+            pnlOpChamfer.Controls.Add(lblChParentOp);
+
+            cbChParentOp = new ComboBox();
+            cbChParentOp.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbChParentOp.Location = new Point(8, 21);
+            cbChParentOp.Size = new Size(290, 22);
+            cbChParentOp.BackColor = Color.FromArgb(22, 25, 32);
+            cbChParentOp.ForeColor = Color.White;
+            cbChParentOp.Items.AddRange(new object[] {
+                "Независимая",
+                "Заготовка (внешн. контур)"
+            });
+            chParentOpIds.Clear();
+            chParentOpIds.Add(-1);
+            chParentOpIds.Add(0);
+            cbChParentOp.SelectedIndex = 0;
+            cbChParentOp.SelectedIndexChanged += CbChParentOp_SelectedIndexChanged;
+            pnlOpChamfer.Controls.Add(cbChParentOp);
+
+            lblChGeomHdr = MakeLbl("Геометрия фаски:", 8, 47, 280);
+            pnlOpChamfer.Controls.Add(lblChGeomHdr);
+
             cbChGeom = new ComboBox();
             cbChGeom.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbChGeom.Location = new Point(8, 24);
+            cbChGeom.Location = new Point(8, 64);
             cbChGeom.Size = new Size(290, 22);
             cbChGeom.BackColor = Color.FromArgb(22, 25, 32);
             cbChGeom.ForeColor = Color.White;
@@ -2214,7 +2382,9 @@ namespace NcStudioProbeGen
                 "Бобышка круглая (наруж.)",
                 "Прямая кромка",
                 "Контур из «Обмера» (КИМ)",
-                "Из КИМ (выбор элементов)"
+                "Из КИМ (выбор элементов)",
+                "7: Паз (внутр.)",
+                "8: Паз (внешн.)"
             });
             cbChGeom.SelectedIndex = 0;
             cbChGeom.SelectedIndexChanged += delegate {
@@ -2227,10 +2397,10 @@ namespace NcStudioProbeGen
             };
             pnlOpChamfer.Controls.Add(cbChGeom);
 
-            lblChEdgeDir = MakeLbl("Направление кромки от X/Y:", 8, 50, 280);
+            lblChEdgeDir = MakeLbl("Направление кромки от X/Y:", 8, 92, 280);
             cbChEdgeDir = new ComboBox();
             cbChEdgeDir.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbChEdgeDir.Location = new Point(8, 68);
+            cbChEdgeDir.Location = new Point(8, 109);
             cbChEdgeDir.Size = new Size(290, 22);
             cbChEdgeDir.BackColor = Color.FromArgb(22, 25, 32);
             cbChEdgeDir.ForeColor = Color.White;
@@ -2248,14 +2418,14 @@ namespace NcStudioProbeGen
             chkChClosed = new CheckBox();
             chkChClosed.Text = "Замкнуть контур";
             chkChClosed.Checked = true;
-            chkChClosed.Location = new Point(8, 50);
+            chkChClosed.Location = new Point(8, 92);
             chkChClosed.Size = new Size(134, 22);
             chkChClosed.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
             pnlOpChamfer.Controls.Add(chkChClosed);
 
             cbChScanSide = new ComboBox();
             cbChScanSide.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbChScanSide.Location = new Point(146, 50);
+            cbChScanSide.Location = new Point(146, 92);
             cbChScanSide.Size = new Size(152, 22);
             cbChScanSide.BackColor = Color.FromArgb(22, 25, 32);
             cbChScanSide.ForeColor = Color.White;
@@ -2266,7 +2436,7 @@ namespace NcStudioProbeGen
 
             btnChReloadScan = new Button();
             btnChReloadScan.Text = "Обновить точки контура из Обмера";
-            btnChReloadScan.Location = new Point(8, 78);
+            btnChReloadScan.Location = new Point(8, 118);
             btnChReloadScan.Size = new Size(290, 24);
             btnChReloadScan.BackColor = Color.FromArgb(46, 98, 72);
             btnChReloadScan.ForeColor = Color.White;
@@ -2274,12 +2444,12 @@ namespace NcStudioProbeGen
             btnChReloadScan.Click += delegate { RegenerateMillCode(); };
             pnlOpChamfer.Controls.Add(btnChReloadScan);
 
-            lblChScanInfo = MakeLbl("Точек из обмера: 0", 8, 106, 290);
+            lblChScanInfo = MakeLbl("Точек из обмера: 0", 8, 146, 290);
             lblChScanInfo.ForeColor = Color.FromArgb(255, 215, 130);
             pnlOpChamfer.Controls.Add(lblChScanInfo);
 
             clbCmmTargets = new CheckedListBox();
-            clbCmmTargets.Location = new Point(8, 50);
+            clbCmmTargets.Location = new Point(8, 92);
             clbCmmTargets.Size = new Size(290, 90);
             clbCmmTargets.CheckOnClick = true;
             clbCmmTargets.BackColor = Color.FromArgb(22, 25, 32);
@@ -2295,7 +2465,7 @@ namespace NcStudioProbeGen
 
             btnRefreshCmmTargets = new Button();
             btnRefreshCmmTargets.Text = "Обновить список элементов из КИМ";
-            btnRefreshCmmTargets.Location = new Point(8, 144);
+            btnRefreshCmmTargets.Location = new Point(8, 186);
             btnRefreshCmmTargets.Size = new Size(290, 22);
             btnRefreshCmmTargets.BackColor = Color.FromArgb(46, 98, 72);
             btnRefreshCmmTargets.ForeColor = Color.White;
@@ -2305,16 +2475,31 @@ namespace NcStudioProbeGen
             btnRefreshCmmTargets.Click += delegate { RefreshCmmTargetsList(true); RegenerateMillCode(); };
             pnlOpChamfer.Controls.Add(btnRefreshCmmTargets);
 
-            lblChDimX = MakeLbl("Размер X (мм):", 8, 52, 140);
-            tbChDimX = MakeTb("100.0", 8, 69, 138);
-            lblChDimY = MakeLbl("Размер Y (мм):", 156, 52, 142);
-            tbChDimY = MakeTb("60.0", 156, 69, 142);
+            lblChDimX = MakeLbl("Размер X (мм):", 8, 92, 140);
+            tbChDimX = MakeTb("100.0", 8, 109, 138);
+            lblChDimY = MakeLbl("Размер Y (мм):", 156, 92, 142);
+            tbChDimY = MakeTb("60.0", 156, 109, 142);
             pnlOpChamfer.Controls.AddRange(new Control[] { lblChDimX, tbChDimX, lblChDimY, tbChDimY });
 
-            AddMillPair(pnlOpChamfer, "Размер фаски C (мм):", "1.0", out tbChSize, "Диаметр фрезы D (мм):", "6.0", out tbChToolD, 98);
+            lblChCornerR = MakeLbl("Радиус углов R (мм):", 8, 137, 140);
+            tbChCornerR = MakeTb("0.0", 8, 154, 138);
+            millTip.SetToolTip(tbChCornerR, "Радиус скругления углов прямоугольника (0 = острые углы).");
+            pnlOpChamfer.Controls.AddRange(new Control[] { lblChCornerR, tbChCornerR });
+
+            lblChSlotAngle = MakeLbl("Угол паза (°):", 8, 137, 140);
+            tbChSlotAngle = MakeTb("0.0", 8, 154, 138);
+            lblChSlotAngle.Visible = false;
+            tbChSlotAngle.Visible = false;
+            pnlOpChamfer.Controls.AddRange(new Control[] { lblChSlotAngle, tbChSlotAngle });
+
+            lblChSizeHdr = MakeLbl("Размер фаски C (мм):", 8, 182, 140);
+            tbChSize = MakeTb("1.0", 8, 199, 138);
+            lblChToolDHdr = MakeLbl("Диаметр фрезы D (мм):", 156, 182, 142);
+            tbChToolD = MakeTb("6.0", 156, 199, 142);
+            pnlOpChamfer.Controls.AddRange(new Control[] { lblChSizeHdr, tbChSize, lblChToolDHdr, tbChToolD });
 
             lblChCalc = new Label();
-            lblChCalc.Location = new Point(8, 146);
+            lblChCalc.Location = new Point(8, 229);
             lblChCalc.Size = new Size(290, 38);
             lblChCalc.ForeColor = Color.FromArgb(126, 231, 135);
             lblChCalc.Font = new Font("Segoe UI", 7.9F);
@@ -2373,7 +2558,7 @@ namespace NcStudioProbeGen
         {
             pnlOpPocket = new Panel();
             pnlOpPocket.Location = new Point(10, 200);
-            pnlOpPocket.Size = new Size(306, 148);
+            pnlOpPocket.Size = new Size(306, 222);
             pnlOpPocket.BackColor = Color.FromArgb(44, 50, 64);
             pnlOpPocket.Visible = false;
             pnlLeft.Controls.Add(pnlOpPocket);
@@ -2381,6 +2566,23 @@ namespace NcStudioProbeGen
             AddMillPair(pnlOpPocket, "Ширина кармана X (мм):", "40.0", out tbPocketX, "Длина кармана Y (мм):", "30.0", out tbPocketY, 6);
             AddMillPair(pnlOpPocket, "Глубина кармана Z (мм):", "5.0", out tbPocketDepth, "Съем за проход Z (мм):", "1.0", out tbPocketPassZ, 52);
             AddMillPair(pnlOpPocket, "Диаметр фрезы D (мм):", "6.0", out tbPocketToolD, "Шаг вбок (% от D):", "60", out tbPocketStepPct, 98);
+            AddMillPair(pnlOpPocket, "Радиус углов R (мм):", "0.0", out tbPocketCornerR, "Прошлая фреза Ø (мм):", "0.0", out tbPrevToolD, 144);
+            millTip.SetToolTip(tbPocketCornerR, "Радиус скругления углов кармана (0 = по радиусу фрезы).");
+            millTip.SetToolTip(tbPrevToolD, "Диаметр предыдущей (более крупной) фрезы для доработки углов.");
+            tbPrevToolD.Enabled = false;
+
+            chkRestMachining = new CheckBox();
+            chkRestMachining.Text = "Доработка углов после Ø";
+            chkRestMachining.Checked = false;
+            chkRestMachining.Location = new Point(8, 192);
+            chkRestMachining.Size = new Size(290, 22);
+            chkRestMachining.ForeColor = Color.FromArgb(255, 209, 102);
+            chkRestMachining.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            chkRestMachining.CheckedChanged += delegate {
+                if (tbPrevToolD != null) tbPrevToolD.Enabled = chkRestMachining.Checked;
+                if (!suppressMillRegen) RegenerateMillCode();
+            };
+            pnlOpPocket.Controls.Add(chkRestMachining);
         }
 
         private void BuildOpHoleGridPanel()
@@ -2574,6 +2776,168 @@ namespace NcStudioProbeGen
             btnImpKmm.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             btnImpKmm.Click += BtnImportContourKmm_Click;
             pnlOpContour.Controls.Add(btnImpKmm);
+        }
+
+        private void BuildOpBossPanel()
+        {
+            pnlOpBoss = new Panel();
+            pnlOpBoss.Location = new Point(10, 200);
+            pnlOpBoss.Size = new Size(306, 300);
+            pnlOpBoss.BackColor = Color.FromArgb(44, 50, 64);
+            pnlOpBoss.Visible = false;
+            pnlLeft.Controls.Add(pnlOpBoss);
+
+            pnlOpBoss.Controls.Add(MakeLbl("Форма бобышки:", 8, 6, 290));
+            cbBossShape = new ComboBox();
+            cbBossShape.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbBossShape.Location = new Point(8, 23);
+            cbBossShape.Size = new Size(290, 22);
+            cbBossShape.BackColor = Color.FromArgb(22, 25, 32);
+            cbBossShape.ForeColor = Color.White;
+            cbBossShape.Items.AddRange(new object[] {
+                "Прямоугольник",
+                "Круг",
+                "Паз / Овал"
+            });
+            cbBossShape.SelectedIndex = 0;
+            cbBossShape.SelectedIndexChanged += delegate {
+                if (!suppressMillRegen)
+                {
+                    UpdateBossSubControls();
+                    RegenerateMillCode();
+                }
+            };
+            pnlOpBoss.Controls.Add(cbBossShape);
+
+            // Shape 0: Rect
+            lblBossX = MakeLbl("Ширина X (мм):", 8, 52, 140);
+            tbBossX = MakeTb("40.0", 8, 69, 138);
+            lblBossY = MakeLbl("Высота Y (мм):", 156, 52, 142);
+            tbBossY = MakeTb("30.0", 156, 69, 142);
+            lblBossCornerR = MakeLbl("Радиус углов R (мм):", 8, 98, 140);
+            tbBossCornerR = MakeTb("0.0", 8, 115, 138);
+            millTip.SetToolTip(tbBossCornerR, "Радиус скругления углов прямоугольной бобышки (0 = острые).");
+            pnlOpBoss.Controls.AddRange(new Control[] { lblBossX, tbBossX, lblBossY, tbBossY, lblBossCornerR, tbBossCornerR });
+
+            // Shape 1: Circle
+            lblBossD = MakeLbl("Диаметр Ø (мм):", 8, 52, 140);
+            tbBossD = MakeTb("30.0", 8, 69, 138);
+            lblBossD.Visible = false;
+            tbBossD.Visible = false;
+            pnlOpBoss.Controls.AddRange(new Control[] { lblBossD, tbBossD });
+
+            // Shape 2: Slot / Oval
+            lblBossSlotLen = MakeLbl("Длина паза (мм):", 8, 52, 140);
+            tbBossSlotLen = MakeTb("40.0", 8, 69, 138);
+            lblBossSlotWidth = MakeLbl("Ширина паза (мм):", 156, 52, 142);
+            tbBossSlotWidth = MakeTb("16.0", 156, 69, 142);
+            lblBossSlotAngle = MakeLbl("Угол паза ∠ (°):", 8, 98, 140);
+            tbBossSlotAngle = MakeTb("0.0", 8, 115, 138);
+            lblBossSlotLen.Visible = tbBossSlotLen.Visible = false;
+            lblBossSlotWidth.Visible = tbBossSlotWidth.Visible = false;
+            lblBossSlotAngle.Visible = tbBossSlotAngle.Visible = false;
+            pnlOpBoss.Controls.AddRange(new Control[] {
+                lblBossSlotLen, tbBossSlotLen, lblBossSlotWidth, tbBossSlotWidth,
+                lblBossSlotAngle, tbBossSlotAngle
+            });
+
+            // Common clearing parameters
+            lblBossDepth = MakeLbl("Глубина вокруг Z (мм):", 8, 144, 140);
+            tbBossDepth = MakeTb("5.0", 8, 161, 138);
+            lblBossPassZ = MakeLbl("Шаг Z ap (мм):", 156, 144, 142);
+            tbBossPassZ = MakeTb("1.0", 156, 161, 142);
+
+            lblBossToolD = MakeLbl("Диаметр фрезы D (мм):", 8, 190, 140);
+            tbBossToolD = MakeTb("6.0", 8, 207, 138);
+            lblBossStepPct = MakeLbl("Шаг XY (% от D):", 156, 190, 142);
+            tbBossStepPct = MakeTb("60", 156, 207, 142);
+
+            lblBossClearMargin = MakeLbl("Зона вокруг (0=вся заг.):", 8, 236, 140);
+            tbBossClearMargin = MakeTb("0.0", 8, 253, 138);
+            millTip.SetToolTip(tbBossClearMargin, "0 = выбирать материал снаружи до границ заготовки; >0 = зона вокруг бобышки (мм).");
+
+            lblBossFinishAllow = MakeLbl("Припуск стенки (мм):", 156, 236, 142);
+            tbBossFinishAllow = MakeTb("0.15", 156, 253, 142);
+
+            chkBossFinish = new CheckBox();
+            chkBossFinish.Text = "Чистовая стенка бобышки";
+            chkBossFinish.Checked = true;
+            chkBossFinish.Location = new Point(8, 280);
+            chkBossFinish.Size = new Size(290, 22);
+            chkBossFinish.ForeColor = Color.FromArgb(200, 225, 255);
+            chkBossFinish.CheckedChanged += delegate {
+                if (tbBossFinishAllow != null) tbBossFinishAllow.Enabled = chkBossFinish.Checked;
+                if (!suppressMillRegen) RegenerateMillCode();
+            };
+
+            pnlOpBoss.Controls.AddRange(new Control[] {
+                lblBossDepth, tbBossDepth, lblBossPassZ, tbBossPassZ,
+                lblBossToolD, tbBossToolD, lblBossStepPct, tbBossStepPct,
+                lblBossClearMargin, tbBossClearMargin, lblBossFinishAllow, tbBossFinishAllow,
+                chkBossFinish
+            });
+
+            UpdateBossSubControls();
+        }
+
+        private void UpdateBossSubControls()
+        {
+            if (pnlOpBoss == null || cbBossShape == null) return;
+            int bs = cbBossShape.SelectedIndex;
+            bool isRect = (bs == 0);
+            bool isCircle = (bs == 1);
+            bool isSlot = (bs == 2);
+
+            lblBossX.Visible = tbBossX.Visible = isRect;
+            lblBossY.Visible = tbBossY.Visible = isRect;
+            lblBossCornerR.Visible = tbBossCornerR.Visible = isRect;
+
+            lblBossD.Visible = tbBossD.Visible = isCircle;
+
+            lblBossSlotLen.Visible = tbBossSlotLen.Visible = isSlot;
+            lblBossSlotWidth.Visible = tbBossSlotWidth.Visible = isSlot;
+            lblBossSlotAngle.Visible = tbBossSlotAngle.Visible = isSlot;
+
+            int curY = 52;
+            if (isRect)
+            {
+                lblBossX.Top = curY; lblBossY.Top = curY; curY += 17;
+                tbBossX.Top = curY; tbBossY.Top = curY; curY += 28;
+                lblBossCornerR.Top = curY; curY += 17;
+                tbBossCornerR.Top = curY; curY += 28;
+            }
+            else if (isCircle)
+            {
+                lblBossD.Top = curY; curY += 17;
+                tbBossD.Top = curY; curY += 28;
+            }
+            else if (isSlot)
+            {
+                lblBossSlotLen.Top = curY; lblBossSlotWidth.Top = curY; curY += 17;
+                tbBossSlotLen.Top = curY; tbBossSlotWidth.Top = curY; curY += 28;
+                lblBossSlotAngle.Top = curY; curY += 17;
+                tbBossSlotAngle.Top = curY; curY += 28;
+            }
+
+            lblBossDepth.Top = curY; lblBossPassZ.Top = curY; curY += 17;
+            tbBossDepth.Top = curY; tbBossPassZ.Top = curY; curY += 28;
+
+            lblBossToolD.Top = curY; lblBossStepPct.Top = curY; curY += 17;
+            tbBossToolD.Top = curY; tbBossStepPct.Top = curY; curY += 28;
+
+            lblBossClearMargin.Top = curY; lblBossFinishAllow.Top = curY; curY += 17;
+            tbBossClearMargin.Top = curY; tbBossFinishAllow.Top = curY; curY += 27;
+
+            chkBossFinish.Top = curY; curY += 26;
+            pnlOpBoss.Height = curY + 4;
+
+            if (cbOp != null && cbOp.SelectedIndex == 8)
+            {
+                showLocalOrigin = isRect;
+                if (lblLocalOrigin != null) lblLocalOrigin.Visible = showLocalOrigin;
+                if (cbLocalOrigin != null) cbLocalOrigin.Visible = showLocalOrigin;
+                RelayoutLeftPanel();
+            }
         }
 
         private void BuildRightStandaloneArea()
@@ -3750,11 +4114,14 @@ namespace NcStudioProbeGen
                 pnlOpCircle.Visible = (op == 5);
                 pnlOpSlot.Visible = (op == 6);
                 pnlOpContour.Visible = (op == 7);
+                if (pnlOpBoss != null) pnlOpBoss.Visible = (op == 8);
 
                 if (op == 0) UpdateChamferSubControls();
+                if (op == 8) UpdateBossSubControls();
 
                 // Unified Привязка X/Y visibility (use logical bool — .Visible is false while parent tab is hidden!)
-                showLocalOrigin = (op == 1 || op == 3 || op == 6 || (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1)));
+                bool bossRect = (op == 8 && cbBossShape != null && cbBossShape.SelectedIndex == 0);
+                showLocalOrigin = (op == 1 || op == 3 || op == 6 || bossRect || (op == 0 && (cbChGeom.SelectedIndex == 0 || cbChGeom.SelectedIndex == 1)));
                 if (lblLocalOrigin != null) lblLocalOrigin.Visible = showLocalOrigin;
                 if (cbLocalOrigin != null) cbLocalOrigin.Visible = showLocalOrigin;
 
@@ -3818,6 +4185,7 @@ namespace NcStudioProbeGen
             else if (op == 5) active = pnlOpCircle;
             else if (op == 6) active = pnlOpSlot;
             else if (op == 7) active = pnlOpContour;
+            else if (op == 8) active = pnlOpBoss;
 
             if (active != null)
             {
@@ -3890,6 +4258,111 @@ namespace NcStudioProbeGen
             suppressCmmCheck = false;
         }
 
+        public void RefreshParentOpsList(PartProject proj)
+        {
+            boundProject = proj;
+            if (cbChParentOp == null) return;
+            int targetParentId = (boundOperation != null) ? boundOperation.ParentOpId : -1;
+            int selfId = (boundOperation != null) ? boundOperation.Id : -1;
+
+            bool oldSup = suppressParentOp;
+            suppressParentOp = true;
+            try
+            {
+                cbChParentOp.Items.Clear();
+                chParentOpIds.Clear();
+
+                cbChParentOp.Items.Add("Независимая");
+                chParentOpIds.Add(-1);
+                cbChParentOp.Items.Add("Заготовка (внешн. контур)");
+                chParentOpIds.Add(0);
+
+                if (proj != null && proj.Operations != null)
+                {
+                    for (int i = 0; i < proj.Operations.Count; i++)
+                    {
+                        CamOperation p = proj.Operations[i];
+                        if (p == null || p.Id == selfId || p.Kind == CamOpKind.Chamfer45) continue;
+                        string label = "#" + p.Id + " " + p.DisplayTitle();
+                        cbChParentOp.Items.Add(label);
+                        chParentOpIds.Add(p.Id);
+                    }
+                }
+
+                int selIdx = 0;
+                for (int i = 0; i < chParentOpIds.Count; i++)
+                {
+                    if (chParentOpIds[i] == targetParentId) { selIdx = i; break; }
+                }
+                cbChParentOp.SelectedIndex = selIdx;
+            }
+            finally { suppressParentOp = oldSup; }
+            UpdateChamferParentLockState();
+        }
+
+        private void CbChParentOp_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (suppressParentOp || suppressMillRegen || boundOperation == null) return;
+            if (cbChParentOp == null || cbChParentOp.SelectedIndex < 0 || cbChParentOp.SelectedIndex >= chParentOpIds.Count) return;
+
+            int newParentId = chParentOpIds[cbChParentOp.SelectedIndex];
+            boundOperation.ParentOpId = newParentId;
+
+            if (newParentId >= 0 && boundProject != null)
+            {
+                boundProject.SyncAssociativeOperations();
+                bool oldSup = suppressMillRegen;
+                suppressMillRegen = true;
+                try
+                {
+                    if (cbChGeom != null) cbChGeom.SelectedIndex = Math.Max(0, Math.Min(8, boundOperation.ChamferGeom));
+                    if (boundOperation.ChamferGeom == 7 || boundOperation.ChamferGeom == 8)
+                    {
+                        if (tbChDimX != null) tbChDimX.Text = FmtM(boundOperation.SlotLength);
+                        if (tbChDimY != null) tbChDimY.Text = FmtM(boundOperation.SlotWidth);
+                        if (tbChSlotAngle != null) tbChSlotAngle.Text = FmtM(boundOperation.SlotAngleDeg);
+                    }
+                    else
+                    {
+                        double dx = ((boundOperation.ChamferGeom == 2 || boundOperation.ChamferGeom == 3) && boundOperation.WidthX <= 0.05 && boundOperation.HoleD > 0.05)
+                            ? boundOperation.HoleD : boundOperation.WidthX;
+                        if (tbChDimX != null) tbChDimX.Text = FmtM(dx);
+                        if (tbChDimY != null) tbChDimY.Text = FmtM(boundOperation.WidthY);
+                    }
+                    if (tbChCornerR != null) tbChCornerR.Text = FmtM(boundOperation.CornerRadius);
+                    if (chkChClosed != null) chkChClosed.Checked = boundOperation.ChamferScanClosed;
+                    if (tbOpOffsetX != null) tbOpOffsetX.Text = boundOperation.OffsetX.ToString("0.###", CultureInfo.InvariantCulture);
+                    if (tbOpOffsetY != null) tbOpOffsetY.Text = boundOperation.OffsetY.ToString("0.###", CultureInfo.InvariantCulture);
+                    SetFeatureAnchor(boundOperation.FeatureAnchor, false);
+                }
+                finally { suppressMillRegen = oldSup; }
+            }
+
+            UpdateChamferParentLockState();
+            UpdateChamferSubControls();
+            SyncAnchorHighlightFromOffsets();
+            RegenerateMillCode();
+        }
+
+        private void UpdateChamferParentLockState()
+        {
+            bool locked = (boundOperation != null && boundOperation.Kind == CamOpKind.Chamfer45 && boundOperation.ParentOpId >= 0);
+            Color bg = locked ? Color.FromArgb(30, 42, 60) : Color.FromArgb(22, 25, 32);
+            Color fg = locked ? Color.FromArgb(145, 205, 255) : Color.White;
+
+            if (cbChGeom != null) { cbChGeom.Enabled = !locked; cbChGeom.BackColor = bg; cbChGeom.ForeColor = fg; }
+            if (tbChDimX != null) { tbChDimX.Enabled = !locked; tbChDimX.BackColor = bg; tbChDimX.ForeColor = fg; }
+            if (tbChDimY != null) { tbChDimY.Enabled = !locked; tbChDimY.BackColor = bg; tbChDimY.ForeColor = fg; }
+            if (tbChCornerR != null) { tbChCornerR.Enabled = !locked; tbChCornerR.BackColor = bg; tbChCornerR.ForeColor = fg; }
+            if (tbChSlotAngle != null) { tbChSlotAngle.Enabled = !locked; tbChSlotAngle.BackColor = bg; tbChSlotAngle.ForeColor = fg; }
+            if (chkChClosed != null) chkChClosed.Enabled = !locked;
+            if (lblChParentOp != null)
+            {
+                lblChParentOp.Text = locked ? "Привязка к элементу: (размеры унаследованы)" : "Привязка к элементу:";
+                lblChParentOp.ForeColor = locked ? Color.FromArgb(255, 209, 102) : Color.FromArgb(145, 205, 255);
+            }
+        }
+
         private void UpdateChamferSubControls()
         {
             int g = cbChGeom.SelectedIndex;
@@ -3898,6 +4371,7 @@ namespace NcStudioProbeGen
             bool isEdge = (g == 4);
             bool isScan = (g == 5);
             bool isMulti = (g == 6);
+            bool isSlot = (g == 7 || g == 8);
 
             lblChEdgeDir.Visible = cbChEdgeDir.Visible = isEdge;
             chkChClosed.Visible = cbChScanSide.Visible = btnChReloadScan.Visible = lblChScanInfo.Visible = isScan;
@@ -3906,17 +4380,26 @@ namespace NcStudioProbeGen
             if (isMulti) RefreshCmmTargetsList(true);
 
             lblChDimX.Visible = tbChDimX.Visible = (!isScan && !isMulti);
-            lblChDimY.Visible = tbChDimY.Visible = isRect;
+            lblChDimY.Visible = tbChDimY.Visible = (isRect || isSlot);
+            if (lblChCornerR != null) lblChCornerR.Visible = isRect;
+            if (tbChCornerR != null) tbChCornerR.Visible = isRect;
+            if (lblChSlotAngle != null) lblChSlotAngle.Visible = isSlot;
+            if (tbChSlotAngle != null) tbChSlotAngle.Visible = isSlot;
 
             if (isRect)
             {
                 lblChDimX.Text = "Размер X (мм):";
                 lblChDimY.Text = "Размер Y (мм):";
             }
+            else if (isSlot)
+            {
+                lblChDimX.Text = "Длина паза (мм):";
+                lblChDimY.Text = "Ширина паза (мм):";
+            }
             else if (isCircle) { lblChDimX.Text = (g == 2) ? "Диаметр отверстия (мм):" : "Диаметр бобышки (мм):"; }
             else if (isEdge) { lblChDimX.Text = "Длина кромки (мм):"; }
 
-            int curY = 50;
+            int curY = 92;
             if (isEdge)
             {
                 lblChEdgeDir.Top = curY; curY += 17;
@@ -3939,26 +4422,36 @@ namespace NcStudioProbeGen
                 lblChDimX.Top = curY; lblChDimY.Top = curY; curY += 17;
                 tbChDimX.Top = curY; tbChDimY.Top = curY; curY += 28;
             }
-
-            int deltaY = curY - tbChSize.Top + 17;
-            if (deltaY != 0)
+            if (isRect && lblChCornerR != null && tbChCornerR != null)
             {
-                foreach (Control c in pnlOpChamfer.Controls)
-                {
-                    if (c == cbChGeom || c == lblChEdgeDir || c == cbChEdgeDir
-                        || c == chkChClosed || c == cbChScanSide || c == btnChReloadScan || c == lblChScanInfo
-                        || c == clbCmmTargets || c == btnRefreshCmmTargets
-                        || c == lblChDimX || c == tbChDimX || c == lblChDimY || c == tbChDimY
-                        || (c is Label && c.Top < 20))
-                        continue;
-                    c.Top += deltaY;
-                }
+                lblChCornerR.Top = curY; curY += 17;
+                tbChCornerR.Top = curY; curY += 28;
             }
-            pnlOpChamfer.Height = lblChCalc.Bottom + 8;
+            if (isSlot && lblChSlotAngle != null && tbChSlotAngle != null)
+            {
+                lblChSlotAngle.Top = curY; curY += 17;
+                tbChSlotAngle.Top = curY; curY += 28;
+            }
 
-            bool showOrigin = (cbOp.SelectedIndex == 1 || cbOp.SelectedIndex == 3 || cbOp.SelectedIndex == 6 || (cbOp.SelectedIndex == 0 && isRect));
-            if (lblLocalOrigin != null) lblLocalOrigin.Visible = showOrigin;
-            if (cbLocalOrigin != null) cbLocalOrigin.Visible = showOrigin;
+            if (lblChSizeHdr != null) lblChSizeHdr.Top = curY;
+            if (lblChToolDHdr != null) lblChToolDHdr.Top = curY;
+            curY += 17;
+            if (tbChSize != null) tbChSize.Top = curY;
+            if (tbChToolD != null) tbChToolD.Top = curY;
+            curY += 28;
+
+            if (lblChCalc != null)
+            {
+                lblChCalc.Top = curY;
+                curY += lblChCalc.Height + 6;
+            }
+            pnlOpChamfer.Height = curY + 2;
+
+            UpdateChamferParentLockState();
+
+            showLocalOrigin = (cbOp.SelectedIndex == 1 || cbOp.SelectedIndex == 3 || cbOp.SelectedIndex == 6 || (cbOp.SelectedIndex == 0 && isRect));
+            if (lblLocalOrigin != null) lblLocalOrigin.Visible = showLocalOrigin;
+            if (cbLocalOrigin != null) cbLocalOrigin.Visible = showLocalOrigin;
 
             RelayoutLeftPanel();
             UpdateEntryControlsState();

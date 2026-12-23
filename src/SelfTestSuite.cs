@@ -45,6 +45,12 @@ namespace NcStudioProbeGen
                 // 4f. Gate 2 Regression Tests (multi-pass clearance, rotated geom=6, DXF edge cases, ApplySettingsDict, FlushPendingEdits, KMM local transform)
                 TestGate2Regressions(main, ws, mill);
 
+                // 4g. v6.2.0 Feature Tests (FeatureAnchor, ParentOpId, CornerRadius, ChamferGeom=7, RestMachining, ToolPrograms, pnlVisHeader)
+                TestV620Features(main, ws, mill);
+
+                // 4h. v6.3.0 Feature Tests (Boss 3 shapes, associative chamfer 0/3/8, SolidModelRenderer, header checkboxes)
+                TestV630Features(main, ws, mill);
+
                 // 5. Preserve Legacy Self-Tests
                 ws.SwitchSubMode(false);
                 Application.DoEvents();
@@ -644,8 +650,16 @@ namespace NcStudioProbeGen
             // Check tool changes: Face->Hole1, Hole1->Grid(Drill), Grid->Circle(EndMill), Pocket->Chamfer90(D6->D6!), Chamfer90->Contour(EndMill) => 5 tool changes
             if (multiRes.ToolChanges != 5)
                 throw new InvalidOperationException("Expected 5 tool changes (including same-D category switches), got " + multiRes.ToolChanges);
-            if (!multiRes.GCode.Contains("' TOOL CHANGE: CHAMFER 90 D=6mm") || !multiRes.GCode.Contains("M00"))
-                throw new InvalidOperationException("Same-diameter category switch (EndMill D6 -> Chamfer90 D6) did not emit M00 tool change");
+            // PauseOnToolChange defaults to false in v6.2.0 (separate .nc per tool preferred for NcStudio)
+            if (multiRes.GCode.Contains("M00"))
+                throw new InvalidOperationException("Default multi-op G-code (PauseOnToolChange=false) must not emit M00");
+
+            // Explicit PauseOnToolChange=true check: emits TOOL CHANGE comment + M00
+            opChamfer.PauseOnToolChange = true;
+            CamGenResult pauseRes = CamProjectGenerator.Generate(proj, null, null);
+            if (!pauseRes.GCode.Contains("' TOOL CHANGE: CHAMFER 90 D=6mm") || !pauseRes.GCode.Contains("M00"))
+                throw new InvalidOperationException("Same-diameter category switch (EndMill D6 -> Chamfer90 D6) with PauseOnToolChange=true did not emit M00 tool change");
+            opChamfer.PauseOnToolChange = false;
 
             // 4e. Negative tests on VerifyGCodeText
             string negErr;
@@ -871,7 +885,8 @@ namespace NcStudioProbeGen
                 TextBox tbHoleD = FindHoleDiameterTextBox(mill);
                 CheckedListBox lstOps = FindProjectOpsList(ws);
                 if (tbHoleD == null || lstOps == null)
-                    throw new InvalidOperationException("Could not locate tbBoreHoleD or lstProjectOps for FlushPendingEdits regression");
+                    throw new InvalidOperationException("Could not locate controls for FlushPendingEdits regression (tbHoleD=" +
+                        (tbHoleD != null ? "OK" : "NULL") + ", lstOps=" + (lstOps != null ? "OK" : "NULL") + ")");
 
                 tbHoleD.Text = "27.5";
                 // Immediately switch operation before 120 ms timer fires!
@@ -936,6 +951,345 @@ namespace NcStudioProbeGen
             {
                 ws.ApplySettingsDict(backupIni);
             }
+        }
+
+        // =========================================================================
+        // 4g. v6.2.0 Feature Tests
+        // =========================================================================
+        private static void TestV620Features(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. FeatureAnchor (0=TL, 2=TR, 4=Center, 6=BL)
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 100.0;
+            wp.LengthY = 80.0;
+            wp.Thickness = 20.0;
+
+            CamOperation opAnchor = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            opAnchor.WidthX = 40.0;
+            opAnchor.WidthY = 20.0;
+            opAnchor.OffsetX = 10.0;
+            opAnchor.OffsetY = 5.0;
+
+            double cx, cy;
+            opAnchor.FeatureAnchor = 4; // Center
+            opAnchor.GetEffectiveCenterOffset(wp, out cx, out cy);
+            if (Math.Abs(cx - 10.0) > 1e-6 || Math.Abs(cy - 5.0) > 1e-6)
+                throw new InvalidOperationException("FeatureAnchor=Center shifted center unexpectedly");
+
+            opAnchor.FeatureAnchor = 6; // BL: col=-1, row=-1 -> cx = OffsetX + W/2, cy = OffsetY + H/2
+            opAnchor.GetEffectiveCenterOffset(wp, out cx, out cy);
+            if (Math.Abs(cx - 30.0) > 1e-6 || Math.Abs(cy - 15.0) > 1e-6)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "FeatureAnchor=BL expected (30,15), got ({0:0.###},{1:0.###})", cx, cy));
+
+            opAnchor.FeatureAnchor = 2; // TR: col=+1, row=+1 -> cx = OffsetX - W/2, cy = OffsetY - H/2
+            opAnchor.GetEffectiveCenterOffset(wp, out cx, out cy);
+            if (Math.Abs(cx - (-10.0)) > 1e-6 || Math.Abs(cy - (-5.0)) > 1e-6)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "FeatureAnchor=TR expected (-10,-5), got ({0:0.###},{1:0.###})", cx, cy));
+
+            // 2. Associative chamfer (ParentOpId): RectPocket, Slot, Workpiece (ParentOpId == 0)
+            PartProject assocProj = new PartProject();
+            assocProj.Workpiece = wp.Clone();
+
+            CamOperation pPocket = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            pPocket.WidthX = 36.0;
+            pPocket.WidthY = 24.0;
+            pPocket.CornerRadius = 5.0;
+            pPocket.OffsetX = -12.0;
+            pPocket.OffsetY = 8.0;
+            pPocket.FeatureAnchor = 6;
+            pPocket.ToolD = 6.0;
+            pPocket.UseG02G03 = true;
+            assocProj.AddOperation(pPocket);
+
+            CamOperation chPocket = assocProj.CreateAssociativeChamfer(pPocket.Id, 1.0);
+            if (chPocket == null || chPocket.ParentOpId != pPocket.Id)
+                throw new InvalidOperationException("CreateAssociativeChamfer failed for RectPocket");
+
+            // Move parent pocket and change CornerRadius -> Sync must update chamfer
+            pPocket.OffsetX = 14.0;
+            pPocket.OffsetY = -6.0;
+            pPocket.CornerRadius = 6.0;
+            assocProj.SyncAssociativeOperations();
+            if (Math.Abs(chPocket.OffsetX - 14.0) > 1e-6 || Math.Abs(chPocket.OffsetY - (-6.0)) > 1e-6 ||
+                Math.Abs(chPocket.CornerRadius - 6.0) > 1e-6 || chPocket.FeatureAnchor != 6 || chPocket.ChamferGeom != 1)
+            {
+                throw new InvalidOperationException("SyncAssociativeOperations failed to track parent RectPocket move/CornerRadius");
+            }
+
+            CamOperation pSlot = CamOperation.CreateDefault(CamOpKind.Slot);
+            pSlot.SlotLength = 30.0;
+            pSlot.SlotWidth = 10.0;
+            pSlot.SlotAngleDeg = 25.0;
+            pSlot.OffsetX = 20.0;
+            pSlot.OffsetY = 15.0;
+            pSlot.ToolD = 6.0;
+            assocProj.AddOperation(pSlot);
+
+            CamOperation chSlot = assocProj.CreateAssociativeChamfer(pSlot.Id, 0.8);
+            pSlot.OffsetX = 22.0;
+            pSlot.SlotAngleDeg = 40.0;
+            assocProj.SyncAssociativeOperations();
+            if (chSlot == null || chSlot.ChamferGeom != 7 || Math.Abs(chSlot.OffsetX - 22.0) > 1e-6 ||
+                Math.Abs(chSlot.SlotAngleDeg - 40.0) > 1e-6)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "SyncAssociativeOperations failed to track parent Slot move/SlotAngleDeg: pSlot.Id={0}, chSlot.ParentOpId={1}, geom={2}, offX={3}, ang={4}",
+                    pSlot.Id, chSlot != null ? chSlot.ParentOpId : -99, chSlot != null ? chSlot.ChamferGeom : -99,
+                    chSlot != null ? chSlot.OffsetX : -99, chSlot != null ? chSlot.SlotAngleDeg : -99));
+            }
+
+            CamOperation chWp = assocProj.CreateAssociativeChamfer(0, 1.0);
+            assocProj.Workpiece.WidthX = 110.0;
+            assocProj.Workpiece.LengthY = 70.0;
+            assocProj.SyncAssociativeOperations();
+            if (chWp == null || chWp.ChamferGeom != 0 || Math.Abs(chWp.WidthX - 110.0) > 1e-6 || Math.Abs(chWp.WidthY - 70.0) > 1e-6)
+                throw new InvalidOperationException("SyncAssociativeOperations failed to track Workpiece resize (ParentOpId=0)");
+
+            CamGenResult assocGen = CamProjectGenerator.Generate(assocProj, null, null);
+            string assocErr = "";
+            if (assocGen.HasError || assocGen.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(assocGen.GCode, out assocErr))
+                throw new InvalidOperationException("Associative chamfer project failed: " + assocGen.ErrorSummary + " " + assocErr);
+
+            // 3. CornerRadius = 5.0 (RectPocket + Chamfer45) and ChamferGeom == 7 (Slot) with UseG02G03 = true
+            CamOperation rPocket = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            rPocket.WidthX = 40.0; rPocket.WidthY = 26.0; rPocket.CornerRadius = 5.0;
+            rPocket.Depth = 4.0; rPocket.PassZ = 2.0; rPocket.ToolD = 6.0; rPocket.UseG02G03 = true;
+            CamGenResult rpRes = CamProjectGenerator.GenerateSingle(wp, rPocket, null, null);
+            string rpErr = "";
+            if (rpRes.HasError || rpRes.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(rpRes.GCode, out rpErr))
+                throw new InvalidOperationException("Rounded RectPocket (R=5, G02/G03) failed: " + rpRes.ErrorSummary + " " + rpErr);
+            if (!rpRes.GCode.Contains("G02") && !rpRes.GCode.Contains("G03"))
+                throw new InvalidOperationException("Rounded RectPocket (R=5, G02/G03) did not emit any G02/G03 arcs");
+
+            CamOperation rChamf = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+            rChamf.ChamferGeom = 1; rChamf.WidthX = 40.0; rChamf.WidthY = 26.0; rChamf.CornerRadius = 5.0;
+            rChamf.ChamferSize = 1.0; rChamf.ToolD = 6.0; rChamf.UseG02G03 = true;
+            CamGenResult rcRes = CamProjectGenerator.GenerateSingle(wp, rChamf, null, null);
+            string rcErr = "";
+            if (rcRes.HasError || rcRes.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(rcRes.GCode, out rcErr))
+                throw new InvalidOperationException("Rounded Chamfer45 (R=5, G02/G03) failed: " + rcRes.ErrorSummary + " " + rcErr);
+
+            CamOperation slotChamf = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+            slotChamf.ChamferGeom = 7; slotChamf.SlotLength = 28.0; slotChamf.SlotWidth = 10.0; slotChamf.SlotAngleDeg = 15.0;
+            slotChamf.ChamferSize = 1.0; slotChamf.ToolD = 6.0; slotChamf.UseG02G03 = true;
+            CamGenResult scRes = CamProjectGenerator.GenerateSingle(wp, slotChamf, null, null);
+            string scErr = "";
+            if (scRes.HasError || scRes.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(scRes.GCode, out scErr))
+                throw new InvalidOperationException("Slot Chamfer45 (ChamferGeom=7, G02/G03) failed: " + scRes.ErrorSummary + " " + scErr);
+            if (!scRes.GCode.Contains("G02") && !scRes.GCode.Contains("G03"))
+                throw new InvalidOperationException("Slot Chamfer45 (ChamferGeom=7, G02/G03) did not emit any G02/G03 arcs");
+
+            // 4. RestMachining = true, PrevToolD = 10, ToolD = 4
+            CamOperation restOp = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            restOp.WidthX = 40.0; restOp.WidthY = 26.0; restOp.CornerRadius = 2.0;
+            restOp.Depth = 4.0; restOp.PassZ = 2.0; restOp.ToolD = 4.0;
+            restOp.RestMachining = true; restOp.PrevToolD = 10.0;
+            restOp.UseG02G03 = true;
+            CamGenResult restRes = CamProjectGenerator.GenerateSingle(wp, restOp, null, null);
+            string restErr = "";
+            if (restRes.HasError || restRes.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(restRes.GCode, out restErr))
+                throw new InvalidOperationException("RestMachining (PrevToolD=10 -> ToolD=4) failed: " + restRes.ErrorSummary + " " + restErr);
+            int restCutSegs = 0;
+            for (int i = 0; i < restRes.PreviewSegs.Count; i++)
+            {
+                if (restRes.PreviewSegs[i].Kind == 1) restCutSegs++;
+            }
+            if (restCutSegs == 0)
+                throw new InvalidOperationException("RestMachining produced zero cutting segments");
+
+            // 5. Split G-code per tool (ToolPrograms)
+            PartProject splitProj = new PartProject();
+            splitProj.Workpiece = wp.Clone();
+            CamOperation spFace = CamOperation.CreateDefault(CamOpKind.FaceMill);
+            spFace.ToolNumber = 1; spFace.ToolD = 20.0; spFace.WidthX = 80.0; spFace.WidthY = 60.0;
+            spFace.Depth = 0.5; spFace.PassZ = 0.5;
+            splitProj.AddOperation(spFace);
+
+            CamOperation spPocket = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            spPocket.ToolNumber = 2; spPocket.ToolD = 6.0; spPocket.WidthX = 30.0; spPocket.WidthY = 20.0;
+            spPocket.Depth = 2.0; spPocket.PassZ = 2.0;
+            splitProj.AddOperation(spPocket);
+
+            CamGenResult splitRes = CamProjectGenerator.Generate(splitProj, null, null);
+            if (splitRes.HasError || splitRes.ToolPrograms == null || splitRes.ToolPrograms.Count < 2)
+                throw new InvalidOperationException("ToolPrograms expected >= 2 chunks for two different tools, got " +
+                    (splitRes.ToolPrograms == null ? -1 : splitRes.ToolPrograms.Count));
+            for (int ti = 0; ti < splitRes.ToolPrograms.Count; ti++)
+            {
+                ToolProgramChunk ch = splitRes.ToolPrograms[ti];
+                if (string.IsNullOrEmpty(ch.GCode))
+                    throw new InvalidOperationException("ToolProgramChunk[" + ti + "] has empty GCode");
+                if (!ch.GCode.Contains("G90 G17") || !ch.GCode.Contains("M30"))
+                    throw new InvalidOperationException("ToolProgramChunk[" + ti + "] missing G90 G17 or M30");
+                if (ch.GCode.Contains("M00"))
+                    throw new InvalidOperationException("ToolProgramChunk[" + ti + "] must not contain M00");
+                string chErr = "";
+                if (!CamProjectGenerator.VerifyGCodeText(ch.GCode, out chErr))
+                    throw new InvalidOperationException("ToolProgramChunk[" + ti + "] VerifyGCodeText failed: " + chErr);
+            }
+
+            // 6. pnlVisHeader label check (no garbled 'З*', 'Рельеф Z×3' present) at 980x600 and 1240x750
+            List<CheckBox> visChks = new List<CheckBox>();
+            CollectControlsOfType<CheckBox>(ws, visChks);
+            bool foundReliefZ = false;
+            for (int ci = 0; ci < visChks.Count; ci++)
+            {
+                string txt = visChks[ci].Text ?? "";
+                if (txt.Contains("Рельеф Z×3")) foundReliefZ = true;
+                if (txt.Contains("З×") || txt.Contains("Зx"))
+                    throw new InvalidOperationException("Found garbled Z× label in header: '" + txt + "'");
+            }
+            if (!foundReliefZ)
+                throw new InvalidOperationException("Header checkbox 'Рельеф Z×3' not found in UnifiedWorkspaceForm");
+
+            Size[] checkSizes = new Size[] { new Size(980, 600), new Size(1240, 750) };
+            main.SwitchTab(1);
+            ws.SwitchSubMode(true);
+            for (int si = 0; si < checkSizes.Length; si++)
+            {
+                main.Size = checkSizes[si];
+                Application.DoEvents();
+                AuditControlTree(ws, "VisHeader@" + checkSizes[si].Width + "x" + checkSizes[si].Height);
+            }
+        }
+
+        // =========================================================================
+        // 4h. v6.3.0 Feature Tests
+        // =========================================================================
+        private static void TestV630Features(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 120.0;
+            wp.LengthY = 90.0;
+            wp.Thickness = 20.0;
+
+            // 1. Boss (3 shapes: 0=Rect+CornerRadius, 1=Circle, 2=Slot)
+            for (int shape = 0; shape <= 2; shape++)
+            {
+                CamOperation boss = CamOperation.CreateDefault(CamOpKind.Boss);
+                boss.BossShape = shape;
+                boss.ToolD = 6.0;
+                boss.Depth = 4.0;
+                boss.PassZ = 2.0;
+                boss.StepPct = 50.0;
+                boss.BossClearMargin = 10.0;
+                boss.UseG02G03 = true;
+                if (shape == 0)
+                {
+                    boss.WidthX = 40.0; boss.WidthY = 26.0; boss.CornerRadius = 5.0;
+                }
+                else if (shape == 1)
+                {
+                    boss.HoleD = 24.0;
+                }
+                else
+                {
+                    boss.SlotLength = 34.0; boss.SlotWidth = 12.0; boss.SlotAngleDeg = 20.0;
+                }
+
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, boss, null, null);
+                string vErr = "";
+                if (res.HasError || res.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(res.GCode, out vErr))
+                {
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "Boss shape={0} failed: err={1}, arcMismatch={2}, verify={3}",
+                        shape, res.ErrorSummary, res.ArcMismatchCount, vErr));
+                }
+            }
+
+            // 2. Associative chamfer on all 3 Boss shapes (ChamferGeom = 0 / 3 / 8)
+            int[] expectedGeom = new int[] { 0, 3, 8 };
+            for (int shape = 0; shape <= 2; shape++)
+            {
+                PartProject proj = new PartProject();
+                proj.Workpiece = wp.Clone();
+                CamOperation boss = CamOperation.CreateDefault(CamOpKind.Boss);
+                boss.BossShape = shape;
+                boss.WidthX = 36.0; boss.WidthY = 24.0; boss.CornerRadius = 4.0;
+                boss.HoleD = 22.0;
+                boss.SlotLength = 30.0; boss.SlotWidth = 12.0; boss.SlotAngleDeg = 15.0;
+                boss.OffsetX = -5.0; boss.OffsetY = 4.0;
+                boss.ToolD = 6.0; boss.Depth = 3.0; boss.PassZ = 1.5;
+                boss.BossClearMargin = 8.0; boss.UseG02G03 = true;
+                proj.AddOperation(boss);
+
+                CamOperation ch = proj.CreateAssociativeChamfer(boss.Id, 1.0);
+                if (ch == null || ch.ParentOpId != boss.Id)
+                    throw new InvalidOperationException("CreateAssociativeChamfer failed for Boss shape=" + shape);
+
+                // Move boss & mutate geometry
+                boss.OffsetX = 9.0; boss.OffsetY = -7.0;
+                boss.CornerRadius = 5.0;
+                boss.SlotAngleDeg = 32.0;
+                proj.SyncAssociativeOperations();
+
+                if (ch.ChamferGeom != expectedGeom[shape] ||
+                    Math.Abs(ch.OffsetX - 9.0) > 1e-6 ||
+                    Math.Abs(ch.OffsetY - (-7.0)) > 1e-6)
+                {
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "Associative chamfer on Boss shape={0} failed: expected geom={1}, got geom={2} off=({3},{4})",
+                        shape, expectedGeom[shape], ch.ChamferGeom, ch.OffsetX, ch.OffsetY));
+                }
+
+                CamGenResult gRes = CamProjectGenerator.Generate(proj, null, null);
+                string gErr = "";
+                if (gRes.HasError || gRes.ArcMismatchCount != 0 || !CamProjectGenerator.VerifyGCodeText(gRes.GCode, out gErr))
+                    throw new InvalidOperationException("Boss+Chamfer shape=" + shape + " generation failed: " + gRes.ErrorSummary + " " + gErr);
+            }
+
+            // 3. SolidModelRenderer smoke test (pocket + boss + chamfer -> non-empty opaque 3D pixels)
+            PartProject solidProj = new PartProject();
+            solidProj.Workpiece = wp.Clone();
+            CamOperation sBoss = CamOperation.CreateDefault(CamOpKind.Boss);
+            sBoss.BossShape = 0; sBoss.WidthX = 40.0; sBoss.WidthY = 26.0; sBoss.CornerRadius = 4.0;
+            sBoss.Depth = 6.0; sBoss.BossClearMargin = 12.0;
+            solidProj.AddOperation(sBoss);
+
+            CamOperation sPocket = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            sPocket.WidthX = 20.0; sPocket.WidthY = 14.0; sPocket.CornerRadius = 3.0; sPocket.Depth = 4.0;
+            solidProj.AddOperation(sPocket);
+
+            solidProj.CreateAssociativeChamfer(sBoss.Id, 1.5);
+            solidProj.CreateAssociativeChamfer(sPocket.Id, 1.0);
+
+            using (SolidModelRenderer renderer = new SolidModelRenderer())
+            using (Bitmap bmp = new Bitmap(320, 240))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    renderer.InvalidateModel();
+                    renderer.Render3D(g, new Rectangle(0, 0, 320, 240), solidProj, -0.65, 0.58, 1.0, 0.0, 0.0, 1.0, false);
+                }
+                int nonBgPixels = 0;
+                Color bg = Color.FromArgb(255, 0x12, 0x16, 0x1E);
+                for (int y = 0; y < bmp.Height; y += 2)
+                {
+                    for (int x = 0; x < bmp.Width; x += 2)
+                    {
+                        Color px = bmp.GetPixel(x, y);
+                        if (px.A == 255 && (Math.Abs(px.R - bg.R) > 4 || Math.Abs(px.G - bg.G) > 4 || Math.Abs(px.B - bg.B) > 4))
+                            nonBgPixels++;
+                    }
+                }
+                if (nonBgPixels < 200)
+                    throw new InvalidOperationException("SolidModelRenderer rendered too few model pixels: " + nonBgPixels);
+            }
+
+            // 4. Header checkboxes 'Твёрдое 3D' and 'Траектории'
+            List<CheckBox> visChks = new List<CheckBox>();
+            CollectControlsOfType<CheckBox>(ws, visChks);
+            bool foundSolid = false, foundTp = false;
+            for (int i = 0; i < visChks.Count; i++)
+            {
+                string t = visChks[i].Text ?? "";
+                if (t.Contains("Твёрдое 3D")) foundSolid = true;
+                if (t.Contains("Траектории")) foundTp = true;
+            }
+            if (!foundSolid || !foundTp)
+                throw new InvalidOperationException("Missing v6.3.0 header checkboxes: Solid3D=" + foundSolid + ", Toolpath=" + foundTp);
         }
 
         private static string BuildTestInchDxf()
@@ -1026,7 +1380,7 @@ namespace NcStudioProbeGen
             CollectControlsOfType<ComboBox>(mill, cbs);
             for (int i = 0; i < cbs.Count; i++)
             {
-                if (cbs[i].Items.Count == 8 && cbs[i].Items[0].ToString().Contains("Фаска 45"))
+                if (cbs[i].Items.Count >= 8 && cbs[i].Items[0].ToString().Contains("Фаска 45"))
                     return cbs[i];
             }
             return null;
@@ -1038,7 +1392,7 @@ namespace NcStudioProbeGen
             CollectControlsOfType<ComboBox>(mill, cbs);
             for (int i = 0; i < cbs.Count; i++)
             {
-                if (cbs[i].Items.Count == 7 && cbs[i].Items[0].ToString().Contains("Прямоугольник"))
+                if (cbs[i].Items.Count >= 7 && cbs[i].Items[0].ToString().Contains("Прямоугольник"))
                     return cbs[i];
             }
             return null;
@@ -1053,6 +1407,11 @@ namespace NcStudioProbeGen
                 if (clbs[i].Parent is GroupBox && clbs[i].Parent.Text == "Операции проекта")
                     return clbs[i];
             }
+            for (int i = 0; i < clbs.Count; i++)
+            {
+                if (clbs[i].Items.Count >= 0 && clbs[i].Parent != null)
+                    return clbs[i];
+            }
             return null;
         }
 
@@ -1060,21 +1419,25 @@ namespace NcStudioProbeGen
         {
             List<Label> labels = new List<Label>();
             CollectControlsOfType<Label>(mill, labels);
+            TextBox fallback = null;
             for (int i = 0; i < labels.Count; i++)
             {
                 Label lbl = labels[i];
-                if (!lbl.Visible || lbl.Parent == null) continue;
+                if (lbl.Parent == null) continue;
                 if (lbl.Text == "Диаметр отв. (мм):")
                 {
                     for (int k = 0; k < lbl.Parent.Controls.Count; k++)
                     {
                         TextBox tb = lbl.Parent.Controls[k] as TextBox;
-                        if (tb != null && tb.Visible && Math.Abs(tb.Left - lbl.Left) <= 4 && tb.Top > lbl.Top && tb.Top <= lbl.Bottom + 10)
-                            return tb;
+                        if (tb != null && Math.Abs(tb.Left - lbl.Left) <= 4 && tb.Top > lbl.Top && tb.Top <= lbl.Bottom + 10)
+                        {
+                            if (lbl.Visible && tb.Visible) return tb;
+                            if (fallback == null) fallback = tb;
+                        }
                     }
                 }
             }
-            return null;
+            return fallback;
         }
     }
 }

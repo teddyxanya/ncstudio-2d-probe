@@ -27,8 +27,10 @@ namespace NcStudioProbeGen
         private bool rightSplitInit = false;
         private bool projectCodeDirty = true;
         private System.Windows.Forms.Timer regenTimer;
+        private ToolTip visToolTip;
+        private bool suppressToolProgCombo = false;
 
-        // Interactive 2D hit-testing
+        // Interactive 2D hit-testing and drag/snap state
         private class CanvasOpHit
         {
             public int OpIndex;
@@ -36,6 +38,17 @@ namespace NcStudioProbeGen
             public CanvasOpHit(int idx, RectangleF b) { OpIndex = idx; Bounds = b; }
         }
         private List<CanvasOpHit> canvasOpHits = new List<CanvasOpHit>();
+        private bool draggingOp = false;
+        private int dragOpIndex = -1;
+        private double dragStartOpOffX = 0.0, dragStartOpOffY = 0.0;
+        private PointF dragStartMouse;
+        private double lastViewOx = 0.0, lastViewOy = 0.0, lastViewScale = 1.0;
+        private bool hasSnapX = false, hasSnapY = false;
+        private double snapGuideX = 0.0, snapGuideY = 0.0;
+        private bool snapIsWorkpieceX = false, snapIsWorkpieceY = false;
+        private bool snapBadgeActive = false;
+        private double snapBadgeX = 0.0, snapBadgeY = 0.0;
+        private PointF snapBadgePos;
 
         // Left pane controls
         private SplitContainer splitOuter;
@@ -56,9 +69,13 @@ namespace NcStudioProbeGen
         // Center pane controls (full-height canvas + tabbed G-code)
         private ComboBox cbViewMode;
         private Button btnView2D, btnView3D, btnViewZ, btnViewCode;
-        private CheckBox chkShowRest, chkShowDims, chkZExag, chkShowKmm, chkWholeProject, chkShowMachine;
+        private CheckBox chkShowRest, chkShowDims, chkZExag, chkShowKmm, chkWholeProject, chkShowMachine, chkSolid3D, chkShowToolpath;
+        private SolidModelRenderer solidRenderer = new SolidModelRenderer();
         private BufferedPanel pnlCanvas;
         private Panel pnlCenterFill;
+        private Panel pnlCodeToolbar;
+        private ComboBox cbToolProgram;
+        private Button btnSaveByTool;
         private TextBox tbProjectCode;
         private Label lblProjectStatus, lblProjectStats;
 
@@ -112,6 +129,16 @@ namespace NcStudioProbeGen
 
         public void StopAndDispose()
         {
+            if (visToolTip != null)
+            {
+                try { visToolTip.Dispose(); } catch { }
+                visToolTip = null;
+            }
+            if (solidRenderer != null)
+            {
+                try { solidRenderer.Dispose(); } catch { }
+                solidRenderer = null;
+            }
             if (regenTimer != null)
             {
                 try { regenTimer.Stop(); regenTimer.Dispose(); } catch { }
@@ -285,7 +312,8 @@ namespace NcStudioProbeGen
             bool isCode = (activeCenterView == 3);
             if (isCode && projectCodeDirty && tbProjectCode != null)
             {
-                tbProjectCode.Text = (lastGenResult != null ? lastGenResult.GCode : "") ?? "";
+                RefreshToolProgramCombo();
+                UpdateDisplayedGCode();
                 projectCodeDirty = false;
             }
 
@@ -293,10 +321,13 @@ namespace NcStudioProbeGen
             try
             {
                 if (pnlCanvas != null) pnlCanvas.Visible = !isCode;
+                if (pnlCodeToolbar != null) pnlCodeToolbar.Visible = isCode;
                 if (tbProjectCode != null) tbProjectCode.Visible = isCode;
                 if (chkZExag != null) chkZExag.Enabled = (activeCenterView == 1 || activeCenterView == 2);
                 if (chkShowRest != null) chkShowRest.Enabled = (activeCenterView == 0 || activeCenterView == 1);
                 if (chkShowDims != null) chkShowDims.Enabled = (activeCenterView == 0);
+                if (chkSolid3D != null) chkSolid3D.Enabled = (activeCenterView == 1);
+                if (chkShowToolpath != null) chkShowToolpath.Enabled = (activeCenterView == 0 || activeCenterView == 1);
 
                 StyleViewTab(btnView2D, activeCenterView == 0, Color.FromArgb(31, 92, 168));
                 StyleViewTab(btnView3D, activeCenterView == 1, Color.FromArgb(31, 92, 168));
@@ -459,10 +490,10 @@ namespace NcStudioProbeGen
             pnlTreeTop.Controls.Add(btnTreeTools);
             pnlTreeTop.Controls.Add(btnTreeWorkpiece);
 
-            // Quick-Add grid (3x3 compact buttons)
+            // Quick-Add grid (3x4 compact buttons)
             Panel pnlAddWrap = new Panel();
             pnlAddWrap.Dock = DockStyle.Top;
-            pnlAddWrap.Height = 96;
+            pnlAddWrap.Height = 118;
             pnlAddWrap.Padding = new Padding(0, 6, 0, 2);
 
             Label lOps = new Label();
@@ -475,9 +506,9 @@ namespace NcStudioProbeGen
             TableLayoutPanel tlpAdd = new TableLayoutPanel();
             tlpAdd.Dock = DockStyle.Fill;
             tlpAdd.ColumnCount = 3;
-            tlpAdd.RowCount = 3;
+            tlpAdd.RowCount = 4;
             for (int c = 0; c < 3; c++) tlpAdd.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33F));
-            for (int r = 0; r < 3; r++) tlpAdd.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33F));
+            for (int r = 0; r < 4; r++) tlpAdd.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
 
             AddQuickOpBtn(tlpAdd, "+Отв.", CamOpKind.HoleSingle, 0, 0);
             AddQuickOpBtn(tlpAdd, "+Сетка", CamOpKind.HoleGrid, 1, 0);
@@ -487,9 +518,10 @@ namespace NcStudioProbeGen
             AddQuickOpBtn(tlpAdd, "+Фаска", CamOpKind.Chamfer45, 2, 1);
             AddQuickOpBtn(tlpAdd, "+Торц.", CamOpKind.FaceMill, 0, 2);
             AddQuickOpBtn(tlpAdd, "+Конт.", CamOpKind.Contour, 1, 2);
+            AddQuickOpBtn(tlpAdd, "+Бобышка", CamOpKind.Boss, 2, 2);
 
             Button bDxf = new Button();
-            bDxf.Text = "+DXF";
+            bDxf.Text = "+ Импорт DXF";
             bDxf.Dock = DockStyle.Fill;
             bDxf.Margin = new Padding(1);
             bDxf.BackColor = Color.FromArgb(72, 54, 118);
@@ -498,19 +530,41 @@ namespace NcStudioProbeGen
             bDxf.FlatAppearance.BorderSize = 0;
             bDxf.Font = new Font("Segoe UI", 7.4F, FontStyle.Bold);
             bDxf.Click += delegate { ImportDxfViaDialog(); };
-            tlpAdd.Controls.Add(bDxf, 2, 2);
+            tlpAdd.Controls.Add(bDxf, 0, 3);
+            tlpAdd.SetColumnSpan(bDxf, 3);
 
             pnlAddWrap.Controls.Add(tlpAdd);
             pnlAddWrap.Controls.Add(lOps);
 
-            // List action bar at bottom of tree
+            // List action bar at bottom of tree (2 rows: associative helpers + move/dup/del)
             Panel pnlOpActions = new Panel();
             pnlOpActions.Dock = DockStyle.Bottom;
-            pnlOpActions.Height = 30;
-            pnlOpActions.Padding = new Padding(0, 4, 0, 0);
+            pnlOpActions.Height = 56;
+            pnlOpActions.Padding = new Padding(0, 3, 0, 0);
+
+            TableLayoutPanel tlpAssocAct = new TableLayoutPanel();
+            tlpAssocAct.Dock = DockStyle.Top;
+            tlpAssocAct.Height = 25;
+            tlpAssocAct.ColumnCount = 2;
+            tlpAssocAct.RowCount = 1;
+            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
+            tlpAssocAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
+            tlpAssocAct.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Button btnAssocChamfer = MakeMiniActBtn("+Фаска к эл.", Color.FromArgb(44, 92, 118));
+            btnAssocChamfer.Click += delegate { AddAssociativeChamferToSelected(); };
+            Button btnRestMach = MakeMiniActBtn("+Доработка", Color.FromArgb(112, 76, 38));
+            btnRestMach.Click += delegate { AddRestMachiningToSelected(); };
+            if (visToolTip == null) visToolTip = new ToolTip();
+            visToolTip.SetToolTip(btnAssocChamfer, "Создать ассоциативную фаску, привязанную к выбранной операции");
+            visToolTip.SetToolTip(btnRestMach, "Создать операцию доработки углов меньшей фрезой");
+
+            tlpAssocAct.Controls.Add(btnAssocChamfer, 0, 0);
+            tlpAssocAct.Controls.Add(btnRestMach, 1, 0);
 
             TableLayoutPanel tlpListAct = new TableLayoutPanel();
-            tlpListAct.Dock = DockStyle.Fill;
+            tlpListAct.Dock = DockStyle.Bottom;
+            tlpListAct.Height = 26;
             tlpListAct.ColumnCount = 4;
             tlpListAct.RowCount = 1;
             tlpListAct.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
@@ -533,6 +587,7 @@ namespace NcStudioProbeGen
             tlpListAct.Controls.Add(btnDup, 2, 0);
             tlpListAct.Controls.Add(btnDel, 3, 0);
             pnlOpActions.Controls.Add(tlpListAct);
+            pnlOpActions.Controls.Add(tlpAssocAct);
 
             // Operations list (fills remaining tree height!)
             lstProjectOps = new CheckedListBox();
@@ -632,7 +687,9 @@ namespace NcStudioProbeGen
             };
             splitOuter.Panel2.Controls.Add(splitCenterRight);
 
-            // === ZONE 2: CENTER FULL-HEIGHT CANVAS + TABBED G-CODE (2 non-overlapping header rows!) ===
+            // === ZONE 2: CENTER FULL-HEIGHT CANVAS + TABBED G-CODE (2 non-overlapping auto-wrapping header rows!) ===
+            if (visToolTip == null) visToolTip = new ToolTip();
+
             Panel pnlVisHeader = new Panel();
             pnlVisHeader.Dock = DockStyle.Top;
             pnlVisHeader.Height = 56;
@@ -664,6 +721,7 @@ namespace NcStudioProbeGen
             btnResetView.FlatStyle = FlatStyle.Flat;
             btnResetView.FlatAppearance.BorderSize = 0;
             btnResetView.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+            visToolTip.SetToolTip(btnResetView, "Сбросить масштаб и ракурс вида");
             btnResetView.Click += delegate {
                 viewZoom = 1.0; viewPanX = 0.0; viewPanY = 0.0;
                 viewYaw = -0.65; viewPitch = 0.58;
@@ -685,23 +743,47 @@ namespace NcStudioProbeGen
             pnlVisRow1.Controls.Add(flpTabs);
 
             FlowLayoutPanel flpVisRow2 = new FlowLayoutPanel();
-            flpVisRow2.Dock = DockStyle.Bottom;
+            flpVisRow2.Dock = DockStyle.Top;
+            flpVisRow2.AutoSize = false;
             flpVisRow2.Height = 24;
+            flpVisRow2.MinimumSize = new Size(0, 24);
             flpVisRow2.FlowDirection = FlowDirection.LeftToRight;
-            flpVisRow2.WrapContents = false;
-            flpVisRow2.Padding = new Padding(2, 1, 0, 0);
+            flpVisRow2.WrapContents = true;
+            flpVisRow2.Padding = new Padding(2, 1, 2, 1);
 
-            chkShowDims = MakeHeaderChk("Размеры", true, 74, Color.FromArgb(120, 218, 255));
-            chkShowRest = MakeHeaderChk("Недорез", true, 72, Color.FromArgb(255, 145, 125));
-            chkShowMachine = MakeHeaderChk("Станок", true, 66, Color.FromArgb(255, 215, 130));
-            chkZExag = MakeHeaderChk("Z×3", false, 46, Color.FromArgb(200, 220, 245));
-            chkShowKmm = MakeHeaderChk("КИМ", true, 50, Color.FromArgb(140, 225, 180));
-            chkWholeProject = MakeHeaderChk("Весь проект", true, 92, Color.FromArgb(255, 215, 130));
+            chkShowDims = MakeHeaderChk("Размеры", true, "Показать размерные линии на 2D-чертеже", Color.FromArgb(120, 218, 255));
+            chkShowRest = MakeHeaderChk("Недорез", true, "Показать карту недореза (оставшийся материал)", Color.FromArgb(255, 145, 125));
+            chkShowMachine = MakeHeaderChk("Станок", true, "Показать границы рабочего поля станка", Color.FromArgb(255, 215, 130));
+            chkZExag = MakeHeaderChk("Рельеф Z×3", false, "Усилить масштаб по оси Z в 3 раза в 3D и Карте Z", Color.FromArgb(200, 220, 245));
+            chkSolid3D = MakeHeaderChk("Твёрдое 3D", true, "Показать твёрдотельную 3D-модель с карманами, бобышками и фасками", Color.FromArgb(180, 215, 255));
+            chkShowToolpath = MakeHeaderChk("Траектории", true, "Показать линии траектории G-кода в 2D и 3D", Color.FromArgb(110, 240, 195));
+            chkShowKmm = MakeHeaderChk("КИМ", true, "Показать результаты измерений КИМ", Color.FromArgb(140, 225, 180));
+            chkWholeProject = MakeHeaderChk("Весь проект", true, "Генерировать и показывать все включённые операции проекта", Color.FromArgb(255, 215, 130));
             chkWholeProject.CheckedChanged += delegate { RefreshProjectGeneration(); };
 
-            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkShowKmm, chkWholeProject });
+            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkSolid3D, chkShowToolpath, chkShowKmm, chkWholeProject });
             pnlVisHeader.Controls.Add(flpVisRow2);
             pnlVisHeader.Controls.Add(pnlVisRow1);
+
+            bool updatingVisHeaderH = false;
+            Action updateVisHeaderHeight = delegate {
+                if (updatingVisHeaderH) return;
+                updatingVisHeaderH = true;
+                try
+                {
+                    int availW = Math.Max(100, pnlVisHeader.ClientSize.Width - pnlVisHeader.Padding.Horizontal);
+                    Size pref = flpVisRow2.GetPreferredSize(new Size(availW, 0));
+                    int row2H = Math.Max(24, pref.Height);
+                    if (flpVisRow2.Height != row2H) flpVisRow2.Height = row2H;
+                    int totalH = pnlVisRow1.Height + row2H + pnlVisHeader.Padding.Vertical;
+                    if (pnlVisHeader.Height != totalH) pnlVisHeader.Height = totalH;
+                }
+                finally { updatingVisHeaderH = false; }
+            };
+            pnlVisHeader.SizeChanged += delegate { updateVisHeaderHeight(); };
+            pnlVisHeader.Layout += delegate { updateVisHeaderHeight(); };
+            flpVisRow2.SizeChanged += delegate { updateVisHeaderHeight(); };
+            updateVisHeaderHeight();
 
             // Bottom compact status & action bar (single-line truncated labels, zero wrapping!)
             Panel pnlBottom = new Panel();
@@ -756,7 +838,8 @@ namespace NcStudioProbeGen
             btnRunDll.Click += BtnRunDll_Click;
             Button btnCopyCode = MakeActionBtn("Копир. код", Color.FromArgb(52, 62, 82));
             btnCopyCode.Click += delegate {
-                string txt = (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
+                string sName;
+                string txt = GetActiveSelectedGCode(out sName);
                 if (!string.IsNullOrEmpty(txt))
                 {
                     Clipboard.SetText(txt);
@@ -793,17 +876,59 @@ namespace NcStudioProbeGen
             pnlCanvas.MouseDown += delegate(object s, MouseEventArgs me) {
                 dragStart = me.Location;
                 dragDown = me.Location;
-                if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle) draggingPan = true;
+                if (me.Button == MouseButtons.Right || me.Button == MouseButtons.Middle)
+                {
+                    draggingPan = true;
+                }
                 else if (me.Button == MouseButtons.Left)
                 {
-                    if (activeCenterView == 1 || activeCenterView == 2) draggingRot = true;
-                    else draggingPan = true;
+                    if (activeCenterView == 1 || activeCenterView == 2)
+                    {
+                        draggingRot = true;
+                    }
+                    else if (activeCenterView == 0 && isCamMode)
+                    {
+                        int hitIdx = HitTestCanvasOp(me.Location);
+                        if (hitIdx >= 0 && hitIdx < project.Operations.Count)
+                        {
+                            if (hitIdx != selectedOpIndex)
+                            {
+                                if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+                                selectedOpIndex = hitIdx;
+                                suppressOpList = true;
+                                if (hitIdx < lstProjectOps.Items.Count) lstProjectOps.SelectedIndex = hitIdx;
+                                suppressOpList = false;
+                                millForm.LoadOperation(project.Operations[hitIdx], project.Workpiece);
+                                SelectInspectorMode(false);
+                            }
+                            draggingOp = true;
+                            dragOpIndex = hitIdx;
+                            dragStartOpOffX = project.Operations[hitIdx].OffsetX;
+                            dragStartOpOffY = project.Operations[hitIdx].OffsetY;
+                            dragStartMouse = me.Location;
+                            pnlCanvas.Cursor = Cursors.SizeAll;
+                            pnlCanvas.Invalidate();
+                        }
+                        else
+                        {
+                            draggingPan = true;
+                        }
+                    }
+                    else
+                    {
+                        draggingPan = true;
+                    }
                 }
             };
             pnlCanvas.MouseMove += delegate(object s, MouseEventArgs me) {
                 int dx = me.X - dragStart.X, dy = me.Y - dragStart.Y;
                 dragStart = me.Location;
-                if (draggingPan) { viewPanX += dx; viewPanY += dy; pnlCanvas.Invalidate(); }
+                if (draggingOp && dragOpIndex >= 0 && dragOpIndex < project.Operations.Count)
+                {
+                    UpdateOpDrag(me.Location);
+                    pnlCanvas.Invalidate();
+                }
+                else if (draggingPan) { viewPanX += dx; viewPanY += dy; pnlCanvas.Invalidate(); }
                 else if (draggingRot)
                 {
                     viewYaw += dx * 0.012;
@@ -814,16 +939,84 @@ namespace NcStudioProbeGen
             pnlCanvas.MouseUp += delegate(object s, MouseEventArgs me) {
                 bool wasClick = (me.Button == MouseButtons.Left &&
                     Math.Abs(me.X - dragDown.X) <= 5 && Math.Abs(me.Y - dragDown.Y) <= 5);
+                bool wasDragOp = draggingOp;
+                bool wasDragView = (draggingRot || draggingPan);
+                int finishedOpIdx = dragOpIndex;
+                draggingOp = false;
+                dragOpIndex = -1;
                 draggingPan = false;
                 draggingRot = false;
-                if (wasClick && activeCenterView == 0 && isCamMode)
+                hasSnapX = false;
+                hasSnapY = false;
+                snapBadgeActive = false;
+                pnlCanvas.Cursor = Cursors.Default;
+                if (wasDragOp)
+                {
+                    project.SyncAssociativeOperations();
+                    if (finishedOpIdx >= 0 && finishedOpIdx < project.Operations.Count && millForm != null && !millForm.IsDisposed)
+                        millForm.LoadOperation(project.Operations[finishedOpIdx], project.Workpiece);
+                    if (!wasClick) RefreshProjectGeneration();
+                    else pnlCanvas.Invalidate();
+                }
+                else if (wasClick && activeCenterView == 0 && isCamMode)
+                {
                     HandleCanvasClickSelect(me.Location);
+                }
+                else if (wasDragView && activeCenterView == 1)
+                {
+                    pnlCanvas.Invalidate();
+                }
             };
             pnlCanvas.DoubleClick += delegate {
                 viewZoom = 1.0; viewPanX = 0.0; viewPanY = 0.0;
                 viewYaw = -0.65; viewPitch = 0.58;
                 pnlCanvas.Invalidate();
             };
+
+            pnlCodeToolbar = new Panel();
+            pnlCodeToolbar.Dock = DockStyle.Top;
+            pnlCodeToolbar.Height = 30;
+            pnlCodeToolbar.BackColor = Color.FromArgb(24, 30, 42);
+            pnlCodeToolbar.Padding = new Padding(6, 3, 6, 3);
+            pnlCodeToolbar.Visible = false;
+
+            Label lblProg = new Label();
+            lblProg.Text = "Программа:";
+            lblProg.Dock = DockStyle.Left;
+            lblProg.Width = 74;
+            lblProg.ForeColor = Color.FromArgb(190, 210, 235);
+            lblProg.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            lblProg.TextAlign = ContentAlignment.MiddleLeft;
+
+            btnSaveByTool = new Button();
+            btnSaveByTool.Text = "Сохранить по инстр.";
+            btnSaveByTool.Dock = DockStyle.Right;
+            btnSaveByTool.Width = 132;
+            btnSaveByTool.BackColor = Color.FromArgb(38, 92, 62);
+            btnSaveByTool.ForeColor = Color.White;
+            btnSaveByTool.FlatStyle = FlatStyle.Flat;
+            btnSaveByTool.FlatAppearance.BorderSize = 0;
+            btnSaveByTool.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
+            btnSaveByTool.Click += BtnSaveByTool_Click;
+            if (visToolTip != null)
+                visToolTip.SetToolTip(btnSaveByTool, "Сохранить каждую УП по инструменту в отдельный .nc файл");
+
+            cbToolProgram = new ComboBox();
+            cbToolProgram.Dock = DockStyle.Fill;
+            cbToolProgram.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbToolProgram.BackColor = Color.FromArgb(16, 20, 27);
+            cbToolProgram.ForeColor = Color.White;
+            cbToolProgram.Font = new Font("Segoe UI", 8.0F);
+            cbToolProgram.Items.Add("Весь проект");
+            cbToolProgram.SelectedIndex = 0;
+            cbToolProgram.SelectedIndexChanged += delegate {
+                if (suppressToolProgCombo) return;
+                UpdateDisplayedGCode();
+            };
+
+            pnlCodeToolbar.Controls.Add(cbToolProgram);
+            pnlCodeToolbar.Controls.Add(btnSaveByTool);
+            pnlCodeToolbar.Controls.Add(lblProg);
 
             tbProjectCode = new TextBox();
             tbProjectCode.Dock = DockStyle.Fill;
@@ -839,6 +1032,7 @@ namespace NcStudioProbeGen
 
             pnlCenterFill.Controls.Add(pnlCanvas);
             pnlCenterFill.Controls.Add(tbProjectCode);
+            pnlCenterFill.Controls.Add(pnlCodeToolbar);
 
             splitCenterRight.Panel1.Controls.Add(pnlCenterFill);
             splitCenterRight.Panel1.Controls.Add(pnlBottom);
@@ -852,26 +1046,217 @@ namespace NcStudioProbeGen
             splitCenterRight.Panel2.Controls.Add(pnlInspectorHost);
         }
 
-        private void HandleCanvasClickSelect(Point pt)
+        private int HitTestCanvasOp(Point pt)
         {
             for (int i = canvasOpHits.Count - 1; i >= 0; i--)
             {
                 if (canvasOpHits[i].Bounds.Contains(pt))
+                    return canvasOpHits[i].OpIndex;
+            }
+            return -1;
+        }
+
+        private bool IsTextInputFocused()
+        {
+            Control c = this.ActiveControl;
+            while (c is ContainerControl)
+            {
+                ContainerControl cc = (ContainerControl)c;
+                if (cc.ActiveControl == null) break;
+                c = cc.ActiveControl;
+            }
+            return (c is TextBoxBase) || (c is ComboBox) || (c is NumericUpDown);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (isCamMode && activeCenterView == 0 && !inspectorWorkpieceMode &&
+                selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count &&
+                !IsTextInputFocused())
+            {
+                Keys key = keyData & Keys.KeyCode;
+                if (key == Keys.Left || key == Keys.Right || key == Keys.Up || key == Keys.Down)
                 {
-                    int opIdx = canvasOpHits[i].OpIndex;
-                    if (opIdx >= 0 && opIdx < project.Operations.Count)
+                    double step = 1.0;
+                    if ((keyData & Keys.Shift) != 0) step = 10.0;
+                    else if ((keyData & Keys.Control) != 0) step = 0.1;
+
+                    CamOperation op = project.Operations[selectedOpIndex];
+                    if (key == Keys.Left) op.OffsetX -= step;
+                    else if (key == Keys.Right) op.OffsetX += step;
+                    else if (key == Keys.Up) op.OffsetY += step;
+                    else if (key == Keys.Down) op.OffsetY -= step;
+
+                    op.OffsetX = Math.Round(op.OffsetX, 3);
+                    op.OffsetY = Math.Round(op.OffsetY, 3);
+                    project.SyncAssociativeOperations();
+                    if (millForm != null && !millForm.IsDisposed)
+                        millForm.LoadOperation(op, project.Workpiece);
+                    ScheduleProjectRegen();
+                    if (pnlCanvas != null) pnlCanvas.Invalidate();
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void UpdateOpDrag(PointF mousePt)
+        {
+            if (dragOpIndex < 0 || dragOpIndex >= project.Operations.Count) return;
+            CamOperation op = project.Operations[dragOpIndex];
+            WorkpieceSpec wp = project.Workpiece;
+            double scale = Math.Max(0.05, lastViewScale);
+
+            double dwX = (mousePt.X - dragStartMouse.X) / scale;
+            double dwY = -(mousePt.Y - dragStartMouse.Y) / scale;
+
+            double rad = wp.AngleDeg * Math.PI / 180.0;
+            double cA = Math.Cos(rad), sA = Math.Sin(rad);
+            bool rotActive = wp.ApplyRotation && Math.Abs(wp.AngleDeg) > 1e-4;
+            double ldx = dwX, ldy = dwY;
+            if (rotActive)
+            {
+                ldx = dwX * cA + dwY * sA;
+                ldy = -dwX * sA + dwY * cA;
+            }
+
+            double rawOffX = dragStartOpOffX + ldx;
+            double rawOffY = dragStartOpOffY + ldy;
+
+            hasSnapX = false;
+            hasSnapY = false;
+            double bestOffX = rawOffX;
+            double bestOffY = rawOffY;
+
+            bool snapEnabled = ((Control.ModifierKeys & Keys.Alt) == 0);
+            if (snapEnabled)
+            {
+                double tol = 6.0 / scale;
+                double szX, szY;
+                op.GetFeatureSize(out szX, out szY);
+                double prevOffX = op.OffsetX, prevOffY = op.OffsetY;
+                op.OffsetX = rawOffX; op.OffsetY = rawOffY;
+                double candCx, candCy;
+                op.GetEffectiveCenterOffset(wp, out candCx, out candCy);
+                op.OffsetX = prevOffX; op.OffsetY = prevOffY;
+                double shiftToCenterX = candCx - rawOffX;
+                double shiftToCenterY = candCy - rawOffY;
+
+                double sx0, sy0, sx1, sy1;
+                wp.GetLocalStockBounds(out sx0, out sy0, out sx1, out sy1);
+                double wpXMin = sx0 - wp.BaseX, wpXMax = sx1 - wp.BaseX, wpXMid = (wpXMin + wpXMax) * 0.5;
+                double wpYMin = sy0 - wp.BaseY, wpYMax = sy1 - wp.BaseY, wpYMid = (wpYMin + wpYMax) * 0.5;
+
+                double[] candPtsX = new double[] { candCx, candCx - szX * 0.5, candCx + szX * 0.5 };
+                double[] candPtsY = new double[] { candCy, candCy - szY * 0.5, candCy + szY * 0.5 };
+
+                double bestDistX = tol;
+                double bestDistY = tol;
+
+                // Snap to workpiece edges & centerlines
+                double[] wpTx = new double[] { wpXMid, wpXMin, wpXMax };
+                for (int t = 0; t < wpTx.Length; t++)
+                {
+                    for (int p = 0; p < candPtsX.Length; p++)
                     {
-                        if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
-                        selectedOpIndex = opIdx;
-                        suppressOpList = true;
-                        if (opIdx < lstProjectOps.Items.Count) lstProjectOps.SelectedIndex = opIdx;
-                        suppressOpList = false;
-                        millForm.LoadOperation(project.Operations[opIdx], project.Workpiece);
-                        SelectInspectorMode(false);
-                        pnlCanvas.Invalidate();
-                        return;
+                        double d = Math.Abs(candPtsX[p] - wpTx[t]);
+                        if (d < bestDistX)
+                        {
+                            bestDistX = d;
+                            bestOffX = (wpTx[t] - (candPtsX[p] - candCx)) - shiftToCenterX;
+                            hasSnapX = true;
+                            snapGuideX = wp.BaseX + wpTx[t];
+                            snapIsWorkpieceX = true;
+                        }
                     }
                 }
+                double[] wpTy = new double[] { wpYMid, wpYMin, wpYMax };
+                for (int t = 0; t < wpTy.Length; t++)
+                {
+                    for (int p = 0; p < candPtsY.Length; p++)
+                    {
+                        double d = Math.Abs(candPtsY[p] - wpTy[t]);
+                        if (d < bestDistY)
+                        {
+                            bestDistY = d;
+                            bestOffY = (wpTy[t] - (candPtsY[p] - candCy)) - shiftToCenterY;
+                            hasSnapY = true;
+                            snapGuideY = wp.BaseY + wpTy[t];
+                            snapIsWorkpieceY = true;
+                        }
+                    }
+                }
+
+                // Snap to other operations' centerlines & edges
+                for (int oi = 0; oi < project.Operations.Count; oi++)
+                {
+                    if (oi == dragOpIndex) continue;
+                    CamOperation other = project.Operations[oi];
+                    if (!other.Enabled || other.ParentOpId == op.Id) continue;
+                    double oxC, oyC, osX, osY;
+                    other.GetFeatureSize(out osX, out osY);
+                    other.GetEffectiveCenterOffset(wp, out oxC, out oyC);
+
+                    double[] oTx = new double[] { oxC, oxC - osX * 0.5, oxC + osX * 0.5 };
+                    for (int t = 0; t < oTx.Length; t++)
+                    {
+                        for (int p = 0; p < candPtsX.Length; p++)
+                        {
+                            double d = Math.Abs(candPtsX[p] - oTx[t]);
+                            if (d < bestDistX)
+                            {
+                                bestDistX = d;
+                                bestOffX = (oTx[t] - (candPtsX[p] - candCx)) - shiftToCenterX;
+                                hasSnapX = true;
+                                snapGuideX = wp.BaseX + oTx[t];
+                                snapIsWorkpieceX = false;
+                            }
+                        }
+                    }
+                    double[] oTy = new double[] { oyC, oyC - osY * 0.5, oyC + osY * 0.5 };
+                    for (int t = 0; t < oTy.Length; t++)
+                    {
+                        for (int p = 0; p < candPtsY.Length; p++)
+                        {
+                            double d = Math.Abs(candPtsY[p] - oTy[t]);
+                            if (d < bestDistY)
+                            {
+                                bestDistY = d;
+                                bestOffY = (oTy[t] - (candPtsY[p] - candCy)) - shiftToCenterY;
+                                hasSnapY = true;
+                                snapGuideY = wp.BaseY + oTy[t];
+                                snapIsWorkpieceY = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            op.OffsetX = Math.Round(bestOffX, 3);
+            op.OffsetY = Math.Round(bestOffY, 3);
+            project.SyncAssociativeOperations();
+            if (millForm != null && !millForm.IsDisposed)
+                millForm.LoadOperation(op, wp);
+
+            snapBadgeActive = true;
+            snapBadgeX = op.OffsetX;
+            snapBadgeY = op.OffsetY;
+            snapBadgePos = new PointF(mousePt.X + 14, mousePt.Y + 14);
+        }
+
+        private void HandleCanvasClickSelect(Point pt)
+        {
+            int opIdx = HitTestCanvasOp(pt);
+            if (opIdx >= 0 && opIdx < project.Operations.Count)
+            {
+                if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+                selectedOpIndex = opIdx;
+                suppressOpList = true;
+                if (opIdx < lstProjectOps.Items.Count) lstProjectOps.SelectedIndex = opIdx;
+                suppressOpList = false;
+                millForm.LoadOperation(project.Operations[opIdx], project.Workpiece);
+                SelectInspectorMode(false);
+                pnlCanvas.Invalidate();
             }
         }
 
@@ -888,16 +1273,19 @@ namespace NcStudioProbeGen
             return b;
         }
 
-        private CheckBox MakeHeaderChk(string txt, bool check, int w, Color fg)
+        private CheckBox MakeHeaderChk(string txt, bool check, string tooltip, Color fg)
         {
             CheckBox cb = new CheckBox();
             cb.Text = txt;
             cb.Checked = check;
-            cb.Size = new Size(w, 22);
-            cb.Margin = new Padding(0, 0, 2, 0);
+            cb.AutoSize = true;
+            cb.Margin = new Padding(4, 2, 4, 2);
+            cb.Padding = new Padding(0);
             cb.ForeColor = fg;
             cb.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             cb.CheckedChanged += delegate { if (pnlCanvas != null) pnlCanvas.Invalidate(); };
+            if (visToolTip != null && !string.IsNullOrEmpty(tooltip))
+                visToolTip.SetToolTip(cb, tooltip);
             return cb;
         }
 
@@ -1315,6 +1703,196 @@ namespace NcStudioProbeGen
             RefreshProjectGeneration();
         }
 
+        private void AddAssociativeChamferToSelected()
+        {
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            int parentId = 0; // workpiece by default if no op selected
+            if (selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count)
+                parentId = project.Operations[selectedOpIndex].Id;
+            CamOperation chOp = project.CreateAssociativeChamfer(parentId, 1.0);
+            if (chOp == null)
+            {
+                MessageBox.Show("Не удалось создать ассоциативную фаску для выбранного элемента.",
+                    "Ассоциативная фаска", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            int idx = project.Operations.IndexOf(chOp);
+            if (idx < 0) idx = project.Operations.Count - 1;
+            RefreshOpsList(idx);
+            millForm.LoadOperation(chOp, project.Workpiece);
+            SelectInspectorMode(false);
+            RefreshProjectGeneration();
+            if (lblProjectStatus != null)
+                lblProjectStatus.Text = "Добавлена ассоциативная фаска: " + chOp.DisplayTitle();
+        }
+
+        private void AddRestMachiningToSelected()
+        {
+            if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count)
+            {
+                MessageBox.Show("Выберите исходную операцию (карман или паз) для доработки углов.",
+                    "Доработка", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            CamOperation src = project.Operations[selectedOpIndex];
+            double defaultD = Math.Max(1.0, Math.Round(Math.Max(2.0, src.ToolD * 0.5), 1));
+            double newToolD = defaultD;
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Доработка углов";
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.ClientSize = new Size(280, 118);
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.BackColor = Color.FromArgb(26, 31, 42);
+                dlg.ForeColor = Color.White;
+                Label lbl = new Label();
+                lbl.Text = string.Format(CultureInfo.InvariantCulture,
+                    "Исходная фреза Ø{0:0.##} мм.\r\nДиаметр новой фрезы для доработки (мм):", src.ToolD);
+                lbl.Location = new Point(12, 12);
+                lbl.Size = new Size(256, 34);
+                TextBox tb = new TextBox();
+                tb.Text = defaultD.ToString("0.##", CultureInfo.InvariantCulture);
+                tb.Location = new Point(12, 50);
+                tb.Size = new Size(100, 22);
+                tb.BackColor = Color.FromArgb(16, 20, 27);
+                tb.ForeColor = Color.White;
+                Button bOk = new Button();
+                bOk.Text = "Создать";
+                bOk.DialogResult = DialogResult.OK;
+                bOk.Location = new Point(108, 82);
+                bOk.Size = new Size(76, 26);
+                bOk.BackColor = Color.FromArgb(35, 118, 72);
+                bOk.FlatStyle = FlatStyle.Flat;
+                Button bCancel = new Button();
+                bCancel.Text = "Отмена";
+                bCancel.DialogResult = DialogResult.Cancel;
+                bCancel.Location = new Point(192, 82);
+                bCancel.Size = new Size(76, 26);
+                bCancel.BackColor = Color.FromArgb(52, 62, 82);
+                bCancel.FlatStyle = FlatStyle.Flat;
+                dlg.Controls.AddRange(new Control[] { lbl, tb, bOk, bCancel });
+                dlg.AcceptButton = bOk;
+                dlg.CancelButton = bCancel;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                newToolD = ParseD(tb, defaultD);
+            }
+            if (newToolD <= 0.1 || newToolD >= src.ToolD)
+            {
+                MessageBox.Show("Диаметр новой фрезы должен быть больше 0 и меньше диаметра исходной фрезы.",
+                    "Доработка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            CamOperation restOp = project.CreateRestMachiningOp(src.Id, newToolD);
+            if (restOp == null)
+            {
+                MessageBox.Show("Доработка не поддерживается для этого типа операции.",
+                    "Доработка", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            int idx = project.Operations.IndexOf(restOp);
+            if (idx < 0) idx = project.Operations.Count - 1;
+            RefreshOpsList(idx);
+            millForm.LoadOperation(restOp, project.Workpiece);
+            SelectInspectorMode(false);
+            RefreshProjectGeneration();
+            if (lblProjectStatus != null)
+                lblProjectStatus.Text = "Добавлена доработка: " + restOp.DisplayTitle();
+        }
+
+        private void RefreshToolProgramCombo()
+        {
+            if (cbToolProgram == null) return;
+            int prevIdx = cbToolProgram.SelectedIndex;
+            suppressToolProgCombo = true;
+            try
+            {
+                cbToolProgram.Items.Clear();
+                cbToolProgram.Items.Add("Весь проект");
+                if (lastGenResult != null && lastGenResult.ToolPrograms != null)
+                {
+                    for (int i = 0; i < lastGenResult.ToolPrograms.Count; i++)
+                    {
+                        ToolProgramChunk ch = lastGenResult.ToolPrograms[i];
+                        string label = string.Format(CultureInfo.InvariantCulture,
+                            "{0} — {1} (~{2:0.0} мин)",
+                            ch.SuggestedFileName, ch.ToolLabel, ch.EstMinutes);
+                        cbToolProgram.Items.Add(label);
+                    }
+                }
+                if (prevIdx >= 0 && prevIdx < cbToolProgram.Items.Count)
+                    cbToolProgram.SelectedIndex = prevIdx;
+                else
+                    cbToolProgram.SelectedIndex = 0;
+            }
+            finally { suppressToolProgCombo = false; }
+        }
+
+        private string GetActiveSelectedGCode(out string suggestedFileName)
+        {
+            suggestedFileName = "project_part.nc";
+            if (cbToolProgram != null && cbToolProgram.SelectedIndex > 0 &&
+                lastGenResult != null && lastGenResult.ToolPrograms != null)
+            {
+                int ti = cbToolProgram.SelectedIndex - 1;
+                if (ti >= 0 && ti < lastGenResult.ToolPrograms.Count)
+                {
+                    ToolProgramChunk ch = lastGenResult.ToolPrograms[ti];
+                    suggestedFileName = string.IsNullOrEmpty(ch.SuggestedFileName) ? ("tool_" + (ti + 1) + ".nc") : ch.SuggestedFileName;
+                    return ch.GCode ?? "";
+                }
+            }
+            return (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
+        }
+
+        private void UpdateDisplayedGCode()
+        {
+            if (tbProjectCode == null) return;
+            string sName;
+            tbProjectCode.Text = GetActiveSelectedGCode(out sName);
+        }
+
+        private void BtnSaveByTool_Click(object sender, EventArgs e)
+        {
+            FlushAllPendingEdits();
+            if (lastGenResult == null || lastGenResult.ToolPrograms == null || lastGenResult.ToolPrograms.Count == 0)
+            {
+                MessageBox.Show("Нет программ по инструментам для сохранения.",
+                    "Сохранить по инстр.", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+            {
+                fbd.Description = "Выберите папку для сохранения УП по инструментам (.nc)";
+                if (main != null) fbd.SelectedPath = main.GetAppDir();
+                if (fbd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    int saved = 0;
+                    for (int i = 0; i < lastGenResult.ToolPrograms.Count; i++)
+                    {
+                        ToolProgramChunk ch = lastGenResult.ToolPrograms[i];
+                        string fName = string.IsNullOrEmpty(ch.SuggestedFileName)
+                            ? ("tool_" + (i + 1) + ".nc")
+                            : ch.SuggestedFileName;
+                        string full = Path.Combine(fbd.SelectedPath, fName);
+                        main.SaveGCodeToFile(full, ch.GCode ?? "");
+                        saved++;
+                    }
+                    lblProjectStatus.Text = "Сохранено файлов УП по инструментам: " + saved;
+                    MessageBox.Show(string.Format(CultureInfo.InvariantCulture,
+                        "Успешно сохранено {0} файл(ов) .nc в папку:\r\n{1}", saved, fbd.SelectedPath),
+                        "Сохранить по инстр.", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Ошибка записи файлов: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
         private void MoveSelectedOperation(int dir)
         {
             if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
@@ -1480,10 +2058,12 @@ namespace NcStudioProbeGen
                 lastGenResult.RestBitmap = null;
             }
             lastGenResult = CamProjectGenerator.Generate(project, feats, pts, singleIdx);
+            if (solidRenderer != null) solidRenderer.InvalidateModel();
+            RefreshToolProgramCombo();
 
             if (activeCenterView == 3 && tbProjectCode != null)
             {
-                tbProjectCode.Text = lastGenResult.GCode ?? "";
+                UpdateDisplayedGCode();
                 projectCodeDirty = false;
             }
             else
@@ -1563,6 +2143,196 @@ namespace NcStudioProbeGen
             }
         }
 
+        private void DrawTriad2D(Graphics g, int W, int H)
+        {
+            float cx = 32F, cy = H - 46F;
+            float len = 26F;
+            using (Brush bg = new SolidBrush(Color.FromArgb(160, 14, 18, 26)))
+            using (Pen bd = new Pen(Color.FromArgb(80, 90, 110, 140), 1.0F))
+            {
+                g.FillEllipse(bg, cx - 22F, cy - 36F, 68F, 56F);
+            }
+            using (Pen px = new Pen(Color.FromArgb(245, 86, 86), 2.0F))
+            using (Pen py = new Pen(Color.FromArgb(82, 224, 126), 2.0F))
+            using (Pen pz = new Pen(Color.FromArgb(95, 175, 255), 1.8F))
+            using (Brush bx = new SolidBrush(Color.FromArgb(245, 86, 86)))
+            using (Brush by = new SolidBrush(Color.FromArgb(82, 224, 126)))
+            using (Brush bz = new SolidBrush(Color.FromArgb(95, 175, 255)))
+            using (Font f = new Font("Consolas", 7.8F, FontStyle.Bold))
+            {
+                // X arrow right
+                g.DrawLine(px, cx, cy, cx + len, cy);
+                g.DrawLine(px, cx + len, cy, cx + len - 5F, cy - 3.5F);
+                g.DrawLine(px, cx + len, cy, cx + len - 5F, cy + 3.5F);
+                g.DrawString("X", f, bx, cx + len + 2F, cy - 6.5F);
+
+                // Y arrow up
+                g.DrawLine(py, cx, cy, cx, cy - len);
+                g.DrawLine(py, cx, cy - len, cx - 3.5F, cy - len + 5F);
+                g.DrawLine(py, cx, cy - len, cx + 3.5F, cy - len + 5F);
+                g.DrawString("Y", f, by, cx - 4.5F, cy - len - 13F);
+
+                // Z out-of-plane dot+circle
+                g.DrawEllipse(pz, cx - 5.5F, cy - 5.5F, 11F, 11F);
+                g.FillEllipse(bz, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
+                g.DrawString("Z", f, bz, cx - 17F, cy + 1F);
+            }
+        }
+
+        private void DrawGizmo3D(Graphics g, int W, int H)
+        {
+            float cx = 46F, cy = H - 54F;
+            float len = 28F;
+            double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw), cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
+
+            using (Brush bg = new SolidBrush(Color.FromArgb(165, 14, 18, 26)))
+            using (Pen bd = new Pen(Color.FromArgb(90, 90, 110, 140), 1.0F))
+            {
+                g.FillEllipse(bg, cx - 34F, cy - 34F, 68F, 68F);
+                g.DrawEllipse(bd, cx - 34F, cy - 34F, 68F, 68F);
+            }
+
+            string[] labels = new string[] { "X", "Y", "Z" };
+            double[,] vecs = new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            Color[] cols = new Color[] {
+                Color.FromArgb(245, 86, 86),
+                Color.FromArgb(82, 224, 126),
+                Color.FromArgb(95, 175, 255)
+            };
+            double[] depths = new double[3];
+            int[] order = new int[] { 0, 1, 2 };
+            for (int i = 0; i < 3; i++)
+            {
+                double ry = vecs[i, 0] * syaw + vecs[i, 1] * cyaw;
+                depths[i] = ry * cp - vecs[i, 2] * sp;
+            }
+            Array.Sort(depths, order);
+
+            using (Font f = new Font("Consolas", 7.8F, FontStyle.Bold))
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    int i = order[k];
+                    double dx = vecs[i, 0], dy = vecs[i, 1], dz = vecs[i, 2];
+                    double rx = dx * cyaw - dy * syaw;
+                    double ry = dx * syaw + dy * cyaw;
+                    double rz = dz * cp + ry * sp;
+                    float ex = cx + (float)(rx * len);
+                    float ey = cy - (float)(rz * len);
+                    using (Pen pn = new Pen(cols[i], 2.0F))
+                    using (Brush br = new SolidBrush(cols[i]))
+                    {
+                        g.DrawLine(pn, cx, cy, ex, ey);
+                        double vlen = Math.Sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy));
+                        if (vlen > 4.0)
+                        {
+                            float ux = (float)((ex - cx) / vlen), uy = (float)((ey - cy) / vlen);
+                            g.DrawLine(pn, ex, ey, ex - ux * 5F - uy * 3F, ey - uy * 5F + ux * 3F);
+                            g.DrawLine(pn, ex, ey, ex - ux * 5F + uy * 3F, ey - uy * 5F - ux * 3F);
+                        }
+                        g.DrawString(labels[i], f, br, ex + (ex >= cx ? 2F : -9F), ey + (ey >= cy ? -2F : -10F));
+                    }
+                }
+                g.FillEllipse(Brushes.White, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
+            }
+        }
+
+        private void DrawBossOverlay2D(Graphics g, CamOperation op, WorkpieceSpec wp,
+            double cxL, double cyL, double ox, double oy, double scale,
+            double cA, double sA, bool rotActive)
+        {
+            Color edgeCol = Color.FromArgb(220, 64, 224, 185);
+            Color fillCol = Color.FromArgb(65, 48, 190, 155);
+            using (Pen bossPen = new Pen(edgeCol, 2.0F))
+            using (HatchBrush bossBrush = new HatchBrush(HatchStyle.ForwardDiagonal, fillCol, Color.FromArgb(18, 24, 64, 58)))
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                if (op.BossShape == 1)
+                {
+                    double r = Math.Max(0.5, op.HoleD * 0.5);
+                    double rCx, rCy;
+                    CamProjectGenerator.RotateXY(cxL, cyL, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rCx, out rCy);
+                    float rx = (float)(ox + (rCx - r) * scale);
+                    float ry = (float)(oy - (rCy + r) * scale);
+                    float d = (float)(r * 2.0 * scale);
+                    path.AddEllipse(rx, ry, d, d);
+                }
+                else if (op.BossShape == 2)
+                {
+                    double len = Math.Max(1.0, op.SlotLength);
+                    double wid = Math.Max(1.0, op.SlotWidth);
+                    double r = wid * 0.5;
+                    double halfStraight = Math.Max(0.0, (len - wid) * 0.5);
+                    double sa = op.SlotAngleDeg * Math.PI / 180.0;
+                    double cs = Math.Cos(sa), ss = Math.Sin(sa);
+                    int segsPerCap = 14;
+                    List<PointF> pts = new List<PointF>();
+                    for (int i = 0; i <= segsPerCap; i++)
+                    {
+                        double a = -Math.PI * 0.5 + Math.PI * i / segsPerCap;
+                        double lx = halfStraight + r * Math.Cos(a);
+                        double ly = r * Math.Sin(a);
+                        double wx = cxL + lx * cs - ly * ss;
+                        double wy = cyL + lx * ss + ly * cs;
+                        double rxW, ryW;
+                        CamProjectGenerator.RotateXY(wx, wy, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rxW, out ryW);
+                        pts.Add(new PointF((float)(ox + rxW * scale), (float)(oy - ryW * scale)));
+                    }
+                    for (int i = 0; i <= segsPerCap; i++)
+                    {
+                        double a = Math.PI * 0.5 + Math.PI * i / segsPerCap;
+                        double lx = -halfStraight + r * Math.Cos(a);
+                        double ly = r * Math.Sin(a);
+                        double wx = cxL + lx * cs - ly * ss;
+                        double wy = cyL + lx * ss + ly * cs;
+                        double rxW, ryW;
+                        CamProjectGenerator.RotateXY(wx, wy, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rxW, out ryW);
+                        pts.Add(new PointF((float)(ox + rxW * scale), (float)(oy - ryW * scale)));
+                    }
+                    if (pts.Count >= 3) path.AddPolygon(pts.ToArray());
+                }
+                else
+                {
+                    double hw = Math.Max(0.5, op.WidthX * 0.5);
+                    double hh = Math.Max(0.5, op.WidthY * 0.5);
+                    double r = Math.Max(0.0, Math.Min(op.CornerRadius, Math.Min(hw, hh) - 0.01));
+                    List<PointF> pts = new List<PointF>();
+                    if (r > 0.05)
+                    {
+                        int seg = 6;
+                        double[] acx = new double[] { hw - r, -(hw - r), -(hw - r), hw - r };
+                        double[] acy = new double[] { hh - r, hh - r, -(hh - r), -(hh - r) };
+                        double[] a0 = new double[] { 0, Math.PI * 0.5, Math.PI, Math.PI * 1.5 };
+                        for (int ci = 0; ci < 4; ci++)
+                        {
+                            for (int si = 0; si <= seg; si++)
+                            {
+                                double a = a0[ci] + (Math.PI * 0.5 * si / seg);
+                                double wx = cxL + acx[ci] + r * Math.Cos(a);
+                                double wy = cyL + acy[ci] + r * Math.Sin(a);
+                                double rxW, ryW;
+                                CamProjectGenerator.RotateXY(wx, wy, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rxW, out ryW);
+                                pts.Add(new PointF((float)(ox + rxW * scale), (float)(oy - ryW * scale)));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        double[,] crn = new double[,] { { -hw, -hh }, { hw, -hh }, { hw, hh }, { -hw, hh } };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            double rxW, ryW;
+                            CamProjectGenerator.RotateXY(cxL + crn[i, 0], cyL + crn[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rxW, out ryW);
+                            pts.Add(new PointF((float)(ox + rxW * scale), (float)(oy - ryW * scale)));
+                        }
+                    }
+                    if (pts.Count >= 3) path.AddPolygon(pts.ToArray());
+                }
+                g.FillPath(bossBrush, path);
+                g.DrawPath(bossPen, path);
+            }
+        }
+
         private void PnlCanvas_Paint(object sender, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1575,6 +2345,7 @@ namespace NcStudioProbeGen
             {
                 if (scanForm != null)
                     scanForm.RenderPlot(g, W, H, 2, chkZExag != null && chkZExag.Checked, viewZoom, viewPanX, viewPanY, viewYaw, viewPitch);
+                DrawGizmo3D(g, W, H);
                 return;
             }
 
@@ -1640,80 +2411,111 @@ namespace NcStudioProbeGen
                     return new PointF((float)(mOx + rx * mScale), (float)(mOy - rz * mScale));
                 };
 
-                if (chkShowRest != null && chkShowRest.Checked && lastGenResult != null && lastGenResult.RestBitmap != null)
+                bool useSolid = (chkSolid3D != null && chkSolid3D.Checked && solidRenderer != null);
+                if (useSolid)
                 {
-                    double tlx, tly, trx, try_, blx, bly;
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out tlx, out tly);
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX1, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out trx, out try_);
-                    CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY0, wp.BaseX, wp.BaseY, cA, sA, rotActive, out blx, out bly);
-                    g.DrawImage(lastGenResult.RestBitmap, new PointF[] { proj3(tlx, tly, wp.ZTop), proj3(trx, try_, wp.ZTop), proj3(blx, bly, wp.ZTop) });
+                    solidRenderer.Render3D(g, new Rectangle(0, 0, W, H), project,
+                        viewYaw, viewPitch, viewZoom, viewPanX, viewPanY, zMul, draggingRot || draggingPan,
+                        minX, maxX, minY, maxY, minZ, maxZ);
                 }
-
-                double zBot = wp.ZTop - wp.Thickness;
-                using (Pen wpPen = new Pen(Color.FromArgb(135, 95, 165, 255), 1.3F))
+                else
                 {
-                    wpPen.DashStyle = DashStyle.Dot;
-                    if (wp.Shape == 0)
+                    if (chkShowRest != null && chkShowRest.Checked && lastGenResult != null && lastGenResult.RestBitmap != null)
                     {
-                        PointF[] topPts = new PointF[4], botPts = new PointF[4];
-                        for (int i = 0; i < 4; i++)
-                        {
-                            double rx, ry;
-                            CamProjectGenerator.RotateXY(stockCorners[i, 0], stockCorners[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
-                            topPts[i] = proj3(rx, ry, wp.ZTop);
-                            botPts[i] = proj3(rx, ry, zBot);
-                        }
-                        for (int i = 0; i < 4; i++)
-                        {
-                            int next = (i + 1) % 4;
-                            g.DrawLine(wpPen, topPts[i], topPts[next]);
-                            g.DrawLine(wpPen, botPts[i], botPts[next]);
-                            g.DrawLine(wpPen, topPts[i], botPts[i]);
-                        }
+                        double tlx, tly, trx, try_, blx, bly;
+                        CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out tlx, out tly);
+                        CamProjectGenerator.RotateXY(lastGenResult.RestWorldX1, lastGenResult.RestWorldY1, wp.BaseX, wp.BaseY, cA, sA, rotActive, out trx, out try_);
+                        CamProjectGenerator.RotateXY(lastGenResult.RestWorldX0, lastGenResult.RestWorldY0, wp.BaseX, wp.BaseY, cA, sA, rotActive, out blx, out bly);
+                        g.DrawImage(lastGenResult.RestBitmap, new PointF[] { proj3(tlx, tly, wp.ZTop), proj3(trx, try_, wp.ZTop), proj3(blx, bly, wp.ZTop) });
                     }
-                    else
+
+                    double zBot = wp.ZTop - wp.Thickness;
+                    using (Pen wpPen = new Pen(Color.FromArgb(135, 95, 165, 255), 1.3F))
                     {
-                        double r = Math.Max(0.5, wp.WidthX * 0.5);
-                        PointF prevT = new PointF(), prevB = new PointF();
-                        for (int si = 0; si <= 36; si++)
+                        wpPen.DashStyle = DashStyle.Dot;
+                        if (wp.Shape == 0)
                         {
-                            double a = (2.0 * Math.PI * si) / 36;
-                            double rx, ry;
-                            CamProjectGenerator.RotateXY(wp.BaseX + r * Math.Cos(a), wp.BaseY + r * Math.Sin(a), wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
-                            PointF curT = proj3(rx, ry, wp.ZTop), curB = proj3(rx, ry, zBot);
-                            if (si > 0) { g.DrawLine(wpPen, prevT, curT); g.DrawLine(wpPen, prevB, curB); }
-                            if (si < 36 && si % 9 == 0) g.DrawLine(wpPen, curT, curB);
-                            prevT = curT; prevB = curB;
+                            PointF[] topPts = new PointF[4], botPts = new PointF[4];
+                            for (int i = 0; i < 4; i++)
+                            {
+                                double rx, ry;
+                                CamProjectGenerator.RotateXY(stockCorners[i, 0], stockCorners[i, 1], wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
+                                topPts[i] = proj3(rx, ry, wp.ZTop);
+                                botPts[i] = proj3(rx, ry, zBot);
+                            }
+                            for (int i = 0; i < 4; i++)
+                            {
+                                int next = (i + 1) % 4;
+                                g.DrawLine(wpPen, topPts[i], topPts[next]);
+                                g.DrawLine(wpPen, botPts[i], botPts[next]);
+                                g.DrawLine(wpPen, topPts[i], botPts[i]);
+                            }
+                        }
+                        else
+                        {
+                            double r = Math.Max(0.5, wp.WidthX * 0.5);
+                            PointF prevT = new PointF(), prevB = new PointF();
+                            for (int si = 0; si <= 36; si++)
+                            {
+                                double a = (2.0 * Math.PI * si) / 36;
+                                double rx, ry;
+                                CamProjectGenerator.RotateXY(wp.BaseX + r * Math.Cos(a), wp.BaseY + r * Math.Sin(a), wp.BaseX, wp.BaseY, cA, sA, rotActive, out rx, out ry);
+                                PointF curT = proj3(rx, ry, wp.ZTop), curB = proj3(rx, ry, zBot);
+                                if (si > 0) { g.DrawLine(wpPen, prevT, curT); g.DrawLine(wpPen, prevB, curB); }
+                                if (si < 36 && si % 9 == 0) g.DrawLine(wpPen, curT, curB);
+                                prevT = curT; prevB = curB;
+                            }
                         }
                     }
                 }
                 if (showKmm) scanForm.DrawKmmOverlay3D(g, proj3);
-                using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
-                using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
-                using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
-                using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.1F))
+                if (chkShowToolpath == null || chkShowToolpath.Checked)
                 {
-                    rapidPen.DashStyle = DashStyle.Dash;
-                    for (int pass = 0; pass < 4; pass++)
+                    using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
+                    using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
+                    using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
+                    using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.1F))
                     {
-                        int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
-                        Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
-                        for (int i = 0; i < segs.Count; i++)
+                        rapidPen.DashStyle = DashStyle.Dash;
+                        for (int pass = 0; pass < 4; pass++)
                         {
-                            ToolpathSeg s = segs[i];
-                            if (s.Kind != want) continue;
-                            g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(s.X2, s.Y2, s.Z2));
+                            int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
+                            Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
+                            for (int i = 0; i < segs.Count; i++)
+                            {
+                                ToolpathSeg s = segs[i];
+                                if (s.Kind != want) continue;
+                                g.DrawLine(pn, proj3(s.X1, s.Y1, s.Z1), proj3(s.X2, s.Y2, s.Z2));
+                            }
                         }
                     }
                 }
-                PointF pG54 = proj3(0, 0, 0);
+                // Axis lines from workpiece base (wp.BaseX, wp.BaseY, wp.ZTop)
+                double axLenX = Math.Max(15.0, wp.WidthX * 0.35);
+                double axLenY = Math.Max(15.0, wp.LengthY * 0.35);
+                double axLenZ = Math.Max(10.0, wp.Thickness * 1.1);
+                PointF pBase = proj3(wp.BaseX, wp.BaseY, wp.ZTop);
+                using (Pen axX = new Pen(Color.FromArgb(180, 245, 86, 86), 1.4F))
+                using (Pen axY = new Pen(Color.FromArgb(180, 82, 224, 126), 1.4F))
+                using (Pen axZ = new Pen(Color.FromArgb(180, 95, 175, 255), 1.4F))
+                {
+                    axX.DashStyle = DashStyle.Dash;
+                    axY.DashStyle = DashStyle.Dash;
+                    axZ.DashStyle = DashStyle.Dash;
+                    g.DrawLine(axX, pBase, proj3(wp.BaseX + axLenX, wp.BaseY, wp.ZTop));
+                    g.DrawLine(axY, pBase, proj3(wp.BaseX, wp.BaseY + axLenY, wp.ZTop));
+                    g.DrawLine(axZ, pBase, proj3(wp.BaseX, wp.BaseY, wp.ZTop + axLenZ));
+                }
+
+                PointF pG54 = proj3(wp.BaseX, wp.BaseY, wp.ZTop);
                 using (Pen zp = new Pen(Color.Gold, 2F))
                 using (Font fG = new Font("Consolas", 7.6F, FontStyle.Bold))
                 {
                     g.DrawLine(zp, pG54.X - 7, pG54.Y, pG54.X + 7, pG54.Y);
                     g.DrawLine(zp, pG54.X, pG54.Y - 7, pG54.X, pG54.Y + 7);
-                    g.DrawString("G54 0,0", fG, Brushes.Gold, pG54.X + 7, pG54.Y - 12);
+                    g.DrawString("G54 (0,0)", fG, Brushes.Gold, pG54.X + 7, pG54.Y - 12);
                 }
+                DrawGizmo3D(g, W, H);
                 using (Font fHud = new Font("Consolas", 8.0F, FontStyle.Bold))
                 using (Brush bHud = new SolidBrush(Color.FromArgb(200, 225, 255)))
                     g.DrawString(hud, fHud, bHud, 8, 6);
@@ -1730,6 +2532,9 @@ namespace NcStudioProbeGen
             double midX = (minX + maxX) * 0.5, midY = (minY + maxY) * 0.5;
             double ox = W * 0.5 - midX * scale + viewPanX;
             double oy = (H - 18) * 0.5 + midY * scale + viewPanY;
+            lastViewOx = ox;
+            lastViewOy = oy;
+            lastViewScale = scale;
 
             // Subtle coordinate grid
             using (Pen gridPen = new Pen(Color.FromArgb(24, 31, 44), 1F))
@@ -1784,35 +2589,17 @@ namespace NcStudioProbeGen
                 }
             }
 
-            // Clickable operation markers (hit-test boxes)
+            // Clickable operation markers (hit-test boxes using effective center & feature size)
             for (int oi = 0; oi < project.Operations.Count; oi++)
             {
                 CamOperation op = project.Operations[oi];
-                double cxL = wp.BaseX + op.OffsetX;
-                double cyL = wp.BaseY + op.OffsetY;
-                double hw = 6.0, hh = 6.0;
-                if (op.Kind == CamOpKind.HoleSingle) { hw = hh = Math.Max(4.0, op.HoleD * 0.5); }
-                else if (op.Kind == CamOpKind.HoleGrid)
-                {
-                    double gw = Math.Max(0, (op.CountX - 1) * op.StepX);
-                    double gh = Math.Max(0, (op.CountY - 1) * op.StepY);
-                    cxL += gw * 0.5; cyL += gh * 0.5;
-                    hw = gw * 0.5 + Math.Max(4.0, op.HoleD * 0.5);
-                    hh = gh * 0.5 + Math.Max(4.0, op.HoleD * 0.5);
-                }
-                else if (op.Kind == CamOpKind.HoleCircle) { hw = hh = Math.Max(6.0, op.CircleDiameter * 0.5 + op.HoleD * 0.5); }
-                else if (op.Kind == CamOpKind.RectPocket || op.Kind == CamOpKind.FaceMill || op.Kind == CamOpKind.Chamfer45)
-                {
-                    hw = Math.Max(4.0, op.WidthX * 0.5);
-                    hh = Math.Max(4.0, op.WidthY * 0.5);
-                    if (op.OriginMode == 1) { cxL += hw; cyL += hh; }
-                }
-                else if (op.Kind == CamOpKind.Slot)
-                {
-                    hw = Math.Max(4.0, op.SlotLength * 0.5);
-                    hh = Math.Max(4.0, op.SlotWidth * 0.5);
-                    if (op.OriginMode == 1) cxL += hw;
-                }
+                double effCx, effCy, fSzX, fSzY;
+                op.GetEffectiveCenterOffset(wp, out effCx, out effCy);
+                op.GetFeatureSize(out fSzX, out fSzY);
+                double cxL = wp.BaseX + effCx;
+                double cyL = wp.BaseY + effCy;
+                double hw = Math.Max(4.0, fSzX * 0.5);
+                double hh = Math.Max(4.0, fSzY * 0.5);
                 double rCx, rCy;
                 CamProjectGenerator.RotateXY(cxL, cyL, wp.BaseX, wp.BaseY, cA, sA, rotActive, out rCx, out rCy);
                 RectangleF rect = new RectangleF(
@@ -1821,6 +2608,10 @@ namespace NcStudioProbeGen
                     (float)(hw * 2 * scale) + 8,
                     (float)(hh * 2 * scale) + 8);
                 canvasOpHits.Add(new CanvasOpHit(oi, rect));
+                if (op.Kind == CamOpKind.Boss && op.Enabled)
+                {
+                    DrawBossOverlay2D(g, op, wp, cxL, cyL, ox, oy, scale, cA, sA, rotActive);
+                }
                 if (oi == selectedOpIndex && isCamMode && !inspectorWorkpieceMode)
                 {
                     using (Pen selPen = new Pen(Color.FromArgb(180, 255, 195, 65), 1.4F))
@@ -1837,22 +2628,25 @@ namespace NcStudioProbeGen
             }
 
             // Toolpath segments
-            using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.9F))
-            using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
-            using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.7F))
-            using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.0F))
+            if (chkShowToolpath == null || chkShowToolpath.Checked)
             {
-                rapidPen.DashStyle = DashStyle.Dash;
-                for (int pass = 0; pass < 4; pass++)
+                using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.9F))
+                using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
+                using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.7F))
+                using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.0F))
                 {
-                    int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
-                    Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
-                    for (int i = 0; i < segs.Count; i++)
+                    rapidPen.DashStyle = DashStyle.Dash;
+                    for (int pass = 0; pass < 4; pass++)
                     {
-                        ToolpathSeg s = segs[i];
-                        if (s.Kind != want) continue;
-                        g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
-                                       (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                        int want = (pass == 0) ? 2 : (pass == 1 ? 0 : (pass == 2 ? 3 : 1));
+                        Pen pn = (want == 2) ? partPen : (want == 0 ? rapidPen : (want == 3 ? leadPen : cutPen));
+                        for (int i = 0; i < segs.Count; i++)
+                        {
+                            ToolpathSeg s = segs[i];
+                            if (s.Kind != want) continue;
+                            g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                           (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
+                        }
                     }
                 }
             }
@@ -1965,20 +2759,74 @@ namespace NcStudioProbeGen
                 }
             }
 
-            // G54 (0,0) marker
-            float gx0s = (float)ox, gy0s = (float)oy;
+            // Snap guide lines (cyan for workpiece, magenta for other operations)
+            if (hasSnapX)
+            {
+                Color sc = snapIsWorkpieceX ? Color.FromArgb(220, 0, 225, 255) : Color.FromArgb(220, 255, 85, 225);
+                using (Pen sp = new Pen(sc, 1.4F))
+                {
+                    sp.DashStyle = DashStyle.Dash;
+                    float sx = (float)(ox + snapGuideX * scale);
+                    g.DrawLine(sp, sx, 0, sx, H - 20);
+                }
+            }
+            if (hasSnapY)
+            {
+                Color sc = snapIsWorkpieceY ? Color.FromArgb(220, 0, 225, 255) : Color.FromArgb(220, 255, 85, 225);
+                using (Pen sp = new Pen(sc, 1.4F))
+                {
+                    sp.DashStyle = DashStyle.Dash;
+                    float sy = (float)(oy - snapGuideY * scale);
+                    g.DrawLine(sp, 0, sy, W, sy);
+                }
+            }
+
+            // G54 (0,0) crosshair at workpiece base (wp.BaseX, wp.BaseY)
+            float g54x = (float)(ox + wp.BaseX * scale), g54y = (float)(oy - wp.BaseY * scale);
             using (Pen zp = new Pen(Color.Gold, 2F))
             using (Font fG = new Font("Consolas", 7.6F, FontStyle.Bold))
             {
-                g.DrawLine(zp, gx0s - 7, gy0s, gx0s + 7, gy0s);
-                g.DrawLine(zp, gx0s, gy0s - 7, gx0s, gy0s + 7);
-                g.DrawString("G54 0,0", fG, Brushes.Gold, gx0s + 7, gy0s - 12);
+                g.DrawLine(zp, g54x - 8, g54y, g54x + 8, g54y);
+                g.DrawLine(zp, g54x, g54y - 8, g54x, g54y + 8);
+                g.DrawString("G54 (0,0)", fG, Brushes.Gold, g54x + 8, g54y - 13);
             }
+            if (Math.Abs(wp.BaseX) > 1e-3 || Math.Abs(wp.BaseY) > 1e-3)
+            {
+                float wxz = (float)ox, wyz = (float)oy;
+                using (Pen wp0 = new Pen(Color.FromArgb(140, 180, 195, 215), 1.2F))
+                {
+                    wp0.DashStyle = DashStyle.Dot;
+                    g.DrawLine(wp0, wxz - 6, wyz, wxz + 6, wyz);
+                    g.DrawLine(wp0, wxz, wyz - 6, wxz, wyz + 6);
+                }
+            }
+
+            // Drag coordinate badge
+            if (snapBadgeActive)
+            {
+                string badge = string.Format(CultureInfo.InvariantCulture, "X={0:0.00}  Y={1:0.00}", snapBadgeX, snapBadgeY);
+                if (hasSnapX || hasSnapY) badge += "  [Прилипание]";
+                using (Font fb = new Font("Consolas", 8.0F, FontStyle.Bold))
+                using (Brush bBg = new SolidBrush(Color.FromArgb(225, 16, 22, 32)))
+                using (Pen pBd = new Pen((hasSnapX || hasSnapY) ? Color.Cyan : Color.Gold, 1.2F))
+                {
+                    SizeF bs = g.MeasureString(badge, fb);
+                    float bx = Math.Min(W - bs.Width - 14, Math.Max(6, snapBadgePos.X));
+                    float by = Math.Min(H - bs.Height - 26, Math.Max(22, snapBadgePos.Y));
+                    g.FillRectangle(bBg, bx - 4, by - 3, bs.Width + 8, bs.Height + 6);
+                    g.DrawRectangle(pBd, bx - 4, by - 3, bs.Width + 8, bs.Height + 6);
+                    g.DrawString(badge, fb, Brushes.White, bx, by);
+                }
+            }
+
+            // Bottom-left 2D XYZ triad
+            DrawTriad2D(g, W, H);
+
             using (Font fHud = new Font("Consolas", 8.0F, FontStyle.Bold))
             using (Brush bHud = new SolidBrush(Color.FromArgb(200, 225, 255)))
                 g.DrawString(hud, fHud, bHud, 8, 6);
-            using (Font fLeg = new Font("Segoe UI", 7.5F))
-                g.DrawString("Клик=выбрать операцию | Колесо=зум | ПКМ/ЛКМ=сдвиг | 2×клик=сброс", fLeg, Brushes.LightSlateGray, 8, H - 17);
+            using (Font fLeg = new Font("Segoe UI", 7.4F))
+                g.DrawString("ЛКМ=выбрать/тащить (Alt=без прилип.) | Стрелки=сдвиг | Колесо=зум | ПКМ=пан | 2×клик=сброс", fLeg, Brushes.LightSlateGray, 8, H - 17);
         }
 
         private string SaveProjectFile(string path)
@@ -2007,8 +2855,12 @@ namespace NcStudioProbeGen
         {
             try
             {
-                string full = Path.Combine(main.GetAppDir(), "project_part.nc");
-                SaveProjectFile(full);
+                FlushAllPendingEdits();
+                string fileName;
+                string code = GetActiveSelectedGCode(out fileName);
+                string full = Path.Combine(main.GetAppDir(), fileName);
+                main.SaveGCodeToFile(full, code);
+                lblProjectStatus.Text = "Сохранено: " + Path.GetFileName(full);
                 string msg;
                 main.OpenFileInNcStudio(full, out msg);
                 if (msg.Length > 0) lblProjectStatus.Text = msg;
@@ -2019,7 +2871,8 @@ namespace NcStudioProbeGen
         private void BtnRunDll_Click(object sender, EventArgs e)
         {
             FlushAllPendingEdits();
-            string code = (lastGenResult != null ? lastGenResult.GCode : tbProjectCode.Text) ?? "";
+            string fileName;
+            string code = GetActiveSelectedGCode(out fileName);
             if (code.Contains("' ERROR:"))
             {
                 MessageBox.Show("В программе обнаружена ошибка (' ERROR:).\r\nИсправьте параметры операций перед запуском!",

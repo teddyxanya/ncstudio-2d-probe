@@ -134,6 +134,9 @@ namespace NcStudioProbeGen
 
     public static class DxfImporter
     {
+        private const long MaxDxfFileBytes = 32L * 1024L * 1024L;
+        private const int MaxDxfPairs = 1000000;
+
         private struct LooseSeg
         {
             public double X1, Y1, X2, Y2, Bulge;
@@ -172,7 +175,15 @@ namespace NcStudioProbeGen
 
             try
             {
-                byte[] head = new byte[Math.Min(128, (int)new FileInfo(path).Length)];
+                long fileLen = new FileInfo(path).Length;
+                // Security invariant: cap file size before reading into memory (32-bit x86 DoS guard).
+                if (fileLen > MaxDxfFileBytes)
+                {
+                    res.Success = false;
+                    res.ErrorMessage = "Файл DXF превышает допустимый размер (32 МБ).";
+                    return res;
+                }
+                byte[] head = new byte[Math.Min(128, (int)fileLen)];
                 using (FileStream fs = File.OpenRead(path))
                 {
                     int read = fs.Read(head, 0, head.Length);
@@ -222,6 +233,12 @@ namespace NcStudioProbeGen
                 res.ErrorMessage = "Пустой DXF-текст.";
                 return res;
             }
+            if (text.Length > MaxDxfFileBytes)
+            {
+                res.Success = false;
+                res.ErrorMessage = "Текст DXF превышает допустимый размер (32 МБ).";
+                return res;
+            }
 
             if (text.StartsWith("AutoCAD Binary DXF", StringComparison.OrdinalIgnoreCase) || text.IndexOf('\0') >= 0)
             {
@@ -250,6 +267,12 @@ namespace NcStudioProbeGen
                 }
                 string val = (lines[lineIdx + 1] ?? "").Trim();
                 pairs.Add(new DxfPair(code, val));
+                if (pairs.Count > MaxDxfPairs)
+                {
+                    res.Success = false;
+                    res.ErrorMessage = "Превышен лимит записей DXF (более 1 000 000 пар).";
+                    return res;
+                }
                 lineIdx += 2;
             }
 
@@ -796,7 +819,8 @@ namespace NcStudioProbeGen
         {
             if (s == null || s.Length == 0) return def;
             double v;
-            if (double.TryParse(s.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            // Security invariant: reject NaN/Infinity coordinates from untrusted DXF files.
+            if (double.TryParse(s.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
             return def;
         }

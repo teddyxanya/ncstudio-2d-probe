@@ -12,6 +12,10 @@ namespace NcStudioProbeGen
     /// </summary>
     public static class ProjectSerializer
     {
+        private const int MaxProjectFileBytes = 16 * 1024 * 1024;
+        private const int MaxOperations = 2000;
+        private const int MaxContourVertices = 50000;
+
         public static string AutoSavePath
         {
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "last_project.ncproj"); }
@@ -19,6 +23,7 @@ namespace NcStudioProbeGen
 
         private static string Fmt(double v)
         {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return "0";
             return v.ToString("G17", CultureInfo.InvariantCulture);
         }
 
@@ -26,7 +31,8 @@ namespace NcStudioProbeGen
         {
             string s;
             double v;
-            if (d.TryGetValue(key, out s) && double.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            // Security invariant: reject NaN/Infinity so corrupted .ncproj files cannot poison G-code coordinates.
+            if (d.TryGetValue(key, out s) && double.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
             return def;
         }
@@ -248,6 +254,10 @@ namespace NcStudioProbeGen
 
         public static PartProject DeserializeFromString(string content, ToolLibrary libToUpdate)
         {
+            // Security invariant: bound input size to prevent memory/CPU DoS in 32-bit x86 process.
+            if (content != null && content.Length > MaxProjectFileBytes)
+                throw new InvalidDataException("Файл проекта превышает допустимый размер (16 МБ).");
+
             Dictionary<string, Dictionary<string, string>> sections = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
             string curSec = "";
             if (!string.IsNullOrEmpty(content))
@@ -282,7 +292,7 @@ namespace NcStudioProbeGen
             if (sections.TryGetValue("Project", out secProj))
             {
                 proj.ActiveSetupSide = ParseI(secProj, "ActiveSetupSide", -1);
-                opCount = ParseI(secProj, "OpCount", 0);
+                opCount = Math.Max(0, Math.Min(MaxOperations, ParseI(secProj, "OpCount", 0)));
             }
 
             Dictionary<string, string> secWp;
@@ -410,7 +420,7 @@ namespace NcStudioProbeGen
                     }
                 }
 
-                int vCount = ParseI(d, "ContourVertCount", 0);
+                int vCount = Math.Max(0, Math.Min(MaxContourVertices, ParseI(d, "ContourVertCount", 0)));
                 if (vCount > 0 || d.ContainsKey("ContourClosed"))
                 {
                     op.Contour = new ContourPath();
@@ -429,6 +439,9 @@ namespace NcStudioProbeGen
                                 double.TryParse(p[1].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out vy);
                                 if (p.Length >= 3)
                                     double.TryParse(p[2].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out vb);
+                                if (double.IsNaN(vx) || double.IsInfinity(vx)) vx = 0.0;
+                                if (double.IsNaN(vy) || double.IsInfinity(vy)) vy = 0.0;
+                                if (double.IsNaN(vb) || double.IsInfinity(vb)) vb = 0.0;
                                 op.Contour.Vertices.Add(new ContourVertex(vx, vy, vb));
                             }
                         }
@@ -453,6 +466,9 @@ namespace NcStudioProbeGen
 
         public static PartProject LoadProject(string filePath, ToolLibrary libToUpdate)
         {
+            FileInfo fi = new FileInfo(filePath);
+            if (fi.Length > MaxProjectFileBytes)
+                throw new InvalidDataException("Файл проекта превышает допустимый размер (16 МБ).");
             string content = File.ReadAllText(filePath, Encoding.UTF8);
             return DeserializeFromString(content, libToUpdate);
         }

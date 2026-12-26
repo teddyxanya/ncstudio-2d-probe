@@ -18,7 +18,12 @@ namespace NcStudioProbeGen
         private static string HtmlEsc(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
-            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+            // Security invariant: escape all 5 HTML metacharacters including single quotes.
+            return s.Replace("&", "&amp;")
+                    .Replace("<", "&lt;")
+                    .Replace(">", "&gt;")
+                    .Replace("\"", "&quot;")
+                    .Replace("'", "&#39;");
         }
 
         public static string BuildTextSheet(PartProject proj, CamGenResult genRes)
@@ -259,9 +264,17 @@ namespace NcStudioProbeGen
             {
                 try
                 {
-                    string tmp = Path.Combine(Path.GetTempPath(), "ncstudio_setup_sheet.html");
-                    File.WriteAllText(tmp, html, Encoding.UTF8);
-                    Process.Start(tmp);
+                    // Security invariant: use an unpredictable filename created exclusively (CreateNew)
+                    // to avoid overwriting or following a pre-existing symlink in shared %TEMP%.
+                    string tmp = Path.Combine(Path.GetTempPath(), "ncstudio_setup_" + Guid.NewGuid().ToString("N") + ".html");
+                    using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                    using (StreamWriter sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                    {
+                        sw.Write(html);
+                    }
+                    ProcessStartInfo psi = new ProcessStartInfo(tmp);
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
                 }
                 catch { }
             };

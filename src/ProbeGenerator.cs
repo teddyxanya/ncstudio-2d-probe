@@ -7075,6 +7075,22 @@ namespace NcStudioProbeGen
             RefreshAllFeaturesAndUI();
         }
 
+        /// <summary>
+        /// Neutralizes CSV formula injection (CWE-1236) and strips delimiter/newline characters
+        /// for untrusted text fields exported to CSV measurement reports.
+        /// </summary>
+        public static string SanitizeCsvField(string raw)
+        {
+            string s = (raw ?? "").Replace(";", ",").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
+            if (s.Length > 0)
+            {
+                char c0 = s[0];
+                if (c0 == '=' || c0 == '+' || c0 == '-' || c0 == '@' || c0 == '\t')
+                    s = "'" + s;
+            }
+            return s;
+        }
+
         private void WriteCsvToFile(string filePath)
         {
             StringBuilder sb = new StringBuilder();
@@ -7082,9 +7098,10 @@ namespace NcStudioProbeGen
             for (int i = 0; i < points.Count; i++)
             {
                 ScanPoint p = points[i];
-                string fn = GetFeatureNameById(p.FeatureId).Replace(";", ",").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
+                string fn = SanitizeCsvField(GetFeatureNameById(p.FeatureId));
+                string dir = SanitizeCsvField(p.DirTag);
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3:0.000};{4:0.000};{5:0.000}",
-                    i + 1, fn, p.DirTag, p.X, p.Y, p.Z));
+                    i + 1, fn, dir, p.X, p.Y, p.Z));
             }
             File.WriteAllText(filePath, sb.ToString(), new UTF8Encoding(true));
         }

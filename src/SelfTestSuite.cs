@@ -1940,6 +1940,54 @@ namespace NcStudioProbeGen
                 }
                 if (injRes.GCode.IndexOf("OP 1: Pocket", StringComparison.Ordinal) < 0 || injRes.GCode.IndexOf("TEXT ENGRAVE \"AB", StringComparison.Ordinal) < 0)
                     throw new InvalidOperationException("Security regression: legitimate operation name / engraving text missing from G-code comment");
+
+                // 17g. Security regression: ProjectSerializer bounds OpCount/ContourVertCount and rejects NaN/Infinity
+                string badProj =
+                    "[Project]\r\nOpCount=999999999\r\n" +
+                    "[Workpiece]\r\nWidthX=NaN\r\nLengthY=Infinity\r\nThickness=10\r\n" +
+                    "[Op_0]\r\nKind=7\r\nDepth=-Infinity\r\nContourClosed=1\r\nContourVertCount=999999999\r\nV_0=NaN;Infinity;NaN\r\nV_1=10;20;0.5\r\n";
+                PartProject safeProj = ProjectSerializer.DeserializeFromString(badProj, null);
+                if (double.IsNaN(safeProj.Workpiece.WidthX) || double.IsInfinity(safeProj.Workpiece.LengthY))
+                    throw new InvalidOperationException("Security regression: ProjectSerializer accepted NaN/Infinity workpiece dimensions");
+                if (safeProj.Operations.Count != 1)
+                    throw new InvalidOperationException("Security regression: ProjectSerializer OpCount clamping broke valid op loading");
+                if (double.IsNaN(safeProj.Operations[0].Depth) || double.IsInfinity(safeProj.Operations[0].Depth))
+                    throw new InvalidOperationException("Security regression: ProjectSerializer accepted Infinity depth");
+                if (safeProj.Operations[0].Contour == null || safeProj.Operations[0].Contour.Vertices.Count != 2)
+                    throw new InvalidOperationException("Security regression: ProjectSerializer ContourVertCount clamping failed");
+                ContourVertex cv0 = safeProj.Operations[0].Contour.Vertices[0];
+                if (double.IsNaN(cv0.X) || double.IsInfinity(cv0.Y) || double.IsNaN(cv0.Bulge))
+                    throw new InvalidOperationException("Security regression: ProjectSerializer accepted NaN/Infinity contour vertex");
+
+                // 17h. Security regression: DxfImporter rejects NaN/Infinity coordinates
+                string nanDxf =
+                    "0\nSECTION\n2\nENTITIES\n" +
+                    "0\nLINE\n8\n0\n10\nNaN\n20\n0\n11\n10\n21\nInfinity\n" +
+                    "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n20\n21\n0\n" +
+                    "0\nENDSEC\n0\nEOF\n";
+                DxfImportResult nanRes = DxfImporter.ParseText(nanDxf, false);
+                if (nanRes.Success && (double.IsNaN(nanRes.MinX) || double.IsInfinity(nanRes.MaxY)))
+                    throw new InvalidOperationException("Security regression: DxfImporter produced NaN/Infinity bounds");
+
+                // 17i. Security regression: SetupSheetExporter escapes single quotes and HTML metacharacters
+                PartProject xssProj = new PartProject();
+                CamOperation xssOp = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                xssOp.Name = "<img src=x onerror='alert(1)'>";
+                xssProj.AddOperation(xssOp);
+                string xssHtml = SetupSheetExporter.BuildHtmlSheet(xssProj, CamProjectGenerator.Generate(xssProj, null, null));
+                if (xssHtml.Contains("<img src=x") || xssHtml.Contains("'alert(1)'"))
+                    throw new InvalidOperationException("Security regression: SetupSheetExporter failed to escape HTML/quotes");
+                if (!xssHtml.Contains("&#39;alert(1)&#39;"))
+                    throw new InvalidOperationException("Security regression: SetupSheetExporter must escape single quotes as &#39;");
+
+                // 17j. Security regression: ScanForm.SanitizeCsvField neutralizes CSV formula injection (CWE-1236)
+                string csvFormula = ScanForm.SanitizeCsvField("=cmd|' /C calc'!A0");
+                if (!csvFormula.StartsWith("'="))
+                    throw new InvalidOperationException("Security regression: SanitizeCsvField did not neutralize leading '='");
+                if (!ScanForm.SanitizeCsvField("+1+1").StartsWith("'+") || !ScanForm.SanitizeCsvField("@SUM(A1)").StartsWith("'@"))
+                    throw new InvalidOperationException("Security regression: SanitizeCsvField did not neutralize leading '+'/'@'");
+                if (ScanForm.SanitizeCsvField("Circle_1") != "Circle_1")
+                    throw new InvalidOperationException("Security regression: SanitizeCsvField altered safe feature name");
             }
         }
 

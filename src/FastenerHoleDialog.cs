@@ -113,13 +113,16 @@ namespace NcStudioProbeGen
             startZ = 0.0;
             toolD = 3.0;
 
-            Form dlg = new Form();
+            using (Form dlg = new Form())
+            using (ToolTip tip = new ToolTip())
+            {
             dlg.Text = "Отверстие под стандартный винт (DIN 912 / DIN 7991)";
             dlg.Size = new Size(430, 345);
             dlg.StartPosition = FormStartPosition.CenterParent;
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
+            dlg.KeyPreview = true;
             dlg.BackColor = Color.FromArgb(24, 29, 38);
             dlg.ForeColor = Color.White;
             dlg.Font = new Font("Segoe UI", 9.0F);
@@ -160,6 +163,10 @@ namespace NcStudioProbeGen
             Label lSz = new Label { Text = "Верх Z / Фреза D:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
             TextBox tbStartZ = new TextBox { Location = new Point(156, y), Size = new Size(110, 24), BackColor = Color.FromArgb(17, 21, 28), ForeColor = Color.White, Text = "0" };
             TextBox tbToolD = new TextBox { Location = new Point(276, y), Size = new Size(110, 24), BackColor = Color.FromArgb(17, 21, 28), ForeColor = Color.White, Text = "3" };
+            tip.SetToolTip(tbX, "Смещение центра отверстия по X от центра заготовки, мм");
+            tip.SetToolTip(tbY, "Смещение центра отверстия по Y от центра заготовки, мм");
+            tip.SetToolTip(tbStartZ, "Уровень верха отверстия от Z0 заготовки, мм (>= 0)");
+            tip.SetToolTip(tbToolD, "Диаметр фрезы или сверла, мм (минимум 0.5)");
             y += 38;
 
             Label lblSpec = new Label
@@ -175,6 +182,7 @@ namespace NcStudioProbeGen
 
             Action updatePreview = delegate
             {
+                lblSpec.ForeColor = Color.FromArgb(146, 238, 155);
                 FastenerSizeSpec sp = StandardSizes[Math.Max(0, cbSize.SelectedIndex)];
                 if (cbStd.SelectedIndex == 0)
                 {
@@ -199,6 +207,31 @@ namespace NcStudioProbeGen
             updatePreview();
 
             bool ok = false;
+            Color inputBg = Color.FromArgb(17, 21, 28), errBg = Color.FromArgb(72, 28, 32);
+            double px = 0.0, py = 0.0, psz = 0.0, ptd = 3.0;
+            Func<TextBox, double, bool, string, double> readNum = null;
+            bool validAll = true;
+            readNum = delegate(TextBox tb, double minVal, bool checkMin, string name)
+            {
+                double v;
+                if (double.TryParse(tb.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && (!checkMin || v >= minVal))
+                { tb.BackColor = inputBg; return v; }
+                validAll = false;
+                tb.BackColor = errBg;
+                lblSpec.ForeColor = Color.FromArgb(255, 138, 128);
+                lblSpec.Text = checkMin
+                    ? string.Format(CultureInfo.InvariantCulture, "Ошибка ввода: «{0}» должно быть числом ≥ {1:0.##}.", name, minVal)
+                    : string.Format(CultureInfo.InvariantCulture, "Ошибка ввода: «{0}» должно быть числом.", name);
+                tb.Focus(); tb.SelectAll();
+                return 0.0;
+            };
+            EventHandler clearErr = delegate
+            {
+                tbX.BackColor = tbY.BackColor = tbStartZ.BackColor = tbToolD.BackColor = inputBg;
+                updatePreview();
+            };
+            tbX.TextChanged += clearErr; tbY.TextChanged += clearErr; tbStartZ.TextChanged += clearErr; tbToolD.TextChanged += clearErr;
+
             Button btnOk = new Button
             {
                 Text = "Добавить операции",
@@ -209,34 +242,37 @@ namespace NcStudioProbeGen
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 8.8F, FontStyle.Bold)
             };
-            btnOk.Click += delegate { ok = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+            btnOk.Click += delegate
+            {
+                validAll = true;
+                px = readNum(tbX, 0.0, false, "Координата X");
+                if (validAll) py = readNum(tbY, 0.0, false, "Координата Y");
+                if (validAll) psz = readNum(tbStartZ, 0.0, true, "Верх Z");
+                if (validAll) ptd = readNum(tbToolD, 0.5, true, "Фреза D");
+                if (!validAll) return;
+                ok = true; dlg.DialogResult = DialogResult.OK; dlg.Close();
+            };
 
             Button btnCancel = new Button
             {
                 Text = "Отмена",
+                DialogResult = DialogResult.Cancel,
                 Location = new Point(316, 262),
                 Size = new Size(85, 30),
                 BackColor = Color.FromArgb(52, 62, 82),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
             };
-            btnCancel.Click += delegate { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
 
             dlg.Controls.AddRange(new Control[] { lStd, cbStd, lSize, cbSize, lPos, tbX, tbY, lSz, tbStartZ, tbToolD, lblSpec, btnOk, btnCancel });
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+            dlg.ActiveControl = cbSize;
             dlg.ShowDialog(owner);
 
-            if (ok)
-            {
-                standardIdx = cbStd.SelectedIndex;
-                sizeIdx = cbSize.SelectedIndex;
-                double.TryParse(tbX.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out offX);
-                double.TryParse(tbY.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out offY);
-                double.TryParse(tbStartZ.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out startZ);
-                if (!double.TryParse(tbToolD.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out toolD) || toolD < 0.5)
-                    toolD = 3.0;
-            }
-            dlg.Dispose();
+            if (ok) { standardIdx = cbStd.SelectedIndex; sizeIdx = cbSize.SelectedIndex; offX = px; offY = py; startZ = psz; toolD = ptd; }
             return ok;
+            }
         }
     }
 }

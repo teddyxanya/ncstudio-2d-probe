@@ -521,28 +521,29 @@ namespace NcStudioProbeGen
                         PointF[] outerTopPts = ProjectLoop(stockTopLoop, deckZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
                         topPath.AddPolygon(outerTopPts);
 
+                        PointF[][] cutoutLipPts = new PointF[cutouts.Count][];
                         for (int i = 0; i < cutouts.Count; i++)
                         {
                             CutoutInfo cu = cutouts[i];
                             List<Vec2> holeLip = (cu.OuterChamferLoop != null) ? cu.OuterChamferLoop : cu.InnerLoop;
                             PointF[] holePts = ProjectLoop(holeLip, cu.TopZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
                             if (holePts.Length >= 3)
+                            {
+                                cutoutLipPts[i] = holePts;
                                 topPath.AddPolygon(holePts);
+                            }
                         }
 
                         Color topCol = ShadeColor(ColTopAluminum, 0, 0, 1, cA, sA, rotActive, cyaw, syaw, cp, sp, 0.44, 0.50, 0.16, 26.0, false);
                         using (Brush br = new SolidBrush(topCol))
                             g.FillPath(br, topPath);
 
-                        // Crisp outer & cutout lip edges
+                        // Crisp outer & cutout lip edges (reuse projected arrays to avoid redundant ProjectLoop calls)
                         g.DrawPolygon(edgePen, outerTopPts);
-                        for (int i = 0; i < cutouts.Count; i++)
+                        for (int i = 0; i < cutoutLipPts.Length; i++)
                         {
-                            CutoutInfo cu = cutouts[i];
-                            List<Vec2> holeLip = (cu.OuterChamferLoop != null) ? cu.OuterChamferLoop : cu.InnerLoop;
-                            PointF[] holePts = ProjectLoop(holeLip, cu.TopZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
-                            if (holePts.Length >= 3)
-                                g.DrawPolygon(edgePen, holePts);
+                            if (cutoutLipPts[i] != null)
+                                g.DrawPolygon(edgePen, cutoutLipPts[i]);
                         }
                     }
 
@@ -719,23 +720,28 @@ namespace NcStudioProbeGen
 
             quads.Sort(delegate(WallQuad q1, WallQuad q2) { return q2.Depth.CompareTo(q1.Depth); });
 
+            // Reuse a single GDI+ brush/pen across all quads to avoid hundreds of native handle allocations per frame.
             PointF[] poly = new PointF[4];
-            for (int i = 0; i < quads.Count; i++)
+            using (SolidBrush br = new SolidBrush(Color.Empty))
+            using (Pen seamPen = isRound ? new Pen(Color.Empty, 0.6F) : null)
             {
-                WallQuad q = quads[i];
-                poly[0] = q.P0; poly[1] = q.P1; poly[2] = q.P2; poly[3] = q.P3;
-                using (Brush br = new SolidBrush(q.Fill))
-                    g.FillPolygon(br, poly);
-                // Match fill edge slightly to eliminate hairline anti-alias gaps on curved walls
-                if (isRound)
+                for (int i = 0; i < quads.Count; i++)
                 {
-                    using (Pen seamPen = new Pen(q.Fill, 0.6F))
+                    WallQuad q = quads[i];
+                    poly[0] = q.P0; poly[1] = q.P1; poly[2] = q.P2; poly[3] = q.P3;
+                    br.Color = q.Fill;
+                    g.FillPolygon(br, poly);
+                    // Match fill edge slightly to eliminate hairline anti-alias gaps on curved walls
+                    if (seamPen != null)
+                    {
+                        seamPen.Color = q.Fill;
                         g.DrawPolygon(seamPen, poly);
+                    }
+                    if (q.DrawTop) g.DrawLine(edgePen, q.P3, q.P2);
+                    if (q.DrawBot) g.DrawLine(edgePen, q.P0, q.P1);
+                    if (q.DrawEdge03) g.DrawLine(edgePen, q.P0, q.P3);
+                    if (q.DrawEdge12) g.DrawLine(edgePen, q.P1, q.P2);
                 }
-                if (q.DrawTop) g.DrawLine(edgePen, q.P3, q.P2);
-                if (q.DrawBot) g.DrawLine(edgePen, q.P0, q.P1);
-                if (q.DrawEdge03) g.DrawLine(edgePen, q.P0, q.P3);
-                if (q.DrawEdge12) g.DrawLine(edgePen, q.P1, q.P2);
             }
         }
 
@@ -798,22 +804,27 @@ namespace NcStudioProbeGen
 
             quads.Sort(delegate(WallQuad q1, WallQuad q2) { return q2.Depth.CompareTo(q1.Depth); });
 
+            // Reuse a single GDI+ brush/pen across all bevel quads to avoid per-quad native handle churn.
             PointF[] poly = new PointF[4];
-            for (int i = 0; i < quads.Count; i++)
+            using (SolidBrush br = new SolidBrush(Color.Empty))
+            using (Pen seamPen = isRound ? new Pen(Color.Empty, 0.6F) : null)
             {
-                WallQuad q = quads[i];
-                poly[0] = q.P0; poly[1] = q.P1; poly[2] = q.P2; poly[3] = q.P3;
-                using (Brush br = new SolidBrush(q.Fill))
-                    g.FillPolygon(br, poly);
-                if (isRound)
+                for (int i = 0; i < quads.Count; i++)
                 {
-                    using (Pen seamPen = new Pen(q.Fill, 0.6F))
+                    WallQuad q = quads[i];
+                    poly[0] = q.P0; poly[1] = q.P1; poly[2] = q.P2; poly[3] = q.P3;
+                    br.Color = q.Fill;
+                    g.FillPolygon(br, poly);
+                    if (seamPen != null)
+                    {
+                        seamPen.Color = q.Fill;
                         g.DrawPolygon(seamPen, poly);
+                    }
+                    if (q.DrawTop) g.DrawLine(edgePen, q.P3, q.P2);
+                    if (q.DrawBot) g.DrawLine(edgePen, q.P0, q.P1);
+                    if (q.DrawEdge03) g.DrawLine(edgePen, q.P0, q.P3);
+                    if (q.DrawEdge12) g.DrawLine(edgePen, q.P1, q.P2);
                 }
-                if (q.DrawTop) g.DrawLine(edgePen, q.P3, q.P2);
-                if (q.DrawBot) g.DrawLine(edgePen, q.P0, q.P1);
-                if (q.DrawEdge03) g.DrawLine(edgePen, q.P0, q.P3);
-                if (q.DrawEdge12) g.DrawLine(edgePen, q.P1, q.P2);
             }
         }
 

@@ -261,12 +261,6 @@ namespace NcStudioProbeGen
             finally { suppressGrid = false; }
         }
 
-        private void RenumberRows()
-        {
-            for (int i = 0; i < grid.Rows.Count; i++)
-                grid.Rows[i].Cells[0].Value = (i + 1).ToString(CultureInfo.InvariantCulture);
-        }
-
         private static double ParseCell(object val, double def)
         {
             if (val == null) return def;

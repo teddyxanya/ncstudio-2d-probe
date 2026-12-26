@@ -200,6 +200,20 @@ namespace NcStudioProbeGen
             return sb.ToString();
         }
 
+        private static void PromptAndSave(IWin32Window owner, string filter, string defaultFileName, string content)
+        {
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Filter = filter;
+                sfd.FileName = defaultFileName;
+                if (sfd.ShowDialog(owner) == DialogResult.OK)
+                {
+                    File.WriteAllText(sfd.FileName, content, Encoding.UTF8);
+                    MessageBox.Show(owner, "Сохранено: " + sfd.FileName, "Лист наладки", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+        }
+
         public static void ShowSetupSheetDialog(IWin32Window owner, PartProject proj, CamGenResult genRes)
         {
             string txt = BuildTextSheet(proj, genRes);
@@ -231,31 +245,13 @@ namespace NcStudioProbeGen
             Button btnSaveHtml = new Button { Text = "Сохранить .html", Width = 130, Dock = DockStyle.Left, BackColor = Color.FromArgb(31, 92, 168), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             btnSaveHtml.Click += delegate
             {
-                using (SaveFileDialog sfd = new SaveFileDialog())
-                {
-                    sfd.Filter = "HTML Лист наладки (*.html)|*.html";
-                    sfd.FileName = "setup_sheet.html";
-                    if (sfd.ShowDialog(dlg) == DialogResult.OK)
-                    {
-                        File.WriteAllText(sfd.FileName, html, Encoding.UTF8);
-                        MessageBox.Show(dlg, "Сохранено: " + sfd.FileName, "Лист наладки", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                }
+                PromptAndSave(dlg, "HTML Лист наладки (*.html)|*.html", "setup_sheet.html", html);
             };
 
             Button btnSaveTxt = new Button { Text = "Сохранить .txt", Width = 120, Dock = DockStyle.Left, BackColor = Color.FromArgb(46, 72, 112), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             btnSaveTxt.Click += delegate
             {
-                using (SaveFileDialog sfd = new SaveFileDialog())
-                {
-                    sfd.Filter = "Текстовый лист наладки (*.txt)|*.txt";
-                    sfd.FileName = "setup_sheet.txt";
-                    if (sfd.ShowDialog(dlg) == DialogResult.OK)
-                    {
-                        File.WriteAllText(sfd.FileName, txt, Encoding.UTF8);
-                        MessageBox.Show(dlg, "Сохранено: " + sfd.FileName, "Лист наладки", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                }
+                PromptAndSave(dlg, "Текстовый лист наладки (*.txt)|*.txt", "setup_sheet.txt", txt);
             };
 
             Button btnOpenBrowser = new Button { Text = "Открыть в браузере", Width = 150, Dock = DockStyle.Left, BackColor = Color.FromArgb(38, 92, 62), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };

@@ -19,58 +19,54 @@ namespace NcStudioProbeGen
             return v.ToString("0.####", CultureInfo.InvariantCulture);
         }
 
+        private static void AppendPair(StringBuilder sb, string code, string value)
+        {
+            sb.AppendLine(code);
+            sb.AppendLine(value);
+        }
+
+        private static void AppendEntityHeader(StringBuilder sb, string entityType, string layer)
+        {
+            AppendPair(sb, "0", entityType);
+            AppendPair(sb, "8", layer);
+        }
+
+        private static double NormalizeDeg(double deg)
+        {
+            while (deg < 0.0) deg += 360.0;
+            while (deg >= 360.0) deg -= 360.0;
+            return deg;
+        }
+
         private static void AddLine(StringBuilder sb, string layer, double x1, double y1, double x2, double y2)
         {
-            sb.AppendLine("0");
-            sb.AppendLine("LINE");
-            sb.AppendLine("8");
-            sb.AppendLine(layer);
-            sb.AppendLine("10");
-            sb.AppendLine(F(x1));
-            sb.AppendLine("20");
-            sb.AppendLine(F(y1));
-            sb.AppendLine("11");
-            sb.AppendLine(F(x2));
-            sb.AppendLine("21");
-            sb.AppendLine(F(y2));
+            AppendEntityHeader(sb, "LINE", layer);
+            AppendPair(sb, "10", F(x1));
+            AppendPair(sb, "20", F(y1));
+            AppendPair(sb, "11", F(x2));
+            AppendPair(sb, "21", F(y2));
         }
 
         private static void AddCircle(StringBuilder sb, string layer, double cx, double cy, double r)
         {
             if (r < 1e-4) return;
-            sb.AppendLine("0");
-            sb.AppendLine("CIRCLE");
-            sb.AppendLine("8");
-            sb.AppendLine(layer);
-            sb.AppendLine("10");
-            sb.AppendLine(F(cx));
-            sb.AppendLine("20");
-            sb.AppendLine(F(cy));
-            sb.AppendLine("40");
-            sb.AppendLine(F(r));
+            AppendEntityHeader(sb, "CIRCLE", layer);
+            AppendPair(sb, "10", F(cx));
+            AppendPair(sb, "20", F(cy));
+            AppendPair(sb, "40", F(r));
         }
 
         private static void AddArc(StringBuilder sb, string layer, double cx, double cy, double r, double startDeg, double endDeg)
         {
             if (r < 1e-4) return;
-            while (startDeg < 0.0) startDeg += 360.0;
-            while (startDeg >= 360.0) startDeg -= 360.0;
-            while (endDeg < 0.0) endDeg += 360.0;
-            while (endDeg >= 360.0) endDeg -= 360.0;
-            sb.AppendLine("0");
-            sb.AppendLine("ARC");
-            sb.AppendLine("8");
-            sb.AppendLine(layer);
-            sb.AppendLine("10");
-            sb.AppendLine(F(cx));
-            sb.AppendLine("20");
-            sb.AppendLine(F(cy));
-            sb.AppendLine("40");
-            sb.AppendLine(F(r));
-            sb.AppendLine("50");
-            sb.AppendLine(F(startDeg));
-            sb.AppendLine("51");
-            sb.AppendLine(F(endDeg));
+            startDeg = NormalizeDeg(startDeg);
+            endDeg = NormalizeDeg(endDeg);
+            AppendEntityHeader(sb, "ARC", layer);
+            AppendPair(sb, "10", F(cx));
+            AppendPair(sb, "20", F(cy));
+            AppendPair(sb, "40", F(r));
+            AppendPair(sb, "50", F(startDeg));
+            AppendPair(sb, "51", F(endDeg));
         }
 
         private static void AddRoundedRect(StringBuilder sb, string layer, double cx, double cy, double wx, double wy, double cornerR)

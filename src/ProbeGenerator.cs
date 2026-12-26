@@ -5530,15 +5530,6 @@ namespace NcStudioProbeGen
             return b;
         }
 
-        private Button MakeActionBtn(string text, int x, int y, int w, Color bg)
-        {
-            Button b = new Button();
-            b.Text = text; b.Location = new Point(x, y); b.Size = new Size(w, 34);
-            b.BackColor = bg; b.ForeColor = Color.White; b.FlatStyle = FlatStyle.Flat;
-            b.Font = new Font("Segoe UI", 8.6F, FontStyle.Bold);
-            return b;
-        }
-
         private void AddGridField(Control parent, string lbl, string def, out TextBox tb, int x, int y)
         {
             Label l = new Label(); l.Text = lbl; l.Location = new Point(x, y); l.Size = new Size(100, 16);

@@ -1,5 +1,34 @@
 # Changelog
 
+## v6.5.2 — 2026-12-27
+- **Безопасность (4 изменения):**
+  - `src/ProjectSerializer.cs`: ограничение размера `.ncproj` (16 МБ), лимиты `OpCount` (2000) и `ContourVertCount` (50000), защита от `NaN`/`Infinity` в `ParseD`, `Fmt` и вершинах контура.
+  - `src/DxfImporter.cs`: ограничение размера DXF (32 МБ) и числа пар групп (1 000 000), защита от `NaN`/`Infinity` в `ParseD`.
+  - `src/SetupSheetExporter.cs`: экранирование одинарной кавычки (`&#39;`) в `HtmlEsc`, уникальное имя временного файла `ncstudio_setup_<guid>.html` через `FileMode.CreateNew` и запуск с `UseShellExecute = true`.
+  - `src/ProbeGenerator.cs`: защита от CSV Formula Injection (CWE-1236) через `ScanForm.SanitizeCsvField` для текстовых полей (`fn`, `DirTag`) в `WriteCsvToFile`.
+  - `src/SelfTestSuite.cs`: добавлены регрессионные тесты безопасности `17g`–`17j`.
+- **Производительность (4 изменения):**
+  - `src/DxfImporter.cs`: пространственный хэш 3×3 в `ChainLooseSegments` с квадратами расстояний и `backChain.Add()` + `Reverse()` (O(n²) → O(n)).
+  - `src/PartProject.cs`: переиспользование буфера `bt[]` in-place в превью доработки вместо выделения третьего полнокадрового массива `bo[]` (~33% меньше пиковых аллокаций).
+  - `src/MillForm.cs`: кэширование статических `Pen` и `ToolpathPassOrder` в `DrawToolpathPasses2D`/`DrawToolpathPasses3D` (минус 4 нативных `Pen` и 1 `int[]` на кадр).
+  - `src/UnifiedWorkspaceForm.cs`: кэширование статических `Pen`, `Brush`, `Font` и массивов в `DrawDimLine`, `DrawTriad2D`, `DrawGizmo3D` (~30–50 хендлов на перерисовку).
+- **UX и доступность (4 изменения):**
+  - `src/ToolLibrary.cs`: `KeyPreview`, `CancelButton` (Escape), подсказки `ToolTip` с освобождением ресурсов, подтверждение сброса и инлайн-валидация числовых полей.
+  - `src/MillForm.cs` (`ContourPointsDialog`): `KeyPreview`, `AcceptButton`/`CancelButton`, подсказки `ToolTip`, `AccessibleName` для таблицы вершин, удаление строки по `Delete` и подсветка ошибок в ячейках.
+  - `src/UnifiedWorkspaceForm.cs`: `AccessibleName` и `ToolTip` на кнопках `▲`, `▼`, `Дубл.`, `Удал.`, `↶`, `↷`, горячие клавиши `Delete` и `Ctrl+D`, уведомление в статус-баре с подсказкой `Ctrl+Z`.
+  - `src/ProbeGenerator.cs` (`ScanForm.InitScanUI`): `AccessibleName` и `ToolTip` на компасе замеров и элементах управления.
+- **Чистота кода (4 изменения):**
+  - `src/MillForm.cs`: удалён неиспользуемый приватный метод `RenumberRows()`.
+  - `src/ProbeGenerator.cs`: удалён неиспользуемый приватный метод `MakeActionBtn(string, int, int, int, Color)`.
+  - `src/DxfExporter.cs`: выделены `AppendPair()`, `AppendEntityHeader()`, `NormalizeDeg()` для устранения дублирования в `AddLine`/`AddCircle`/`AddArc`.
+  - `src/SetupSheetExporter.cs`: выделен хелпер `PromptAndSave()` для устранения дублирования сохранения `.html` и `.txt`.
+
+## v6.5.1 — 2026-12-27
+- **Безопасность (`src/PartProject.cs`, `src/SelfTestSuite.cs`):** в `PartProject.ToAsciiSafe` добавлена очистка управляющих ASCII-символов (`c < 32 || c == 127` → пробел), чтобы строки `op.Name` и `op.EngraveText` (в т.ч. из `.ncproj`) не могли внедрить произвольные строки G-кода через `\r`/`\n`; добавлен регрессионный тест `17f`.
+- **Производительность (`src/SolidModelRenderer.cs`):** в `DrawExtrudedWalls` и `DrawChamferBevel` переиспользуются единые `SolidBrush` и `Pen` вместо создания/удаления GDI+-хендлов на каждый квад; в `Render3D` спроецированные контуры вырезов (`cutoutLipPts`) кэшируются и переиспользуются для заливки и обводки рёбер.
+- **UX и доступность (`src/FastenerHoleDialog.cs`):** добавлены `AcceptButton`/`CancelButton`/`KeyPreview`, фокус на выборе размера (`ActiveControl = cbSize`), `ToolTip`-подсказки для полей `X`, `Y`, `Верх Z`, `Фреза D`, инлайн-валидация с подсветкой ошибочных полей и гарантированное освобождение `Form`/`ToolTip` через `using`.
+- **Чистота кода (`src/DxfImporter.cs`):** 4 дублирующихся инлайн-расчёта евклидова расстояния заменены на вызов существующего хелпера `Dist()`.
+
 ## v6.5.0 — 2026-12-23
 - **Уровень верха операции `Верх Z / Уступ` (`StartZ`):** добавлено поле `StartZ` для всех операций (утопленные бобышки, ступенчатые карманы, отверстия на дне кармана), автоматическое наследование `StartZ` ассоциативными фасками, генерация G-кода без резания воздуха (с безопасным `SafeZ` выше `ZTop + StockTopZ`) и корректный 3D-рендер уступа в `SolidModelRenderer.cs`.
 - **Сохранение/открытие проекта (`.ncproj`) и автосохранение (`src/ProjectSerializer.cs`):** полная сериализация заготовки с припусками, всех операций, фасок, `StartZ`, мостиков, сторон, текста и библиотеки инструментов; автоматическое сохранение `last_project.ncproj` при закрытии и восстановление при запуске.

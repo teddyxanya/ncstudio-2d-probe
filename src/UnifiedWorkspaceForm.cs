@@ -2894,48 +2894,65 @@ namespace NcStudioProbeGen
             if (pnlCanvas != null && pnlCanvas.Visible) pnlCanvas.Invalidate();
         }
 
+        // Cached GDI+ resources for 2D/3D overlay helpers (avoids ~20-50 native handle allocations per repaint frame).
+        private static readonly Pen dimPenNorm = new Pen(Color.FromArgb(100, 210, 240), 1.0F);
+        private static readonly Pen dimPenHi = new Pen(Color.FromArgb(255, 165, 38), 1.8F);
+        private static readonly Brush dimBrushNorm = new SolidBrush(Color.FromArgb(100, 210, 240));
+        private static readonly Brush dimBrushHi = new SolidBrush(Color.FromArgb(255, 165, 38));
+        private static readonly Brush dimBgBrush = new SolidBrush(Color.FromArgb(215, 15, 19, 26));
+        private static readonly Brush triadBgBrush = new SolidBrush(Color.FromArgb(160, 14, 18, 26));
+        private static readonly Brush gizmoBgBrush = new SolidBrush(Color.FromArgb(165, 14, 18, 26));
+        private static readonly Pen gizmoBorderPen = new Pen(Color.FromArgb(90, 90, 110, 140), 1.0F);
+        private static readonly Pen axisPenX = new Pen(Color.FromArgb(245, 86, 86), 2.0F);
+        private static readonly Pen axisPenY = new Pen(Color.FromArgb(82, 224, 126), 2.0F);
+        private static readonly Pen axisPenZ = new Pen(Color.FromArgb(95, 175, 255), 1.8F);
+        private static readonly Brush axisBrushX = new SolidBrush(Color.FromArgb(245, 86, 86));
+        private static readonly Brush axisBrushY = new SolidBrush(Color.FromArgb(82, 224, 126));
+        private static readonly Brush axisBrushZ = new SolidBrush(Color.FromArgb(95, 175, 255));
+        private static readonly Font axisLabelFont = new Font("Consolas", 7.8F, FontStyle.Bold);
+        private static readonly string[] gizmoLabels = new string[] { "X", "Y", "Z" };
+        private static readonly double[,] gizmoVecs = new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        private static readonly Pen[] gizmoAxisPens = new Pen[] { axisPenX, axisPenY, new Pen(Color.FromArgb(95, 175, 255), 2.0F) };
+        private static readonly Brush[] gizmoAxisBrushes = new Brush[] { axisBrushX, axisBrushY, axisBrushZ };
+
         // === LIVE 2D ENGINEERING DIMENSION LINE HELPER (ShopMill style) ===
         private void DrawDimLine(Graphics g, float x1, float y1, float x2, float y2, string text, bool highlight, bool vertical, Font f)
         {
-            Color col = highlight ? Color.FromArgb(255, 165, 38) : Color.FromArgb(100, 210, 240);
-            using (Pen pen = new Pen(col, highlight ? 1.8F : 1.0F))
-            using (Brush bTxt = new SolidBrush(col))
-            using (Brush bBg = new SolidBrush(Color.FromArgb(215, 15, 19, 26)))
+            Pen pen = highlight ? dimPenHi : dimPenNorm;
+            Brush bTxt = highlight ? dimBrushHi : dimBrushNorm;
+            g.DrawLine(pen, x1, y1, x2, y2);
+            float sz = 5.0F;
+            if (!vertical)
             {
-                g.DrawLine(pen, x1, y1, x2, y2);
-                float sz = 5.0F;
-                if (!vertical)
+                if (Math.Abs(x2 - x1) > 12)
                 {
-                    if (Math.Abs(x2 - x1) > 12)
-                    {
-                        float lx = Math.Min(x1, x2), rx = Math.Max(x1, x2);
-                        g.DrawLine(pen, lx, y1, lx + sz, y1 - sz * 0.45F);
-                        g.DrawLine(pen, lx, y1, lx + sz, y1 + sz * 0.45F);
-                        g.DrawLine(pen, rx, y2, rx - sz, y2 - sz * 0.45F);
-                        g.DrawLine(pen, rx, y2, rx - sz, y2 + sz * 0.45F);
-                    }
-                    SizeF ms = g.MeasureString(text, f);
-                    float mx = (x1 + x2 - ms.Width) * 0.5F;
-                    float my = y1 - ms.Height * 0.5F;
-                    g.FillRectangle(bBg, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
-                    g.DrawString(text, f, bTxt, mx, my);
+                    float lx = Math.Min(x1, x2), rx = Math.Max(x1, x2);
+                    g.DrawLine(pen, lx, y1, lx + sz, y1 - sz * 0.45F);
+                    g.DrawLine(pen, lx, y1, lx + sz, y1 + sz * 0.45F);
+                    g.DrawLine(pen, rx, y2, rx - sz, y2 - sz * 0.45F);
+                    g.DrawLine(pen, rx, y2, rx - sz, y2 + sz * 0.45F);
                 }
-                else
+                SizeF ms = g.MeasureString(text, f);
+                float mx = (x1 + x2 - ms.Width) * 0.5F;
+                float my = y1 - ms.Height * 0.5F;
+                g.FillRectangle(dimBgBrush, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
+                g.DrawString(text, f, bTxt, mx, my);
+            }
+            else
+            {
+                if (Math.Abs(y2 - y1) > 12)
                 {
-                    if (Math.Abs(y2 - y1) > 12)
-                    {
-                        float ty = Math.Min(y1, y2), by = Math.Max(y1, y2);
-                        g.DrawLine(pen, x1, ty, x1 - sz * 0.45F, ty + sz);
-                        g.DrawLine(pen, x1, ty, x1 + sz * 0.45F, ty + sz);
-                        g.DrawLine(pen, x2, by, x2 - sz * 0.45F, by - sz);
-                        g.DrawLine(pen, x2, by, x2 + sz * 0.45F, by - sz);
-                    }
-                    SizeF ms = g.MeasureString(text, f);
-                    float mx = x1 - ms.Width * 0.5F;
-                    float my = (y1 + y2 - ms.Height) * 0.5F;
-                    g.FillRectangle(bBg, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
-                    g.DrawString(text, f, bTxt, mx, my);
+                    float ty = Math.Min(y1, y2), by = Math.Max(y1, y2);
+                    g.DrawLine(pen, x1, ty, x1 - sz * 0.45F, ty + sz);
+                    g.DrawLine(pen, x1, ty, x1 + sz * 0.45F, ty + sz);
+                    g.DrawLine(pen, x2, by, x2 - sz * 0.45F, by - sz);
+                    g.DrawLine(pen, x2, by, x2 + sz * 0.45F, by - sz);
                 }
+                SizeF ms = g.MeasureString(text, f);
+                float mx = x1 - ms.Width * 0.5F;
+                float my = (y1 + y2 - ms.Height) * 0.5F;
+                g.FillRectangle(dimBgBrush, mx - 2, my - 1, ms.Width + 4, ms.Height + 2);
+                g.DrawString(text, f, bTxt, mx, my);
             }
         }
 
@@ -2943,36 +2960,24 @@ namespace NcStudioProbeGen
         {
             float cx = 32F, cy = H - 46F;
             float len = 26F;
-            using (Brush bg = new SolidBrush(Color.FromArgb(160, 14, 18, 26)))
-            using (Pen bd = new Pen(Color.FromArgb(80, 90, 110, 140), 1.0F))
-            {
-                g.FillEllipse(bg, cx - 22F, cy - 36F, 68F, 56F);
-            }
-            using (Pen px = new Pen(Color.FromArgb(245, 86, 86), 2.0F))
-            using (Pen py = new Pen(Color.FromArgb(82, 224, 126), 2.0F))
-            using (Pen pz = new Pen(Color.FromArgb(95, 175, 255), 1.8F))
-            using (Brush bx = new SolidBrush(Color.FromArgb(245, 86, 86)))
-            using (Brush by = new SolidBrush(Color.FromArgb(82, 224, 126)))
-            using (Brush bz = new SolidBrush(Color.FromArgb(95, 175, 255)))
-            using (Font f = new Font("Consolas", 7.8F, FontStyle.Bold))
-            {
-                // X arrow right
-                g.DrawLine(px, cx, cy, cx + len, cy);
-                g.DrawLine(px, cx + len, cy, cx + len - 5F, cy - 3.5F);
-                g.DrawLine(px, cx + len, cy, cx + len - 5F, cy + 3.5F);
-                g.DrawString("X", f, bx, cx + len + 2F, cy - 6.5F);
+            g.FillEllipse(triadBgBrush, cx - 22F, cy - 36F, 68F, 56F);
 
-                // Y arrow up
-                g.DrawLine(py, cx, cy, cx, cy - len);
-                g.DrawLine(py, cx, cy - len, cx - 3.5F, cy - len + 5F);
-                g.DrawLine(py, cx, cy - len, cx + 3.5F, cy - len + 5F);
-                g.DrawString("Y", f, by, cx - 4.5F, cy - len - 13F);
+            // X arrow right
+            g.DrawLine(axisPenX, cx, cy, cx + len, cy);
+            g.DrawLine(axisPenX, cx + len, cy, cx + len - 5F, cy - 3.5F);
+            g.DrawLine(axisPenX, cx + len, cy, cx + len - 5F, cy + 3.5F);
+            g.DrawString("X", axisLabelFont, axisBrushX, cx + len + 2F, cy - 6.5F);
 
-                // Z out-of-plane dot+circle
-                g.DrawEllipse(pz, cx - 5.5F, cy - 5.5F, 11F, 11F);
-                g.FillEllipse(bz, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
-                g.DrawString("Z", f, bz, cx - 17F, cy + 1F);
-            }
+            // Y arrow up
+            g.DrawLine(axisPenY, cx, cy, cx, cy - len);
+            g.DrawLine(axisPenY, cx, cy - len, cx - 3.5F, cy - len + 5F);
+            g.DrawLine(axisPenY, cx, cy - len, cx + 3.5F, cy - len + 5F);
+            g.DrawString("Y", axisLabelFont, axisBrushY, cx - 4.5F, cy - len - 13F);
+
+            // Z out-of-plane dot+circle
+            g.DrawEllipse(axisPenZ, cx - 5.5F, cy - 5.5F, 11F, 11F);
+            g.FillEllipse(axisBrushZ, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
+            g.DrawString("Z", axisLabelFont, axisBrushZ, cx - 17F, cy + 1F);
         }
 
         private void DrawGizmo3D(Graphics g, int W, int H)
@@ -2981,56 +2986,40 @@ namespace NcStudioProbeGen
             float len = 28F;
             double cyaw = Math.Cos(viewYaw), syaw = Math.Sin(viewYaw), cp = Math.Cos(viewPitch), sp = Math.Sin(viewPitch);
 
-            using (Brush bg = new SolidBrush(Color.FromArgb(165, 14, 18, 26)))
-            using (Pen bd = new Pen(Color.FromArgb(90, 90, 110, 140), 1.0F))
-            {
-                g.FillEllipse(bg, cx - 34F, cy - 34F, 68F, 68F);
-                g.DrawEllipse(bd, cx - 34F, cy - 34F, 68F, 68F);
-            }
+            g.FillEllipse(gizmoBgBrush, cx - 34F, cy - 34F, 68F, 68F);
+            g.DrawEllipse(gizmoBorderPen, cx - 34F, cy - 34F, 68F, 68F);
 
-            string[] labels = new string[] { "X", "Y", "Z" };
-            double[,] vecs = new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-            Color[] cols = new Color[] {
-                Color.FromArgb(245, 86, 86),
-                Color.FromArgb(82, 224, 126),
-                Color.FromArgb(95, 175, 255)
-            };
             double[] depths = new double[3];
             int[] order = new int[] { 0, 1, 2 };
             for (int i = 0; i < 3; i++)
             {
-                double ry = vecs[i, 0] * syaw + vecs[i, 1] * cyaw;
-                depths[i] = ry * cp - vecs[i, 2] * sp;
+                double ry = gizmoVecs[i, 0] * syaw + gizmoVecs[i, 1] * cyaw;
+                depths[i] = ry * cp - gizmoVecs[i, 2] * sp;
             }
             Array.Sort(depths, order);
 
-            using (Font f = new Font("Consolas", 7.8F, FontStyle.Bold))
+            for (int k = 0; k < 3; k++)
             {
-                for (int k = 0; k < 3; k++)
+                int i = order[k];
+                double dx = gizmoVecs[i, 0], dy = gizmoVecs[i, 1], dz = gizmoVecs[i, 2];
+                double rx = dx * cyaw - dy * syaw;
+                double ry = dx * syaw + dy * cyaw;
+                double rz = dz * cp + ry * sp;
+                float ex = cx + (float)(rx * len);
+                float ey = cy - (float)(rz * len);
+                Pen pn = gizmoAxisPens[i];
+                Brush br = gizmoAxisBrushes[i];
+                g.DrawLine(pn, cx, cy, ex, ey);
+                double vlen = Math.Sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy));
+                if (vlen > 4.0)
                 {
-                    int i = order[k];
-                    double dx = vecs[i, 0], dy = vecs[i, 1], dz = vecs[i, 2];
-                    double rx = dx * cyaw - dy * syaw;
-                    double ry = dx * syaw + dy * cyaw;
-                    double rz = dz * cp + ry * sp;
-                    float ex = cx + (float)(rx * len);
-                    float ey = cy - (float)(rz * len);
-                    using (Pen pn = new Pen(cols[i], 2.0F))
-                    using (Brush br = new SolidBrush(cols[i]))
-                    {
-                        g.DrawLine(pn, cx, cy, ex, ey);
-                        double vlen = Math.Sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy));
-                        if (vlen > 4.0)
-                        {
-                            float ux = (float)((ex - cx) / vlen), uy = (float)((ey - cy) / vlen);
-                            g.DrawLine(pn, ex, ey, ex - ux * 5F - uy * 3F, ey - uy * 5F + ux * 3F);
-                            g.DrawLine(pn, ex, ey, ex - ux * 5F + uy * 3F, ey - uy * 5F - ux * 3F);
-                        }
-                        g.DrawString(labels[i], f, br, ex + (ex >= cx ? 2F : -9F), ey + (ey >= cy ? -2F : -10F));
-                    }
+                    float ux = (float)((ex - cx) / vlen), uy = (float)((ey - cy) / vlen);
+                    g.DrawLine(pn, ex, ey, ex - ux * 5F - uy * 3F, ey - uy * 5F + ux * 3F);
+                    g.DrawLine(pn, ex, ey, ex - ux * 5F + uy * 3F, ey - uy * 5F - ux * 3F);
                 }
-                g.FillEllipse(Brushes.White, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
+                g.DrawString(gizmoLabels[i], axisLabelFont, br, ex + (ex >= cx ? 2F : -9F), ey + (ey >= cy ? -2F : -10F));
             }
+            g.FillEllipse(Brushes.White, cx - 2.2F, cy - 2.2F, 4.4F, 4.4F);
         }
 
         private void DrawBossOverlay2D(Graphics g, CamOperation op, WorkpieceSpec wp,

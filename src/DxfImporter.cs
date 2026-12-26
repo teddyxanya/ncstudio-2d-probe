@@ -684,10 +684,80 @@ namespace NcStudioProbeGen
             cp.Vertices = clean;
         }
 
+        private static long CellKey(double x, double y, double invCell)
+        {
+            int cx = (int)Math.Floor(x * invCell);
+            int cy = (int)Math.Floor(y * invCell);
+            return ((long)cx << 32) | (uint)cy;
+        }
+
+        private static void AddToGrid(Dictionary<long, List<int>> grid, long key, int idx)
+        {
+            List<int> bucket;
+            if (!grid.TryGetValue(key, out bucket))
+            {
+                bucket = new List<int>(4);
+                grid[key] = bucket;
+            }
+            bucket.Add(idx);
+        }
+
+        private static int FindNearestSeg(
+            List<LooseSeg> segs, Dictionary<long, List<int>> grid, double invCell,
+            double qx, double qy, double maxDistSq, bool preferStart, out bool reverseBest)
+        {
+            // O(1) average lookup via 3x3 cell neighborhood using squared distance (avoids O(n) scan & Math.Sqrt).
+            int cx = (int)Math.Floor(qx * invCell);
+            int cy = (int)Math.Floor(qy * invCell);
+            int bestIdx = -1;
+            double bestDistSq = maxDistSq;
+            reverseBest = false;
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                for (int oy = -1; oy <= 1; oy++)
+                {
+                    List<int> bucket;
+                    if (!grid.TryGetValue(((long)(cx + ox) << 32) | (uint)(cy + oy), out bucket)) continue;
+                    for (int bi = 0; bi < bucket.Count; bi++)
+                    {
+                        int j = bucket[bi];
+                        LooseSeg sg = segs[j];
+                        if (sg.Used) continue;
+                        double dx1 = sg.X1 - qx, dy1 = sg.Y1 - qy, d1 = dx1 * dx1 + dy1 * dy1;
+                        double dx2 = sg.X2 - qx, dy2 = sg.Y2 - qy, d2 = dx2 * dx2 + dy2 * dy2;
+                        if (preferStart)
+                        {
+                            if (d1 < bestDistSq || (d1 == bestDistSq && j < bestIdx)) { bestDistSq = d1; bestIdx = j; reverseBest = false; }
+                            if (d2 < bestDistSq || (d2 == bestDistSq && j < bestIdx)) { bestDistSq = d2; bestIdx = j; reverseBest = true; }
+                        }
+                        else
+                        {
+                            if (d2 < bestDistSq || (d2 == bestDistSq && j < bestIdx)) { bestDistSq = d2; bestIdx = j; reverseBest = false; }
+                            if (d1 < bestDistSq || (d1 == bestDistSq && j < bestIdx)) { bestDistSq = d1; bestIdx = j; reverseBest = true; }
+                        }
+                    }
+                }
+            }
+            return bestIdx;
+        }
+
         private static List<ContourPath> ChainLooseSegments(List<LooseSeg> segs, double tol)
         {
             List<ContourPath> result = new List<ContourPath>();
             if (segs == null || segs.Count == 0) return result;
+
+            double cellSize = Math.Max(tol + 1e-9, 1e-4);
+            double invCell = 1.0 / cellSize;
+            double maxDistSq = (tol + 1e-9) * (tol + 1e-9);
+            // Spatial hash turns endpoint chaining from O(n^2) to O(n) average.
+            Dictionary<long, List<int>> grid = new Dictionary<long, List<int>>(segs.Count * 2);
+            for (int i = 0; i < segs.Count; i++)
+            {
+                long k1 = CellKey(segs[i].X1, segs[i].Y1, invCell);
+                long k2 = CellKey(segs[i].X2, segs[i].Y2, invCell);
+                AddToGrid(grid, k1, i);
+                if (k2 != k1) AddToGrid(grid, k2, i);
+            }
 
             int chainIndex = 1;
             for (int i = 0; i < segs.Count; i++)
@@ -699,35 +769,14 @@ namespace NcStudioProbeGen
 
                 List<ContourVertex> chain = new List<ContourVertex>();
                 chain.Add(new ContourVertex(seed.X1, seed.Y1, seed.Bulge));
-                double tailX = seed.X2;
-                double tailY = seed.Y2;
+                double headX = seed.X1, headY = seed.Y1;
+                double tailX = seed.X2, tailY = seed.Y2;
 
                 // Extend forward from tail
                 while (true)
                 {
-                    int bestIdx = -1;
-                    bool reverseBest = false;
-                    double bestDist = tol + 1e-9;
-
-                    for (int j = 0; j < segs.Count; j++)
-                    {
-                        if (segs[j].Used) continue;
-                        double dStart = Dist(tailX, tailY, segs[j].X1, segs[j].Y1);
-                        if (dStart < bestDist)
-                        {
-                            bestDist = dStart;
-                            bestIdx = j;
-                            reverseBest = false;
-                        }
-                        double dEnd = Dist(tailX, tailY, segs[j].X2, segs[j].Y2);
-                        if (dEnd < bestDist)
-                        {
-                            bestDist = dEnd;
-                            bestIdx = j;
-                            reverseBest = true;
-                        }
-                    }
-
+                    bool reverseBest;
+                    int bestIdx = FindNearestSeg(segs, grid, invCell, tailX, tailY, maxDistSq, true, out reverseBest);
                     if (bestIdx < 0) break;
                     LooseSeg nxt = segs[bestIdx];
                     nxt.Used = true;
@@ -736,54 +785,43 @@ namespace NcStudioProbeGen
                     if (!reverseBest)
                     {
                         chain.Add(new ContourVertex(nxt.X1, nxt.Y1, nxt.Bulge));
-                        tailX = nxt.X2;
-                        tailY = nxt.Y2;
+                        tailX = nxt.X2; tailY = nxt.Y2;
                     }
                     else
                     {
                         chain.Add(new ContourVertex(nxt.X2, nxt.Y2, -nxt.Bulge));
-                        tailX = nxt.X1;
-                        tailY = nxt.Y1;
+                        tailX = nxt.X1; tailY = nxt.Y1;
                     }
                 }
 
-                // Extend backward from head
+                // Extend backward from head using Add + single Reverse to avoid O(n^2) Insert(0).
+                List<ContourVertex> backChain = null;
                 while (true)
                 {
-                    double headX = chain[0].X;
-                    double headY = chain[0].Y;
-                    int bestIdx = -1;
-                    bool reverseBest = false;
-                    double bestDist = tol + 1e-9;
-
-                    for (int j = 0; j < segs.Count; j++)
-                    {
-                        if (segs[j].Used) continue;
-                        double dEnd = Dist(headX, headY, segs[j].X2, segs[j].Y2);
-                        if (dEnd < bestDist)
-                        {
-                            bestDist = dEnd;
-                            bestIdx = j;
-                            reverseBest = false;
-                        }
-                        double dStart = Dist(headX, headY, segs[j].X1, segs[j].Y1);
-                        if (dStart < bestDist)
-                        {
-                            bestDist = dStart;
-                            bestIdx = j;
-                            reverseBest = true;
-                        }
-                    }
-
+                    bool reverseBest;
+                    int bestIdx = FindNearestSeg(segs, grid, invCell, headX, headY, maxDistSq, false, out reverseBest);
                     if (bestIdx < 0) break;
                     LooseSeg prv = segs[bestIdx];
                     prv.Used = true;
                     segs[bestIdx] = prv;
 
+                    if (backChain == null) backChain = new List<ContourVertex>();
                     if (!reverseBest)
-                        chain.Insert(0, new ContourVertex(prv.X1, prv.Y1, prv.Bulge));
+                    {
+                        backChain.Add(new ContourVertex(prv.X1, prv.Y1, prv.Bulge));
+                        headX = prv.X1; headY = prv.Y1;
+                    }
                     else
-                        chain.Insert(0, new ContourVertex(prv.X2, prv.Y2, -prv.Bulge));
+                    {
+                        backChain.Add(new ContourVertex(prv.X2, prv.Y2, -prv.Bulge));
+                        headX = prv.X2; headY = prv.Y2;
+                    }
+                }
+                if (backChain != null)
+                {
+                    backChain.Reverse();
+                    backChain.AddRange(chain);
+                    chain = backChain;
                 }
 
                 bool closed = false;

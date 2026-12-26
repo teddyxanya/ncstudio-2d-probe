@@ -4966,27 +4966,35 @@ namespace NcStudioProbeGen
                 g.DrawString(hudText, fHud, bHud, 8, 6);
         }
 
+        // Cached GDI+ pens and pass order for toolpath rendering (avoids 4 native Pen allocations per frame).
+        private static readonly int[] ToolpathPassOrder = new int[] { 2, 0, 3, 1 };
+        private static readonly Pen tpPartPen2D = new Pen(Color.FromArgb(95, 165, 255), 2F);
+        private static readonly Pen tpRapidPen2D = CreateDashedPen(Color.FromArgb(145, 155, 170), 1.2F);
+        private static readonly Pen tpLeadPen2D = new Pen(Color.FromArgb(255, 200, 75), 1.8F);
+        private static readonly Pen tpCutPen2D = new Pen(Color.FromArgb(80, 240, 180), 2.1F);
+        private static readonly Pen tpPartPen3D = new Pen(Color.FromArgb(95, 165, 255), 1.8F);
+        private static readonly Pen tpRapidPen3D = CreateDashedPen(Color.FromArgb(135, 145, 165), 1.1F);
+
+        private static Pen CreateDashedPen(Color col, float width)
+        {
+            Pen p = new Pen(col, width);
+            p.DashStyle = DashStyle.Dash;
+            return p;
+        }
+
         public static void DrawToolpathPasses2D(Graphics g, List<ToolpathSeg> segs, double ox, double oy, double scale)
         {
             if (segs == null || segs.Count == 0) return;
-            using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 2F))
-            using (Pen rapidPen = new Pen(Color.FromArgb(145, 155, 170), 1.2F))
-            using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
-            using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.1F))
+            for (int p = 0; p < ToolpathPassOrder.Length; p++)
             {
-                rapidPen.DashStyle = DashStyle.Dash;
-                int[] order = new int[] { 2, 0, 3, 1 };
-                for (int p = 0; p < order.Length; p++)
+                int k = ToolpathPassOrder[p];
+                Pen pn = (k == 2) ? tpPartPen2D : (k == 0 ? tpRapidPen2D : (k == 3 ? tpLeadPen2D : tpCutPen2D));
+                for (int i = 0; i < segs.Count; i++)
                 {
-                    int k = order[p];
-                    Pen pn = (k == 2) ? partPen : (k == 0 ? rapidPen : (k == 3 ? leadPen : cutPen));
-                    for (int i = 0; i < segs.Count; i++)
-                    {
-                        ToolpathSeg s = segs[i];
-                        if (s.Kind != k) continue;
-                        g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
-                                       (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
-                    }
+                    ToolpathSeg s = segs[i];
+                    if (s.Kind != k) continue;
+                    g.DrawLine(pn, (float)(ox + s.X1 * scale), (float)(oy - s.Y1 * scale),
+                                   (float)(ox + s.X2 * scale), (float)(oy - s.Y2 * scale));
                 }
             }
         }
@@ -4998,28 +5006,20 @@ namespace NcStudioProbeGen
             double cyaw, double syaw, double cp, double sp)
         {
             if (segs == null || segs.Count == 0) return;
-            using (Pen partPen = new Pen(Color.FromArgb(95, 165, 255), 1.8F))
-            using (Pen rapidPen = new Pen(Color.FromArgb(135, 145, 165), 1.1F))
-            using (Pen leadPen = new Pen(Color.FromArgb(255, 200, 75), 1.8F))
-            using (Pen cutPen = new Pen(Color.FromArgb(80, 240, 180), 2.1F))
+            for (int p = 0; p < ToolpathPassOrder.Length; p++)
             {
-                rapidPen.DashStyle = DashStyle.Dash;
-                int[] order = new int[] { 2, 0, 3, 1 };
-                for (int p = 0; p < order.Length; p++)
+                int k = ToolpathPassOrder[p];
+                Pen pn = (k == 2) ? tpPartPen3D : (k == 0 ? tpRapidPen3D : (k == 3 ? tpLeadPen2D : tpCutPen2D));
+                for (int i = 0; i < segs.Count; i++)
                 {
-                    int k = order[p];
-                    Pen pn = (k == 2) ? partPen : (k == 0 ? rapidPen : (k == 3 ? leadPen : cutPen));
-                    for (int i = 0; i < segs.Count; i++)
-                    {
-                        ToolpathSeg s = segs[i];
-                        if (s.Kind != k) continue;
-                        double x1 = s.X1 - mCx, y1 = s.Y1 - mCy, z1 = (s.Z1 - mCz) * zMul;
-                        double x2 = s.X2 - mCx, y2 = s.Y2 - mCy, z2 = (s.Z2 - mCz) * zMul;
-                        double rx1 = x1 * cyaw - y1 * syaw, ry1 = x1 * syaw + y1 * cyaw, rz1 = z1 * cp + ry1 * sp;
-                        double rx2 = x2 * cyaw - y2 * syaw, ry2 = x2 * syaw + y2 * cyaw, rz2 = z2 * cp + ry2 * sp;
-                        g.DrawLine(pn, (float)(mOx + rx1 * mScale), (float)(mOy - rz1 * mScale),
-                                       (float)(mOx + rx2 * mScale), (float)(mOy - rz2 * mScale));
-                    }
+                    ToolpathSeg s = segs[i];
+                    if (s.Kind != k) continue;
+                    double x1 = s.X1 - mCx, y1 = s.Y1 - mCy, z1 = (s.Z1 - mCz) * zMul;
+                    double x2 = s.X2 - mCx, y2 = s.Y2 - mCy, z2 = (s.Z2 - mCz) * zMul;
+                    double rx1 = x1 * cyaw - y1 * syaw, ry1 = x1 * syaw + y1 * cyaw, rz1 = z1 * cp + ry1 * sp;
+                    double rx2 = x2 * cyaw - y2 * syaw, ry2 = x2 * syaw + y2 * cyaw, rz2 = z2 * cp + ry2 * sp;
+                    g.DrawLine(pn, (float)(mOx + rx1 * mScale), (float)(mOy - rz1 * mScale),
+                                   (float)(mOx + rx2 * mScale), (float)(mOy - rz2 * mScale));
                 }
             }
         }

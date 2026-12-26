@@ -2151,9 +2151,9 @@ namespace NcStudioProbeGen
                 BitmapData dc = cutBmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                 BitmapData doB = outBmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
                 int totalBytes = Math.Abs(dt.Stride) * bmpH;
+                // Reuse bt in-place as the output buffer to cut peak managed heap allocation by 33% (eliminates bo[]).
                 byte[] bt = new byte[totalBytes];
                 byte[] bc = new byte[totalBytes];
-                byte[] bo = new byte[totalBytes];
                 Marshal.Copy(dt.Scan0, bt, 0, totalBytes);
                 Marshal.Copy(dc.Scan0, bc, 0, totalBytes);
                 targetBmp.UnlockBits(dt);
@@ -2169,15 +2169,19 @@ namespace NcStudioProbeGen
                         if (bc[i + 3] > 128)
                         {
                             covered++;
-                            bo[i + 0] = 120; bo[i + 1] = 190; bo[i + 2] = 55; bo[i + 3] = 75;
+                            bt[i + 0] = 120; bt[i + 1] = 190; bt[i + 2] = 55; bt[i + 3] = 75;
                         }
                         else
                         {
-                            bo[i + 0] = 65; bo[i + 1] = 65; bo[i + 2] = 225; bo[i + 3] = 125;
+                            bt[i + 0] = 65; bt[i + 1] = 65; bt[i + 2] = 225; bt[i + 3] = 125;
                         }
                     }
+                    else
+                    {
+                        bt[i + 0] = 0; bt[i + 1] = 0; bt[i + 2] = 0; bt[i + 3] = 0;
+                    }
                 }
-                Marshal.Copy(bo, 0, doB.Scan0, totalBytes);
+                Marshal.Copy(bt, 0, doB.Scan0, totalBytes);
                 outBmp.UnlockBits(doB);
 
                 if (totalTarget > 0)

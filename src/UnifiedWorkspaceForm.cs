@@ -699,13 +699,21 @@ namespace NcStudioProbeGen
             tlpListAct.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             Button btnUp = MakeMiniActBtn("▲", Color.FromArgb(46, 56, 74));
+            btnUp.AccessibleName = "Поднять операцию выше";
             btnUp.Click += delegate { MoveSelectedOperation(-1); };
             Button btnDown = MakeMiniActBtn("▼", Color.FromArgb(46, 56, 74));
+            btnDown.AccessibleName = "Опустить операцию ниже";
             btnDown.Click += delegate { MoveSelectedOperation(1); };
             Button btnDup = MakeMiniActBtn("Дубл.", Color.FromArgb(46, 72, 112));
+            btnDup.AccessibleName = "Дублировать операцию";
             btnDup.Click += delegate { DuplicateSelectedOperation(); };
             Button btnDel = MakeMiniActBtn("Удал.", Color.FromArgb(118, 48, 56));
+            btnDel.AccessibleName = "Удалить операцию";
             btnDel.Click += delegate { DeleteSelectedOperation(); };
+            visToolTip.SetToolTip(btnUp, "Переместить операцию выше по списку");
+            visToolTip.SetToolTip(btnDown, "Переместить операцию ниже по списку");
+            visToolTip.SetToolTip(btnDup, "Дублировать выбранную операцию (Ctrl+D)");
+            visToolTip.SetToolTip(btnDel, "Удалить выбранную операцию (Delete, можно отменить Ctrl+Z)");
 
             TableLayoutPanel tlpMirAct = new TableLayoutPanel();
             tlpMirAct.Dock = DockStyle.Top;
@@ -726,8 +734,10 @@ namespace NcStudioProbeGen
             Button btnGrpTools = MakeMiniActBtn("По фрез.", Color.FromArgb(42, 86, 74));
             btnGrpTools.Click += delegate { GroupProjectByTools(); };
             Button btnUndo = MakeMiniActBtn("↶", Color.FromArgb(50, 58, 72));
+            btnUndo.AccessibleName = "Отменить";
             btnUndo.Click += delegate { Undo(); };
             Button btnRedo = MakeMiniActBtn("↷", Color.FromArgb(50, 58, 72));
+            btnRedo.AccessibleName = "Повторить";
             btnRedo.Click += delegate { Redo(); };
             visToolTip.SetToolTip(btnMirX, "Отзеркалить выбранную операцию по X (вместе с фасками)");
             visToolTip.SetToolTip(btnMirY, "Отзеркалить выбранную операцию по Y (вместе с фасками)");
@@ -1364,6 +1374,16 @@ namespace NcStudioProbeGen
                 else if (keyData == (Keys.Control | Keys.Y))
                 {
                     if (Redo()) return true;
+                }
+                else if (keyData == (Keys.Control | Keys.D) && selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count)
+                {
+                    DuplicateSelectedOperation();
+                    return true;
+                }
+                else if (keyData == Keys.Delete && selectedOpIndex >= 0 && selectedOpIndex < project.Operations.Count)
+                {
+                    DeleteSelectedOperation();
+                    return true;
                 }
             }
             if (isCamMode && activeCenterView == 0 && !inspectorWorkpieceMode &&
@@ -2661,6 +2681,7 @@ namespace NcStudioProbeGen
         {
             if (selectedOpIndex < 0 || selectedOpIndex >= project.Operations.Count) return;
             if (millForm != null && !millForm.IsDisposed) millForm.FlushPendingEdits();
+            string removedTitle = project.Operations[selectedOpIndex].DisplayTitle();
             PushUndoSnapshot();
             project.Operations.RemoveAt(selectedOpIndex);
             int nextIdx = Math.Min(selectedOpIndex, project.Operations.Count - 1);
@@ -2672,6 +2693,8 @@ namespace NcStudioProbeGen
             }
             else SelectInspectorMode(true);
             RefreshProjectGeneration();
+            if (lblProjectStatus != null)
+                lblProjectStatus.Text = "Удалена операция: " + removedTitle + " (Ctrl+Z для отмены)";
         }
 
         private void ImportDxfViaDialog()

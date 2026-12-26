@@ -150,13 +150,24 @@ namespace NcStudioProbeGen
         private ListBox lstTools;
         private TextBox tbNum, tbName, tbD, tbTipD, tbRpm, tbFxy, tbFz, tbFent, tbPassZ, tbStepPct;
         private ComboBox cbCat;
+        private Label lHint;
+        private ToolTip tip;
         private bool suppress = false;
+        private static readonly Color InputBg = Color.FromArgb(16, 20, 27);
+        private static readonly Color ErrorBg = Color.FromArgb(72, 28, 32);
 
         public ToolLibraryDialog(ToolLibrary lib)
         {
             library = lib;
+            tip = new ToolTip();
             BuildUI();
             RefreshList(0);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && tip != null) { tip.Dispose(); tip = null; }
+            base.Dispose(disposing);
         }
 
         private void BuildUI()
@@ -167,6 +178,7 @@ namespace NcStudioProbeGen
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
+            this.KeyPreview = true;
             this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 236, 245);
             this.Font = new Font("Segoe UI", 8.6F);
@@ -202,9 +214,14 @@ namespace NcStudioProbeGen
             };
             Button btnReset = MakeBtn("Сброс", 184, 306, 66, Color.FromArgb(52, 62, 80));
             btnReset.Click += delegate {
+                if (MessageBox.Show(this, "Сбросить библиотеку инструментов к заводским настройкам?\r\nВсе пользовательские правки будут потеряны.",
+                    "Сброс библиотеки", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 library.ResetDefaults();
                 RefreshList(0);
             };
+            tip.SetToolTip(btnAdd, "Добавить новый инструмент в библиотеку");
+            tip.SetToolTip(btnDel, "Удалить выбранный инструмент");
+            tip.SetToolTip(btnReset, "Восстановить стандартный набор фрез и свёрл");
             this.Controls.AddRange(new Control[] { btnAdd, btnDel, btnReset });
 
             GroupBox gb = new GroupBox();
@@ -251,7 +268,7 @@ namespace NcStudioProbeGen
             gb.Controls.Add(MakeLbl("Шаг (% D):", 184, 216, 82));
             tbStepPct = MakeTb(268, 213, 70);
 
-            Label lHint = new Label();
+            lHint = new Label();
             lHint.Text = "Изменения сохраняются автоматически при вводе.\r\nПри выборе инструмента в операции режимы подставятся сами.";
             lHint.Location = new Point(12, 246);
             lHint.Size = new Size(328, 34);
@@ -259,12 +276,18 @@ namespace NcStudioProbeGen
             lHint.Font = new Font("Segoe UI", 7.8F);
             gb.Controls.Add(lHint);
 
+            tip.SetToolTip(tbTipD, "Диаметр плоского кончика (для фасочной/гравёра), мм");
+            tip.SetToolTip(tbFent, "Подача плавного подвода/входа, мм/мин");
+            tip.SetToolTip(tbPassZ, "Глубина съёма за один проход по Z (ap), мм");
+            tip.SetToolTip(tbStepPct, "Боковой шаг перекрытия (% от диаметра D, 5..95%)");
+
             gb.Controls.AddRange(new Control[] { tbNum, tbName, tbD, tbTipD, tbRpm, tbFxy, tbFz, tbFent, tbPassZ, tbStepPct });
 
             Button btnOk = MakeBtn("Готово", 516, 306, 100, Color.FromArgb(31, 92, 168));
             btnOk.DialogResult = DialogResult.OK;
             this.Controls.Add(btnOk);
             this.AcceptButton = btnOk;
+            this.CancelButton = btnOk;
         }
 
         private Label MakeLbl(string txt, int x, int y, int w)
@@ -341,31 +364,45 @@ namespace NcStudioProbeGen
             int idx = lstTools.SelectedIndex;
             if (idx < 0 || idx >= library.Tools.Count) return;
             ToolPreset t = library.Tools[idx];
+            bool hasErr = false;
             int n;
-            if (int.TryParse(tbNum.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 1) t.Number = n;
+            if (int.TryParse(tbNum.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 1) { t.Number = n; tbNum.BackColor = InputBg; }
+            else { tbNum.BackColor = ErrorBg; hasErr = true; }
             t.Name = tbName.Text.Trim();
             if (cbCat.SelectedIndex >= 0 && cbCat.SelectedIndex <= 3) t.Category = (ToolCategory)cbCat.SelectedIndex;
-            t.Diameter = Math.Max(0.1, ParseD(tbD, t.Diameter));
-            t.TipDiameter = Math.Max(0.0, ParseD(tbTipD, t.TipDiameter));
-            t.Rpm = Math.Max(0.0, ParseD(tbRpm, t.Rpm));
-            t.FeedXY = Math.Max(1.0, ParseD(tbFxy, t.FeedXY));
-            t.FeedZ = Math.Max(1.0, ParseD(tbFz, t.FeedZ));
-            t.FeedEntry = Math.Max(1.0, ParseD(tbFent, t.FeedEntry));
-            t.PassZ = Math.Max(0.05, ParseD(tbPassZ, t.PassZ));
-            t.StepPct = Math.Max(5.0, Math.Min(95.0, ParseD(tbStepPct, t.StepPct)));
+            t.Diameter = Math.Max(0.1, ParseD(tbD, t.Diameter, ref hasErr));
+            t.TipDiameter = Math.Max(0.0, ParseD(tbTipD, t.TipDiameter, ref hasErr));
+            t.Rpm = Math.Max(0.0, ParseD(tbRpm, t.Rpm, ref hasErr));
+            t.FeedXY = Math.Max(1.0, ParseD(tbFxy, t.FeedXY, ref hasErr));
+            t.FeedZ = Math.Max(1.0, ParseD(tbFz, t.FeedZ, ref hasErr));
+            t.FeedEntry = Math.Max(1.0, ParseD(tbFent, t.FeedEntry, ref hasErr));
+            t.PassZ = Math.Max(0.05, ParseD(tbPassZ, t.PassZ, ref hasErr));
+            t.StepPct = Math.Max(5.0, Math.Min(95.0, ParseD(tbStepPct, t.StepPct, ref hasErr)));
+            if (lHint != null)
+            {
+                lHint.ForeColor = hasErr ? Color.FromArgb(255, 138, 128) : Color.FromArgb(155, 178, 208);
+                lHint.Text = hasErr
+                    ? "Проверьте подсвеченные поля: введите корректное число."
+                    : "Изменения сохраняются автоматически при вводе.\r\nПри выборе инструмента в операции режимы подставятся сами.";
+            }
 
             suppress = true;
             lstTools.Items[idx] = t.DisplayLabel();
             suppress = false;
         }
 
-        private static double ParseD(TextBox tb, double fallback)
+        private static double ParseD(TextBox tb, double fallback, ref bool hasErr)
         {
             if (tb == null) return fallback;
             string s = (tb.Text ?? "").Trim().Replace(',', '.');
             double v;
             if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
+            {
+                tb.BackColor = InputBg;
                 return v;
+            }
+            tb.BackColor = ErrorBg;
+            hasErr = true;
             return fallback;
         }
     }

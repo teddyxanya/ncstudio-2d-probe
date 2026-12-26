@@ -5044,6 +5044,7 @@ namespace NcStudioProbeGen
 
             btnDelFeat = new Button();
             btnDelFeat.Text = "X";
+            btnDelFeat.AccessibleName = "Удалить элемент КИМ";
             btnDelFeat.Location = new Point(294, 19);
             btnDelFeat.Size = new Size(28, 24);
             btnDelFeat.BackColor = Color.FromArgb(95, 45, 52);
@@ -5112,6 +5113,25 @@ namespace NcStudioProbeGen
             btnAuto4.Font = new Font("Segoe UI", 7.6F, FontStyle.Bold);
             btnAuto4.Click += BtnAuto4Touch_Click;
 
+            btnDirYp.AccessibleName = "Касание или переезд Y плюс";
+            btnDirYm.AccessibleName = "Касание или переезд Y минус";
+            btnDirXm.AccessibleName = "Касание или переезд X минус";
+            btnDirXp.AccessibleName = "Касание или переезд X плюс";
+            btnDirZp.AccessibleName = "Поднять Z вверх";
+            btnDirZm.AccessibleName = "Касание Z вниз";
+            btnCompStop.AccessibleName = "Экстренный стоп щупа";
+            btnAuto4.AccessibleName = "Автоматический обмер по 4 точкам";
+            scanTip.SetToolTip(btnDirYp, "Касание по Y+ (или переезд, если включён флажок «Переезд»)");
+            scanTip.SetToolTip(btnDirYm, "Касание по Y- (или переезд, если включён флажок «Переезд»)");
+            scanTip.SetToolTip(btnDirXm, "Касание по X- (или переезд, если включён флажок «Переезд»)");
+            scanTip.SetToolTip(btnDirXp, "Касание по X+ (или переезд, если включён флажок «Переезд»)");
+            scanTip.SetToolTip(btnDirZp, "Поднять щуп по Z+");
+            scanTip.SetToolTip(btnDirZm, "Касание поверхности по Z-");
+            scanTip.SetToolTip(btnCompStop, "Немедленно остановить движение и цикл щупа");
+            scanTip.SetToolTip(btnAuto4, "Автоматически замерить 4 точки элемента (±X, ±Y)");
+            scanTip.SetToolTip(chkFeatInternal, "Внутренний элемент (отверстие/карман) или наружный (вал/бобышка)");
+            scanTip.SetToolTip(btnNewFeat, "Создать новый измеряемый элемент КИМ");
+
             chkJogMode = new CheckBox();
             chkJogMode.Text = "Переезд, мм:";
             chkJogMode.Checked = false;
@@ -5145,6 +5165,10 @@ namespace NcStudioProbeGen
             btnAddCur.FlatStyle = FlatStyle.Flat;
             btnAddCur.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
             btnAddCur.Click += BtnAddCurrent_Click;
+            scanTip.SetToolTip(chkJogMode, "Режим шагового переезда вместо касания щупом");
+            scanTip.SetToolTip(tbJogStep, "Величина шага переезда по осям, мм");
+            scanTip.SetToolTip(chkCompR, "Учитывать радиус шарика щупа (±D/2) в координатах точек");
+            scanTip.SetToolTip(btnAddCur, "Записать текущие координаты DRO в активный элемент");
 
             lblDelta = new Label();
             lblDelta.Text = "Нажмите направление";

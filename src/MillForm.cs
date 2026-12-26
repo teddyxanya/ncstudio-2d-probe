@@ -33,9 +33,16 @@ namespace NcStudioProbeGen
         private DataGridView grid;
         private CheckBox chkClosed;
         private Label lblSummary;
+        private ToolTip dlgTip;
         private bool suppressGrid = false;
 
         public ContourPath ResultPath { get { return workingPath; } }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && dlgTip != null) { dlgTip.Dispose(); dlgTip = null; }
+            base.Dispose(disposing);
+        }
 
         public ContourPointsDialog(MainForm ownerMain, ContourPath initial)
             : this(ownerMain, initial, null)
@@ -61,6 +68,8 @@ namespace NcStudioProbeGen
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
+            this.KeyPreview = true;
+            dlgTip = new ToolTip();
             this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 236, 246);
             this.Font = new Font("Segoe UI", 8.6F);
@@ -121,6 +130,15 @@ namespace NcStudioProbeGen
             Button bKmm = MakeToolBtn("Из обмера КИМ", y, Color.FromArgb(35, 96, 118));
             bKmm.Click += BtnImportKmm_Click;
 
+            dlgTip.SetToolTip(chkClosed, "Соединить последнюю точку с первой");
+            dlgTip.SetToolTip(bAdd, "Добавить новую вершину в конец контура");
+            dlgTip.SetToolTip(bDel, "Удалить выбранную точку (клавиша Delete)");
+            dlgTip.SetToolTip(bUp, "Переместить выбранную точку выше");
+            dlgTip.SetToolTip(bDown, "Переместить выбранную точку ниже");
+            dlgTip.SetToolTip(bDro, "Добавить текущие координаты X, Y из DRO NcStudio");
+            dlgTip.SetToolTip(bDxf, "Загрузить контур из файла AutoCAD ASCII DXF");
+            dlgTip.SetToolTip(bKmm, "Перенести точки из последнего обмера КИМ");
+
             pnlTools.Controls.AddRange(new Control[] { bAdd, bDel, bUp, bDown, bDro, bDxf, bKmm });
 
             Panel pnlBottom = new Panel();
@@ -158,6 +176,7 @@ namespace NcStudioProbeGen
 
             Button bCancel = new Button();
             bCancel.Text = "Отмена";
+            bCancel.DialogResult = DialogResult.Cancel;
             bCancel.Location = new Point(526, 8);
             bCancel.Size = new Size(88, 30);
             bCancel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -165,6 +184,9 @@ namespace NcStudioProbeGen
             bCancel.ForeColor = Color.White;
             bCancel.FlatStyle = FlatStyle.Flat;
             bCancel.Click += delegate { this.DialogResult = DialogResult.Cancel; this.Close(); };
+
+            this.AcceptButton = bOk;
+            this.CancelButton = bCancel;
 
             pnlBottom.Controls.AddRange(new Control[] { lHint, bOk, bCancel });
 
@@ -212,9 +234,25 @@ namespace NcStudioProbeGen
             colB.SortMode = DataGridViewColumnSortMode.NotSortable;
 
             grid.Columns.AddRange(new DataGridViewColumn[] { colN, colX, colY, colB });
-            grid.CellEndEdit += delegate {
+            grid.AccessibleName = "Таблица вершин и дуг контура";
+            grid.KeyDown += delegate(object s, KeyEventArgs ke) {
+                if (ke.KeyCode == Keys.Delete && !grid.IsCurrentCellInEditMode && grid.SelectedRows.Count > 0)
+                {
+                    BtnDeleteRow_Click(s, EventArgs.Empty);
+                    ke.Handled = true;
+                }
+            };
+            grid.CellEndEdit += delegate(object s, DataGridViewCellEventArgs ce) {
                 if (!suppressGrid)
                 {
+                    if (ce.RowIndex >= 0 && ce.ColumnIndex >= 1 && ce.ColumnIndex <= 3)
+                    {
+                        DataGridViewCell cell = grid.Rows[ce.RowIndex].Cells[ce.ColumnIndex];
+                        double tmp;
+                        string raw = cell.Value != null ? cell.Value.ToString().Trim().Replace(',', '.') : "";
+                        bool okNum = double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out tmp) && !double.IsNaN(tmp) && !double.IsInfinity(tmp);
+                        cell.Style.BackColor = okNum ? Color.FromArgb(20, 24, 32) : Color.FromArgb(72, 28, 32);
+                    }
                     CommitGridToPath();
                     UpdateSummary();
                 }

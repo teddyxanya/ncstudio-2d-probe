@@ -1917,6 +1917,29 @@ namespace NcStudioProbeGen
                     if (deepIssues[i].Code == "DEPTH_THROUGH" && deepIssues[i].Severity == PreFlightSeverity.Error) foundDepthErr = true;
                 if (!foundDepthErr)
                     throw new InvalidOperationException("v6.5.0 regression: DEPTH_THROUGH > Thickness+StockBottomZ+0.5 should have Error severity");
+
+                // 17f. Security regression: G-code comment injection via CR/LF/control chars in Name and EngraveText (.ncproj round-trip)
+                PartProject injProj = new PartProject();
+                injProj.Workpiece.Thickness = 20.0;
+                CamOperation injOp1 = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                injOp1.Name = "Pocket\r\nG0 Z-50\nM3 S24000\tOK";
+                injProj.AddOperation(injOp1);
+                CamOperation injOp2 = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                injOp2.EngraveText = "AB\r\nG0 X999 Z-99\nG1 Y50";
+                injOp2.StartZ = 0.0; injOp2.Depth = 0.2; injOp2.SafeZ = 10.0;
+                injProj.AddOperation(injOp2);
+                string ncprojInj = ProjectSerializer.SerializeToString(injProj, null);
+                PartProject loadedInj = ProjectSerializer.DeserializeFromString(ncprojInj, null);
+                CamGenResult injRes = CamProjectGenerator.Generate(loadedInj, null, null);
+                string[] injLines = (injRes.GCode ?? "").Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None);
+                for (int li = 0; li < injLines.Length; li++)
+                {
+                    string ln = injLines[li].TrimStart();
+                    if (ln.StartsWith("G0 Z-50") || ln.StartsWith("M3 S24000") || ln.StartsWith("G0 X999") || ln.StartsWith("G1 Y50"))
+                        throw new InvalidOperationException("Security regression: G-code injection via CR/LF escaped comment line: " + ln);
+                }
+                if (injRes.GCode.IndexOf("OP 1: Pocket", StringComparison.Ordinal) < 0 || injRes.GCode.IndexOf("TEXT ENGRAVE \"AB", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("Security regression: legitimate operation name / engraving text missing from G-code comment");
             }
         }
 

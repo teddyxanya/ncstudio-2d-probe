@@ -1535,7 +1535,24 @@ namespace NcStudioProbeGen
             if (s.IndexOf('(') >= 0) s = s.Replace('(', '[');
             if (s.IndexOf(')') >= 0) s = s.Replace(')', ']');
             if (s.IndexOf('%') >= 0) s = s.Replace('%', ' ');
-            return s;
+            // Security invariant: strip CR/LF and ASCII control chars so untrusted text
+            // (e.g. op.Name / op.EngraveText from .ncproj) cannot break out of G-code comments
+            // and inject executable machine commands on a new line.
+            StringBuilder clean = null;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c < 32 || c == 127)
+                {
+                    if (clean == null) clean = new StringBuilder(s, 0, i, s.Length);
+                    clean.Append(' ');
+                }
+                else if (clean != null)
+                {
+                    clean.Append(c);
+                }
+            }
+            return (clean != null) ? clean.ToString() : s;
         }
 
         private static void AppendLineSafe(StringBuilder sb, string line)

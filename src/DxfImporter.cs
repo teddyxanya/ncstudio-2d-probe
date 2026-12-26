@@ -368,7 +368,7 @@ namespace NcStudioProbeGen
                     }
                     if (extZ < 0.0) { x1 = -x1; x2 = -x2; }
                     x1 *= scale; y1 *= scale; x2 *= scale; y2 *= scale;
-                    double len = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+                    double len = Dist(x1, y1, x2, y2);
                     if (len > 1e-5)
                         looseSegs.Add(new LooseSeg(x1, y1, x2, y2, 0.0));
                 }
@@ -400,7 +400,7 @@ namespace NcStudioProbeGen
                         double sy = cy + r * Math.Sin(a1Rad);
                         double ex = cx + r * Math.Cos(a2Rad);
                         double ey = cy + r * Math.Sin(a2Rad);
-                        double chordDist = Math.Sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy));
+                        double chordDist = Dist(sx, sy, ex, ey);
 
                         if (sweepDeg >= 359.9 || Math.Abs(sweepDeg - 360.0) < 0.1 || (chordDist < 1e-3 && sweepDeg > 180.0))
                         {
@@ -643,7 +643,7 @@ namespace NcStudioProbeGen
                 else
                 {
                     ContourVertex prev = clean[clean.Count - 1];
-                    double d = Math.Sqrt((v.X - prev.X) * (v.X - prev.X) + (v.Y - prev.Y) * (v.Y - prev.Y));
+                    double d = Dist(prev.X, prev.Y, v.X, v.Y);
                     if (d > 1e-4) clean.Add(v);
                 }
             }
@@ -651,7 +651,7 @@ namespace NcStudioProbeGen
             {
                 ContourVertex first = clean[0];
                 ContourVertex last = clean[clean.Count - 1];
-                double dClose = Math.Sqrt((last.X - first.X) * (last.X - first.X) + (last.Y - first.Y) * (last.Y - first.Y));
+                double dClose = Dist(first.X, first.Y, last.X, last.Y);
                 if (dClose < 1e-4)
                 {
                     cp.Closed = true;

@@ -1,5 +1,29 @@
 # Changelog
 
+## v6.5.3 — 2026-12-27
+- **Расширенный аудит всей кодовой базы (4 зоны: CAM, Probe/КИМ, UI, C++ Bridge/IO/HTA/HTML, >70 кандидатов → отобраны топ 4×4 = 16 улучшений).**
+- **Безопасность (4 изменения):**
+  - `NcStudio_Probe_Generator.hta`, `NcStudio_Probe_Generator.html`: `setStatus()` переведён с `innerHTML` на `textContent`/`innerText` (защита от XSS→RCE в HTA); `saveDirectHta()` санитизирует `p_filename` (удаляет разделители путей, блокирует `..` и запрещённые символы, требует `.nc`).
+  - `src/NcProbeBridge.cpp` (`NcProbeBridge.dll`): добавлены `PIPE_REJECT_REMOTE_CLIENTS` и DACL (`BuildPipeSecurityAttributes`: SYSTEM/Administrators/текущий пользователь); очистка управляющих ASCII-символов в `SehGetAlarmUtf8()`; проверка `LOAD` на пустой путь, UNC (`\\`/`//`) и `>= MAX_PATH`.
+  - `src/UnifiedWorkspaceForm.cs`, `src/ProbeGenerator.cs`: добавлен хелпер `SanitizeFileNameInDir()` с проверкой канонического пути в `BtnSaveByTool_Click` и `BtnOpenNc_Click`; в `MainForm.SendPipeCmd()` добавлены флаги `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` (`0x00110000`) и проверка полной записи байтов; экранирование `\\` и `\r` в `BtnQuickHomeXY_Click`.
+  - `src/PartProject.cs`: защита от `NaN`/`Infinity` в `FmtM()`; запрет управляющих ASCII-символов и токенов `NAN`/`INFINITY` в `VerifyGCodeText()`; лимиты петель в `GenerateHoles()` (`CountX/Y <= 200`, `CircleCount <= 360`, проходы/витки `<= 5000`).
+  - `src/SelfTestSuite.cs`: добавлены регрессионные тесты безопасности `17k`–`17n`.
+- **Производительность (4 изменения):**
+  - `src/StrokeFontEngraver.cs`: предпарсинг шрифта `Glyphs` один раз в `Dictionary<char, PointF[][]>` и лимит `MaxEngraveChars = 256`.
+  - `src/DxfImporter.cs`: потоковый `StringReader` вместо `Replace().Replace().Split('\n')` (экономия памяти на x86) и `HashSet<string>` для `SkippedTypes`.
+  - `src/PartProject.cs`: 6 компилированных `static readonly Regex` в `VerifyGCodeText()`; `Dictionary` вместо `List.IndexOf` (`O(n²) → O(n)`) в `GroupOperationsByTool` и `BuildToolPrograms`.
+  - `src/ProbeGenerator.cs`: кэширование `Brush[] FeatBrushes`, переиспользование `SolidBrush` в Heatmap, `HashSet<int>` для выделенных точек в `ScanForm.RenderPlot()` и троттлинг `Process.GetProcessesByName("NcStudio")` раз в 2.5 с при отключённом pipe.
+- **UX и доступность (4 изменения):**
+  - `src/SpeedsFeedsCalculator.cs`: `AcceptButton`/`CancelButton`/`KeyPreview`, `AccessibleName`/`ToolTip`, `using` для `dlg`/`ToolTip`, красная подсветка ошибок и блокировка `btnApply` при невалидных числах.
+  - `src/PreFlightChecker.cs`: `KeyPreview`, `CancelButton`/`AcceptButton`, `AccessibleName`, `using`, зазор `8px` и `TabIndex` между `btnClose` и `btnProceed`, `ShowItemToolTips` + авторазмер колонки описания.
+  - `src/SetupSheetExporter.cs`: `KeyPreview`, `CancelButton`, `AccessibleName`/`ToolTip`, зазоры `6px`, `using` для `dlg`/`Font`/`ToolTip`, явный `MessageBox.Show` при ошибке открытия в браузере вместо пустого `catch { }`.
+  - `src/ToolLibrary.cs`: `AccessibleName` на `lstTools` и кнопках, удаление по клавише `Delete`, очистка и отключение редактора/кнопки удаления при `SelectedIndex < 0`.
+- **Чистота кода (4 изменения):**
+  - `src/SolidModelRenderer.cs`: убран мёртвый тернарник `LineJoin.Round : LineJoin.Round`; выделен `DrawSortedWallQuads()` для устранения дублирования между `DrawExtrudedWalls` и `DrawChamferBevel`.
+  - `src/MillForm.cs`: удалены мёртвые write-only поля `localPreviewSegs`, `lastCutDepth`, `lastCutToolD`; добавлено пропущенное обновление `tbTextToolD`/`tbTextPassZ` в `ApplyToolPreset`.
+  - `src/ProjectSerializer.cs`: выделен `ParseDoubleValue()`, атомарная запись `.tmp` → replace в `SaveProject()`, `StringReader` и предвыделенный `StringBuilder` в `DeserializeFromString`/`SerializeToString`.
+  - `src/DxfExporter.cs`: использование `AppendPair()` в заголовке `BuildDxf()` и защита от `NaN`/`Infinity` в `F(double)`.
+
 ## v6.5.2 — 2026-12-27
 - **Безопасность (4 изменения):**
   - `src/ProjectSerializer.cs`: ограничение размера `.ncproj` (16 МБ), лимиты `OpCount` (2000) и `ContourVertCount` (50000), защита от `NaN`/`Infinity` в `ParseD`, `Fmt` и вершинах контура.

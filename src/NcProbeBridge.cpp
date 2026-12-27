@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -162,6 +163,11 @@ static int SehGetAlarmUtf8(char* outUtf8, int outMax)
             int bn = WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, outUtf8, outMax - 1, NULL, NULL);
             outUtf8[outMax - 1] = '\0';
             if (bn <= 0) return -3;
+            // Security invariant: strip ASCII control chars (incl. CR/LF) from protocol response
+            for (int i = 0; outUtf8[i] != '\0'; i++) {
+                unsigned char c = (unsigned char)outUtf8[i];
+                if (c < 32 || c == 127) outUtf8[i] = ' ';
+            }
             return 1;
         }
         return 0;
@@ -579,6 +585,13 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
 
     if (strncmp(cmd, "LOAD ", 5) == 0) {
         const char* path = cmd + 5;
+        size_t plen = strlen(path);
+        // Security invariant: reject empty, UNC, or oversized paths in LOAD
+        if (plen == 0 || plen >= MAX_PATH ||
+            (plen >= 2 && ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')))) {
+            _snprintf_s(resp, respSize, _TRUNCATE, "ERR BAD_PATH\n");
+            return;
+        }
         int rc = SehLoadFile(path);
         if (rc == 1) _snprintf_s(resp, respSize, _TRUNCATE, "OK LOADED\n");
         else if (rc == -3) _snprintf_s(resp, respSize, _TRUNCATE, "ERR BUSY\n");
@@ -652,13 +665,49 @@ static void HandleCommand(const char* cmd, char* resp, size_t respSize)
     _snprintf_s(resp, respSize, _TRUNCATE, "ERR UNKNOWN_CMD\n");
 }
 
+static bool BuildPipeSecurityAttributes(SECURITY_ATTRIBUTES* sa, PSECURITY_DESCRIPTOR* outSd)
+{
+    sa->nLength = sizeof(SECURITY_ATTRIBUTES);
+    sa->lpSecurityDescriptor = NULL;
+    sa->bInheritHandle = FALSE;
+    *outSd = NULL;
+
+    char sddl[256] = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;CO)";
+    HANDLE hTok = NULL;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
+        BYTE tokBuf[256];
+        DWORD retLen = 0;
+        if (GetTokenInformation(hTok, TokenUser, tokBuf, sizeof(tokBuf), &retLen)) {
+            LPSTR sidStr = NULL;
+            if (ConvertSidToStringSidA(((TOKEN_USER*)tokBuf)->User.Sid, &sidStr) && sidStr) {
+                _snprintf_s(sddl, sizeof(sddl), _TRUNCATE,
+                    "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;%s)", sidStr);
+                LocalFree(sidStr);
+            }
+        }
+        CloseHandle(hTok);
+    }
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, outSd, NULL)) {
+        return false;
+    }
+    sa->lpSecurityDescriptor = *outSd;
+    return true;
+}
+
 static DWORD WINAPI BridgeThread(LPVOID)
 {
     InitNcCoreExports();
 
+    SECURITY_ATTRIBUTES sa;
+    PSECURITY_DESCRIPTOR pPipeSd = NULL;
+    if (!BuildPipeSecurityAttributes(&sa, &pPipeSd)) return 1;
+
     char* cmdBuf = (char*)HeapAlloc(GetProcessHeap(), 0, MAX_CMD_BUF);
     char respBuf[1024];
-    if (!cmdBuf) return 1;
+    if (!cmdBuf) {
+        LocalFree(pPipeSd);
+        return 1;
+    }
 
     HANDLE hPipe = INVALID_HANDLE_VALUE;
     while (!g_StopServer) {
@@ -666,8 +715,8 @@ static DWORD WINAPI BridgeThread(LPVOID)
             hPipe = CreateNamedPipeA(
                 "\\\\.\\pipe\\NcStudioProbeBridge",
                 PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                4, 4096, 65536, 0, NULL
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                4, 4096, 65536, 0, &sa
             );
             if (hPipe == INVALID_HANDLE_VALUE) {
                 Sleep(300);
@@ -719,6 +768,7 @@ static DWORD WINAPI BridgeThread(LPVOID)
 
     if (hPipe != INVALID_HANDLE_VALUE) CloseHandle(hPipe);
     HeapFree(GetProcessHeap(), 0, cmdBuf);
+    LocalFree(pPipeSd);
     return 0;
 }
 

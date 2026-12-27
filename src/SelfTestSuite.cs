@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
@@ -1988,6 +1989,85 @@ namespace NcStudioProbeGen
                     throw new InvalidOperationException("Security regression: SanitizeCsvField did not neutralize leading '+'/'@'");
                 if (ScanForm.SanitizeCsvField("Circle_1") != "Circle_1")
                     throw new InvalidOperationException("Security regression: SanitizeCsvField altered safe feature name");
+
+                // 17k. Security regression: HTA/HTML setStatus XSS hardening & saveDirectHta filename sanitization
+                string htaPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "NcStudio_Probe_Generator.hta");
+                string htmlPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "NcStudio_Probe_Generator.html");
+                string[] webFiles = new string[] { htaPath, htmlPath };
+                for (int wi = 0; wi < webFiles.Length; wi++)
+                {
+                    if (!File.Exists(webFiles[wi])) continue;
+                    string webText = File.ReadAllText(webFiles[wi]);
+                    if (webText.Contains(".innerHTML = msg"))
+                        throw new InvalidOperationException("Security regression: setStatus still uses innerHTML in " + Path.GetFileName(webFiles[wi]));
+                    if (!webText.Contains("textContent") || !webText.Contains("innerText"))
+                        throw new InvalidOperationException("Security regression: setStatus missing textContent/innerText in " + Path.GetFileName(webFiles[wi]));
+                    if (!webText.Contains("indexOf('..')") || !webText.Contains("/\\.nc$/i"))
+                        throw new InvalidOperationException("Security regression: saveDirectHta missing traversal/.nc checks in " + Path.GetFileName(webFiles[wi]));
+                }
+
+                // 17l. Security regression: NcProbeBridge.cpp pipe ACL, remote client reject, LOAD/ALARM hardening
+                string cppPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "src", "NcProbeBridge.cpp");
+                if (File.Exists(cppPath))
+                {
+                    string cppText = File.ReadAllText(cppPath);
+                    if (!cppText.Contains("PIPE_REJECT_REMOTE_CLIENTS") || !cppText.Contains("ConvertStringSecurityDescriptorToSecurityDescriptorA"))
+                        throw new InvalidOperationException("Security regression: NcProbeBridge.cpp missing pipe DACL or PIPE_REJECT_REMOTE_CLIENTS");
+                    if (!cppText.Contains("ERR BAD_PATH") || !cppText.Contains("c < 32 || c == 127"))
+                        throw new InvalidOperationException("Security regression: NcProbeBridge.cpp missing LOAD path validation or ALARM sanitization");
+                }
+
+                // 17m. Security regression: SanitizeFileNameInDir containment & SendPipeCmd SQOS/write check
+                string safeRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "ncs_sec_test"));
+                string pTrav = UnifiedWorkspaceForm.SanitizeFileNameInDir(safeRoot, "..\\..\\evil.nc", "fallback.nc");
+                if (!pTrav.StartsWith(safeRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(pTrav) != "evil.nc")
+                    throw new InvalidOperationException("Security regression: SanitizeFileNameInDir failed to strip traversal: " + pTrav);
+                string pDots = UnifiedWorkspaceForm.SanitizeFileNameInDir(safeRoot, "..", "fallback.nc");
+                if (Path.GetFileName(pDots) != "fallback.nc")
+                    throw new InvalidOperationException("Security regression: SanitizeFileNameInDir did not fallback on '..'");
+                string pNorm = UnifiedWorkspaceForm.SanitizeFileNameInDir(safeRoot, "tool_1.nc", "fallback.nc");
+                if (Path.GetFileName(pNorm) != "tool_1.nc")
+                    throw new InvalidOperationException("Security regression: SanitizeFileNameInDir altered valid filename");
+
+                // 17n. Security regression: FmtM NaN/Inf guard, VerifyGCodeText control/NaN rejection, GenerateHoles bounds
+                if (CamProjectGenerator.FmtM(double.NaN) != "0" ||
+                    CamProjectGenerator.FmtM(double.PositiveInfinity) != "0" ||
+                    CamProjectGenerator.FmtM(double.NegativeInfinity) != "0")
+                    throw new InvalidOperationException("Security regression: FmtM must map NaN/Infinity to 0");
+                string vErr;
+                if (CamProjectGenerator.VerifyGCodeText("G90 G17\nG00 X0\x07 Y0\nM30\n", out vErr))
+                    throw new InvalidOperationException("Security regression: VerifyGCodeText must reject ASCII control chars");
+                if (CamProjectGenerator.VerifyGCodeText("G90 G17\nG00 XNAN Y0\nM30\n", out vErr))
+                    throw new InvalidOperationException("Security regression: VerifyGCodeText must reject NAN token");
+                if (CamProjectGenerator.VerifyGCodeText("G90 G17\nG00 XInfinity Y0\nM30\n", out vErr))
+                    throw new InvalidOperationException("Security regression: VerifyGCodeText must reject INFINITY token");
+                if (!CamProjectGenerator.VerifyGCodeText("G90 G17\nG00 X0 Y0\nM30\n", out vErr))
+                    throw new InvalidOperationException("Security regression: VerifyGCodeText rejected valid G-code: " + vErr);
+
+                PartProject holeGridProj = new PartProject();
+                CamOperation bigGrid = new CamOperation();
+                bigGrid.Kind = CamOpKind.HoleGrid;
+                bigGrid.CountX = 201; bigGrid.CountY = 1; bigGrid.StepX = 10; bigGrid.HoleD = 10; bigGrid.ToolD = 6; bigGrid.Depth = 5;
+                holeGridProj.Operations.Clear();
+                holeGridProj.Operations.Add(bigGrid);
+                if (!CamProjectGenerator.Generate(holeGridProj, null, null).GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("Security regression: HoleGrid CountX > 200 must return ERROR");
+
+                CamOperation bigCircle = new CamOperation();
+                bigCircle.Kind = CamOpKind.HoleCircle;
+                bigCircle.CircleCount = 361; bigCircle.CircleDiameter = 50; bigCircle.HoleD = 10; bigCircle.ToolD = 6; bigCircle.Depth = 5;
+                holeGridProj.Operations.Clear();
+                holeGridProj.Operations.Add(bigCircle);
+                if (!CamProjectGenerator.Generate(holeGridProj, null, null).GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("Security regression: HoleCircle CircleCount > 360 must return ERROR");
+
+                CamOperation bigPeck = new CamOperation();
+                bigPeck.Kind = CamOpKind.HoleSingle;
+                bigPeck.HoleMode = 1; bigPeck.HoleD = 6; bigPeck.ToolD = 6; bigPeck.Depth = 600; bigPeck.PeckZ = 0.1;
+                holeGridProj.Operations.Clear();
+                holeGridProj.Operations.Add(bigPeck);
+                if (!CamProjectGenerator.Generate(holeGridProj, null, null).GCode.Contains("' ERROR:"))
+                    throw new InvalidOperationException("Security regression: Peck drill > 5000 passes must return ERROR");
             }
         }
 

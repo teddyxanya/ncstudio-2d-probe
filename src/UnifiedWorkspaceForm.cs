@@ -2623,6 +2623,24 @@ namespace NcStudioProbeGen
             tbProjectCode.Text = GetActiveSelectedGCode(out sName);
         }
 
+        public static string SanitizeFileNameInDir(string dir, string name, string fallback)
+        {
+            // Security invariant: strip directory components, reject traversal, enforce canonical root containment
+            string safe = Path.GetFileName((name ?? "").Trim());
+            char[] invalid = Path.GetInvalidFileNameChars();
+            for (int i = 0; i < invalid.Length; i++)
+                safe = safe.Replace(invalid[i], '_');
+            safe = safe.Trim();
+            if (safe.Length == 0 || safe == "." || safe == ".." || safe.IndexOf("..", StringComparison.Ordinal) >= 0)
+                safe = string.IsNullOrEmpty(fallback) ? "program.nc" : fallback;
+            string rootDir = Path.GetFullPath(string.IsNullOrEmpty(dir) ? "." : dir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string full = Path.GetFullPath(Path.Combine(rootDir, safe));
+            if (!full.StartsWith(rootDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Недопустимый путь сохранения файла.");
+            return full;
+        }
+
         private void BtnSaveByTool_Click(object sender, EventArgs e)
         {
             FlushAllPendingEdits();
@@ -2646,7 +2664,7 @@ namespace NcStudioProbeGen
                         string fName = string.IsNullOrEmpty(ch.SuggestedFileName)
                             ? ("tool_" + (i + 1) + ".nc")
                             : ch.SuggestedFileName;
-                        string full = Path.Combine(fbd.SelectedPath, fName);
+                        string full = SanitizeFileNameInDir(fbd.SelectedPath, fName, "tool_" + (i + 1) + ".nc");
                         main.SaveGCodeToFile(full, ch.GCode ?? "");
                         saved++;
                     }
@@ -3762,7 +3780,7 @@ namespace NcStudioProbeGen
                 FlushAllPendingEdits();
                 string fileName;
                 string code = GetActiveSelectedGCode(out fileName);
-                string full = Path.Combine(main.GetAppDir(), fileName);
+                string full = SanitizeFileNameInDir(main.GetAppDir(), fileName, "project_cam.nc");
                 main.SaveGCodeToFile(full, code);
                 lblProjectStatus.Text = "Сохранено: " + Path.GetFileName(full);
                 string msg;

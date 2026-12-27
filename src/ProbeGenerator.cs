@@ -1278,7 +1278,7 @@ namespace NcStudioProbeGen
                 return;
             string code = string.Format(CultureInfo.InvariantCulture,
                 "G90\nG00 Z{0:0.###}\nG00 X0 Y0\nM30\n", safeZ);
-            string esc = code.Replace("\n", "\\n");
+            string esc = code.Replace("\\", "\\\\").Replace("\r", "").Replace("\n", "\\n");
             SendQuickKernelCmd("RUN " + esc, "► Переезд в X0 Y0...", Color.FromArgb(140, 200, 255), delegate {
                 activeAction = ActiveAction.QuickMove;
                 actionStartedAt = DateTime.UtcNow;
@@ -2111,7 +2111,8 @@ namespace NcStudioProbeGen
                             Thread.Sleep(35);
                             continue;
                         }
-                        IntPtr h = CreateFileA(PIPE_NAME, 0xC0000000u, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                        // Security invariant: SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION (0x00110000) prevents impersonation
+                        IntPtr h = CreateFileA(PIPE_NAME, 0xC0000000u, 0, IntPtr.Zero, 3, 0x00110000u, IntPtr.Zero);
                         if (h == INVALID_HANDLE || h == IntPtr.Zero)
                         {
                             Thread.Sleep(35);
@@ -2122,7 +2123,7 @@ namespace NcStudioProbeGen
                             Encoding reqEnc = cmd.StartsWith("LOAD ") ? Encoding.UTF8 : Encoding.ASCII;
                             byte[] outBytes = reqEnc.GetBytes(cmd + "\n");
                             uint written = 0;
-                            if (!WriteFile(h, outBytes, (uint)outBytes.Length, out written, IntPtr.Zero))
+                            if (!WriteFile(h, outBytes, (uint)outBytes.Length, out written, IntPtr.Zero) || written != (uint)outBytes.Length)
                             {
                                 Thread.Sleep(35);
                                 continue;

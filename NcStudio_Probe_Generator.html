@@ -1347,7 +1347,9 @@ function updateAll() {
 }
 
 function setStatus(msg) {
-  document.getElementById('statusBar').innerHTML = msg;
+  var el = document.getElementById('statusBar');
+  if (typeof el.textContent !== 'undefined') el.textContent = String(msg);
+  else el.innerText = String(msg);
 }
 
 function copyCode() {
@@ -1390,7 +1392,14 @@ function saveDirectHta() {
     if (href.charAt(0) === '/') href = href.substring(1);
     href = href.replace(/\//g, '\\');
     var folder = fso.GetParentFolderName(href);
-    var fname = document.getElementById('p_filename').value || 'probe.nc';
+    var rawName = document.getElementById('p_filename').value || 'probe.nc';
+    // Security invariant: strip directory separators, reject traversal/invalid chars, enforce .nc
+    var fname = rawName.replace(/^.*[\\\/]/, '').replace(/^\s+|\s+$/g, '');
+    if (!fname || fname.indexOf('..') >= 0 || /[<>:"\/\\|?*\x00-\x1f]/.test(fname)) {
+      setStatus('Недопустимое имя файла.');
+      return;
+    }
+    if (!/\.nc$/i.test(fname)) fname += '.nc';
     var fullPath = folder + '\\' + fname;
     var f = fso.CreateTextFile(fullPath, true, false); // ASCII/ANSI, no BOM
     f.Write(document.getElementById('codeOut').value);

@@ -1507,6 +1507,7 @@ namespace NcStudioProbeGen
 
         public static string FmtM(double v)
         {
+            if (double.IsNaN(v) || double.IsInfinity(v)) v = 0.0;
             if (Math.Abs(v) < 5e-4) v = 0.0;
             return v.ToString("0.###", CultureInfo.InvariantCulture);
         }
@@ -3719,11 +3720,11 @@ namespace NcStudioProbeGen
             }
             else if (op.Kind == CamOpKind.HoleGrid)
             {
-                if (op.CountX < 1 || op.CountY < 1 ||
+                if (op.CountX < 1 || op.CountY < 1 || op.CountX > 200 || op.CountY > 200 ||
                     (op.CountX > 1 && Math.Abs(op.StepX) < 0.01) ||
                     (op.CountY > 1 && Math.Abs(op.StepY) < 0.01))
                 {
-                    ctx.Sb.AppendLine("' ERROR: Invalid HoleGrid parameters (CountX/Y >= 1, Step >= 0.01)");
+                    ctx.Sb.AppendLine("' ERROR: Invalid HoleGrid parameters (CountX/Y 1..200, Step >= 0.01)");
                     ctx.StatusText = "Ошибка: некорректные параметры сетки отверстий!";
                     return;
                 }
@@ -3739,9 +3740,9 @@ namespace NcStudioProbeGen
             }
             else
             {
-                if (op.CircleCount < 1 || op.CircleDiameter <= 0.05)
+                if (op.CircleCount < 1 || op.CircleCount > 360 || op.CircleDiameter <= 0.05)
                 {
-                    ctx.Sb.AppendLine("' ERROR: Invalid HoleCircle parameters (Count >= 1, CircleDiameter > 0.05)");
+                    ctx.Sb.AppendLine("' ERROR: Invalid HoleCircle parameters (Count 1..360, CircleDiameter > 0.05)");
                     ctx.StatusText = "Ошибка: некорректные параметры отверстий по кругу!";
                     return;
                 }
@@ -3762,6 +3763,12 @@ namespace NcStudioProbeGen
                 {
                     ctx.Sb.AppendLine("' ERROR: Peck drill requires HoleD >= ToolD - 0.05 and PeckZ >= 0.1");
                     ctx.StatusText = "Ошибка: для сверления Peck нужно Øотв >= Øсверла и шаг Peck >= 0.1!";
+                    return;
+                }
+                if (Math.Ceiling(depth / peckZ) > 5000)
+                {
+                    ctx.Sb.AppendLine("' ERROR: Peck pass count exceeds limit (5000)");
+                    ctx.StatusText = "Ошибка: слишком много проходов сверления Peck!";
                     return;
                 }
                 ctx.Sb.AppendLine("' PECK DRILL N=" + centers.Count + " D=" + FmtM(holeD) + " TOOL=" + FmtM(toolD) + " DEPTH=" + FmtM(depth) + " PECK=" + FmtM(peckZ));
@@ -3817,6 +3824,12 @@ namespace NcStudioProbeGen
                 effPitch = Math.Min(pitchZ, Math.Max(0.05, maxDzByRamp));
             }
             int turns = Math.Max(1, (int)Math.Ceiling(depth / effPitch - 1e-6));
+            if (turns > 5000)
+            {
+                ctx.Sb.AppendLine("' ERROR: Helical turn count exceeds limit (5000)");
+                ctx.StatusText = "Ошибка: слишком много витков винтовой выборки!";
+                return;
+            }
             double dz = depth / turns;
             double sweepSign = climb ? 1.0 : -1.0;
 
@@ -5214,9 +5227,10 @@ namespace NcStudioProbeGen
             }
             for (int i = 0; i < gcode.Length; i++)
             {
-                if (gcode[i] >= 128)
+                char ch = gcode[i];
+                if (ch >= 128 || ch == 127 || (ch < 32 && ch != '\r' && ch != '\n'))
                 {
-                    err = "Найден не-ASCII символ в позиции " + i;
+                    err = "Найден недопустимый символ в позиции " + i;
                     return false;
                 }
             }
@@ -5236,6 +5250,12 @@ namespace NcStudioProbeGen
                 string code = (ap >= 0) ? raw.Substring(0, ap).Trim() : raw;
                 if (code.Length == 0) continue;
                 string upper = code.ToUpperInvariant();
+                if (upper.IndexOf("NAN", StringComparison.Ordinal) >= 0 ||
+                    upper.IndexOf("INFINITY", StringComparison.Ordinal) >= 0)
+                {
+                    err = string.Format(CultureInfo.InvariantCulture, "Строка {0}: недопустимое числовое значение (NaN/Infinity)", li + 1);
+                    return false;
+                }
 
                 Match mBan = rxBannedCode.Match(upper);
                 if (mBan.Success)

@@ -224,73 +224,89 @@ namespace NcStudioProbeGen
             string txt = BuildTextSheet(proj, genRes);
             string html = BuildHtmlSheet(proj, genRes);
 
-            Form dlg = new Form();
-            dlg.Text = "Лист наладки (Setup Sheet)";
-            dlg.Size = new Size(720, 520);
-            dlg.StartPosition = FormStartPosition.CenterParent;
-            dlg.BackColor = Color.FromArgb(24, 29, 38);
-            dlg.ForeColor = Color.White;
-            dlg.Font = new Font("Segoe UI", 9.0F);
-
-            TextBox tb = new TextBox
+            using (Form dlg = new Form())
+            using (Font dlgFont = new Font("Segoe UI", 9.0F))
+            using (Font monoFont = new Font("Consolas", 9.0F))
+            using (ToolTip tip = new ToolTip())
             {
-                Dock = DockStyle.Fill,
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Both,
-                WordWrap = false,
-                Font = new Font("Consolas", 9.0F),
-                BackColor = Color.FromArgb(14, 18, 24),
-                ForeColor = Color.FromArgb(215, 232, 248),
-                Text = txt
-            };
+                dlg.Text = "Лист наладки (Setup Sheet)";
+                dlg.Size = new Size(720, 520);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.KeyPreview = true;
+                dlg.BackColor = Color.FromArgb(24, 29, 38);
+                dlg.ForeColor = Color.White;
+                dlg.Font = dlgFont;
 
-            Panel pnlBtns = new Panel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8, 6, 8, 6) };
-
-            Button btnSaveHtml = new Button { Text = "Сохранить .html", Width = 130, Dock = DockStyle.Left, BackColor = Color.FromArgb(31, 92, 168), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnSaveHtml.Click += delegate
-            {
-                PromptAndSave(dlg, "HTML Лист наладки (*.html)|*.html", "setup_sheet.html", html);
-            };
-
-            Button btnSaveTxt = new Button { Text = "Сохранить .txt", Width = 120, Dock = DockStyle.Left, BackColor = Color.FromArgb(46, 72, 112), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnSaveTxt.Click += delegate
-            {
-                PromptAndSave(dlg, "Текстовый лист наладки (*.txt)|*.txt", "setup_sheet.txt", txt);
-            };
-
-            Button btnOpenBrowser = new Button { Text = "Открыть в браузере", Width = 150, Dock = DockStyle.Left, BackColor = Color.FromArgb(38, 92, 62), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnOpenBrowser.Click += delegate
-            {
-                try
+                TextBox tb = new TextBox
                 {
-                    // Security invariant: use an unpredictable filename created exclusively (CreateNew)
-                    // to avoid overwriting or following a pre-existing symlink in shared %TEMP%.
-                    string tmp = Path.Combine(Path.GetTempPath(), "ncstudio_setup_" + Guid.NewGuid().ToString("N") + ".html");
-                    using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-                    using (StreamWriter sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                    Dock = DockStyle.Fill,
+                    Multiline = true,
+                    ReadOnly = true,
+                    ScrollBars = ScrollBars.Both,
+                    WordWrap = false,
+                    Font = monoFont,
+                    BackColor = Color.FromArgb(14, 18, 24),
+                    ForeColor = Color.FromArgb(215, 232, 248),
+                    AccessibleName = "Текст листа наладки",
+                    Text = txt
+                };
+
+                Panel pnlBtns = new Panel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8, 6, 8, 6) };
+
+                Button btnSaveHtml = new Button { Text = "Сохранить .html", Width = 130, Dock = DockStyle.Left, BackColor = Color.FromArgb(31, 92, 168), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, AccessibleName = "Сохранить лист наладки в HTML" };
+                btnSaveHtml.Click += delegate
+                {
+                    PromptAndSave(dlg, "HTML Лист наладки (*.html)|*.html", "setup_sheet.html", html);
+                };
+                tip.SetToolTip(btnSaveHtml, "Сохранить лист наладки в формате HTML для печати или просмотра");
+
+                Button btnSaveTxt = new Button { Text = "Сохранить .txt", Width = 120, Dock = DockStyle.Left, BackColor = Color.FromArgb(46, 72, 112), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, AccessibleName = "Сохранить лист наладки в TXT" };
+                btnSaveTxt.Click += delegate
+                {
+                    PromptAndSave(dlg, "Текстовый лист наладки (*.txt)|*.txt", "setup_sheet.txt", txt);
+                };
+                tip.SetToolTip(btnSaveTxt, "Сохранить лист наладки как обычный текстовый файл");
+
+                Button btnOpenBrowser = new Button { Text = "Открыть в браузере", Width = 150, Dock = DockStyle.Left, BackColor = Color.FromArgb(38, 92, 62), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, AccessibleName = "Открыть лист наладки в браузере" };
+                btnOpenBrowser.Click += delegate
+                {
+                    try
                     {
-                        sw.Write(html);
+                        // Security invariant: use an unpredictable filename created exclusively (CreateNew)
+                        // to avoid overwriting or following a pre-existing symlink in shared %TEMP%.
+                        string tmp = Path.Combine(Path.GetTempPath(), "ncstudio_setup_" + Guid.NewGuid().ToString("N") + ".html");
+                        using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                        using (StreamWriter sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                        {
+                            sw.Write(html);
+                        }
+                        ProcessStartInfo psi = new ProcessStartInfo(tmp);
+                        psi.UseShellExecute = true;
+                        Process.Start(psi);
                     }
-                    ProcessStartInfo psi = new ProcessStartInfo(tmp);
-                    psi.UseShellExecute = true;
-                    Process.Start(psi);
-                }
-                catch { }
-            };
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(dlg, "Не удалось открыть лист наладки: " + ex.Message,
+                            "Ошибка открытия", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                };
+                tip.SetToolTip(btnOpenBrowser, "Сохранить временную HTML-копию и открыть её в браузере по умолчанию");
 
-            Button btnClose = new Button { Text = "Закрыть", Width = 95, Dock = DockStyle.Right, BackColor = Color.FromArgb(52, 62, 82), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnClose.Click += delegate { dlg.Close(); };
+                Button btnClose = new Button { Text = "Закрыть", Width = 95, Dock = DockStyle.Right, BackColor = Color.FromArgb(52, 62, 82), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, AccessibleName = "Закрыть" };
+                btnClose.Click += delegate { dlg.Close(); };
+                dlg.CancelButton = btnClose;
 
-            pnlBtns.Controls.Add(btnOpenBrowser);
-            pnlBtns.Controls.Add(btnSaveTxt);
-            pnlBtns.Controls.Add(btnSaveHtml);
-            pnlBtns.Controls.Add(btnClose);
+                pnlBtns.Controls.Add(btnOpenBrowser);
+                pnlBtns.Controls.Add(new Panel { Width = 6, Dock = DockStyle.Left });
+                pnlBtns.Controls.Add(btnSaveTxt);
+                pnlBtns.Controls.Add(new Panel { Width = 6, Dock = DockStyle.Left });
+                pnlBtns.Controls.Add(btnSaveHtml);
+                pnlBtns.Controls.Add(btnClose);
 
-            dlg.Controls.Add(tb);
-            dlg.Controls.Add(pnlBtns);
-            dlg.ShowDialog(owner);
-            dlg.Dispose();
+                dlg.Controls.Add(tb);
+                dlg.Controls.Add(pnlBtns);
+                dlg.ShowDialog(owner);
+            }
         }
     }
 }

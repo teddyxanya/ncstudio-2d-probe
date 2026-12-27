@@ -106,132 +106,169 @@ namespace NcStudioProbeGen
         {
             result = Calculate(0, initialToolD, 2, 24000);
 
-            Form dlg = new Form();
-            dlg.Text = "Калькулятор режимов резания";
-            dlg.Size = new Size(410, 340);
-            dlg.StartPosition = FormStartPosition.CenterParent;
-            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-            dlg.MaximizeBox = false;
-            dlg.MinimizeBox = false;
-            dlg.BackColor = Color.FromArgb(24, 29, 38);
-            dlg.ForeColor = Color.White;
-            dlg.Font = new Font("Segoe UI", 9.0F);
-
-            int y = 14;
-            Label lMat = new Label { Text = "Материал:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
-            ComboBox cbMat = new ComboBox
+            using (Form dlg = new Form())
+            using (ToolTip tip = new ToolTip())
             {
-                Location = new Point(158, y),
-                Size = new Size(220, 24),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.White
-            };
-            cbMat.Items.AddRange(MaterialNames);
-            cbMat.SelectedIndex = 0;
-            y += 34;
+                dlg.Text = "Калькулятор режимов резания";
+                dlg.Size = new Size(410, 340);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.KeyPreview = true;
+                dlg.BackColor = Color.FromArgb(24, 29, 38);
+                dlg.ForeColor = Color.White;
+                dlg.Font = new Font("Segoe UI", 9.0F);
 
-            Label lDia = new Label { Text = "Диаметр фрезы D (мм):", Location = new Point(16, y + 3), Size = new Size(140, 22) };
-            TextBox tbDia = new TextBox
-            {
-                Location = new Point(158, y),
-                Size = new Size(90, 24),
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.White,
-                Text = Math.Max(0.5, initialToolD).ToString("0.##", CultureInfo.InvariantCulture)
-            };
-            y += 32;
+                Color inputBg = Color.FromArgb(17, 21, 28);
+                Color errorBg = Color.FromArgb(80, 30, 30);
 
-            Label lFlutes = new Label { Text = "Число зубьев (z):", Location = new Point(16, y + 3), Size = new Size(140, 22) };
-            NumericUpDown nudFlutes = new NumericUpDown
-            {
-                Location = new Point(158, y),
-                Size = new Size(90, 24),
-                Minimum = 1,
-                Maximum = 8,
-                Value = 2,
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.White
-            };
-            y += 32;
+                int y = 14;
+                Label lMat = new Label { Text = "Материал:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
+                ComboBox cbMat = new ComboBox
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(220, 24),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    AccessibleName = "Материал заготовки"
+                };
+                cbMat.Items.AddRange(MaterialNames);
+                cbMat.SelectedIndex = 0;
+                tip.SetToolTip(cbMat, "Выберите материал заготовки для расчёта режимов резания");
+                y += 34;
 
-            Label lMaxRpm = new Label { Text = "Макс. обороты шп.:", Location = new Point(16, y + 3), Size = new Size(140, 22) };
-            TextBox tbMaxRpm = new TextBox
-            {
-                Location = new Point(158, y),
-                Size = new Size(90, 24),
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.White,
-                Text = "24000"
-            };
-            y += 38;
+                Label lDia = new Label { Text = "Диаметр фрезы D (мм):", Location = new Point(16, y + 3), Size = new Size(140, 22) };
+                TextBox tbDia = new TextBox
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(90, 24),
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    Text = Math.Max(0.5, initialToolD).ToString("0.##", CultureInfo.InvariantCulture),
+                    AccessibleName = "Диаметр фрезы в миллиметрах"
+                };
+                tip.SetToolTip(tbDia, "Диаметр инструмента в мм (минимум 0.5 мм)");
+                y += 32;
 
-            Label lblOut = new Label
-            {
-                Location = new Point(16, y),
-                Size = new Size(364, 92),
-                BackColor = Color.FromArgb(17, 21, 28),
-                ForeColor = Color.FromArgb(146, 238, 155),
-                Font = new Font("Consolas", 9.0F),
-                Padding = new Padding(8),
-                BorderStyle = BorderStyle.FixedSingle
-            };
+                Label lFlutes = new Label { Text = "Число зубьев (z):", Location = new Point(16, y + 3), Size = new Size(140, 22) };
+                NumericUpDown nudFlutes = new NumericUpDown
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(90, 24),
+                    Minimum = 1,
+                    Maximum = 8,
+                    Value = 2,
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    AccessibleName = "Число зубьев фрезы"
+                };
+                tip.SetToolTip(nudFlutes, "Количество режущих кромок (зубьев) инструмента");
+                y += 32;
 
-            SpeedsFeedsResult liveRes = result;
-            Action recalc = delegate
-            {
-                double d = 6.0;
-                double.TryParse(tbDia.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d);
-                if (d < 0.5) d = 0.5;
-                int cap = 24000;
-                int.TryParse(tbMaxRpm.Text, out cap);
-                if (cap < 3000) cap = 3000;
-                liveRes = Calculate(cbMat.SelectedIndex, d, (int)nudFlutes.Value, cap);
-                lblOut.Text = string.Format(CultureInfo.InvariantCulture,
-                    "Обороты S   : {0} об/мин (Vc={1:0.#} м/мин)\r\n" +
-                    "Подача Fxy  : {2:0.#} мм/мин (fz={3:0.####} мм/зуб)\r\n" +
-                    "Врезание Fz : {4:0.#} мм/мин | Вход: {5:0.#}\r\n" +
-                    "Шаг по Z ap : {6:0.##} мм/проход",
-                    liveRes.SpindleRpm, liveRes.Vc, liveRes.FeedXY, liveRes.FzPerTooth,
-                    liveRes.FeedZ, liveRes.FeedEntry, liveRes.PassZ);
-            };
+                Label lMaxRpm = new Label { Text = "Макс. обороты шп.:", Location = new Point(16, y + 3), Size = new Size(140, 22) };
+                TextBox tbMaxRpm = new TextBox
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(90, 24),
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    Text = "24000",
+                    AccessibleName = "Максимальные обороты шпинделя"
+                };
+                tip.SetToolTip(tbMaxRpm, "Ограничение оборотов шпинделя (минимум 3000 об/мин)");
+                y += 38;
 
-            cbMat.SelectedIndexChanged += delegate { recalc(); };
-            tbDia.TextChanged += delegate { recalc(); };
-            nudFlutes.ValueChanged += delegate { recalc(); };
-            tbMaxRpm.TextChanged += delegate { recalc(); };
-            recalc();
+                Label lblOut = new Label
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(364, 92),
+                    BackColor = inputBg,
+                    ForeColor = Color.FromArgb(146, 238, 155),
+                    Font = new Font("Consolas", 9.0F),
+                    Padding = new Padding(8),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    AccessibleName = "Рассчитанные режимы резания"
+                };
 
-            bool applied = false;
-            Button btnApply = new Button
-            {
-                Text = "Применить к операции",
-                Location = new Point(126, 260),
-                Size = new Size(162, 30),
-                BackColor = Color.FromArgb(35, 134, 54),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 8.8F, FontStyle.Bold)
-            };
-            btnApply.Click += delegate { applied = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+                bool applied = false;
+                Button btnApply = new Button
+                {
+                    Text = "Применить к операции",
+                    Location = new Point(126, 260),
+                    Size = new Size(162, 30),
+                    BackColor = Color.FromArgb(35, 134, 54),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("Segoe UI", 8.8F, FontStyle.Bold),
+                    AccessibleName = "Применить рассчитанные режимы к операции"
+                };
+                btnApply.Click += delegate { applied = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+                tip.SetToolTip(btnApply, "Подставить рассчитанные обороты, подачи и шаг Z в операцию");
 
-            Button btnCancel = new Button
-            {
-                Text = "Отмена",
-                Location = new Point(296, 260),
-                Size = new Size(84, 30),
-                BackColor = Color.FromArgb(52, 62, 82),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat
-            };
-            btnCancel.Click += delegate { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
+                Button btnCancel = new Button
+                {
+                    Text = "Отмена",
+                    Location = new Point(296, 260),
+                    Size = new Size(84, 30),
+                    BackColor = Color.FromArgb(52, 62, 82),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    AccessibleName = "Отмена"
+                };
+                btnCancel.Click += delegate { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
 
-            dlg.Controls.AddRange(new Control[] { lMat, cbMat, lDia, tbDia, lFlutes, nudFlutes, lMaxRpm, tbMaxRpm, lblOut, btnApply, btnCancel });
-            dlg.ShowDialog(owner);
-            dlg.Dispose();
+                dlg.AcceptButton = btnApply;
+                dlg.CancelButton = btnCancel;
 
-            if (applied) result = liveRes;
-            return applied;
+                SpeedsFeedsResult liveRes = result;
+                Action recalc = delegate
+                {
+                    double d = 0.0;
+                    bool dValid = double.TryParse(tbDia.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d)
+                        && !double.IsNaN(d) && !double.IsInfinity(d) && d >= 0.5;
+                    int cap = 0;
+                    bool capValid = int.TryParse(tbMaxRpm.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out cap)
+                        && cap >= 3000;
+
+                    tbDia.BackColor = dValid ? inputBg : errorBg;
+                    tbMaxRpm.BackColor = capValid ? inputBg : errorBg;
+                    bool allValid = dValid && capValid;
+                    btnApply.Enabled = allValid;
+
+                    if (!allValid)
+                    {
+                        lblOut.ForeColor = Color.FromArgb(255, 140, 140);
+                        lblOut.Text = "Проверьте выделенные поля:\r\n" +
+                            "- Диаметр фрезы D должен быть числом >= 0.5 мм\r\n" +
+                            "- Макс. обороты шпинделя >= 3000 об/мин";
+                        return;
+                    }
+
+                    lblOut.ForeColor = Color.FromArgb(146, 238, 155);
+                    liveRes = Calculate(cbMat.SelectedIndex, d, (int)nudFlutes.Value, cap);
+                    lblOut.Text = string.Format(CultureInfo.InvariantCulture,
+                        "Обороты S   : {0} об/мин (Vc={1:0.#} м/мин)\r\n" +
+                        "Подача Fxy  : {2:0.#} мм/мин (fz={3:0.####} мм/зуб)\r\n" +
+                        "Врезание Fz : {4:0.#} мм/мин | Вход: {5:0.#}\r\n" +
+                        "Шаг по Z ap : {6:0.##} мм/проход",
+                        liveRes.SpindleRpm, liveRes.Vc, liveRes.FeedXY, liveRes.FzPerTooth,
+                        liveRes.FeedZ, liveRes.FeedEntry, liveRes.PassZ);
+                };
+
+                cbMat.SelectedIndexChanged += delegate { recalc(); };
+                tbDia.TextChanged += delegate { recalc(); };
+                nudFlutes.ValueChanged += delegate { recalc(); };
+                tbMaxRpm.TextChanged += delegate { recalc(); };
+                recalc();
+
+                dlg.Controls.AddRange(new Control[] { lMat, cbMat, lDia, tbDia, lFlutes, nudFlutes, lMaxRpm, tbMaxRpm, lblOut, btnApply, btnCancel });
+                dlg.ShowDialog(owner);
+
+                if (applied) result = liveRes;
+                return applied;
+            }
         }
     }
 }

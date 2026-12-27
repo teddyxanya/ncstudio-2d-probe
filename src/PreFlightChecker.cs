@@ -184,113 +184,139 @@ namespace NcStudioProbeGen
 
         public static bool ShowPreFlightDialog(IWin32Window owner, List<PreFlightIssue> issues, bool askContinue)
         {
-            Form dlg = new Form();
-            dlg.Text = "Проверка безопасности (Pre-flight check)";
-            dlg.Size = new Size(620, 420);
-            dlg.StartPosition = FormStartPosition.CenterParent;
-            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-            dlg.MaximizeBox = false;
-            dlg.MinimizeBox = false;
-            dlg.BackColor = Color.FromArgb(24, 29, 38);
-            dlg.ForeColor = Color.White;
-            dlg.Font = new Font("Segoe UI", 9.0F);
-
-            int errs = CountBySeverity(issues, PreFlightSeverity.Error);
-            int warns = CountBySeverity(issues, PreFlightSeverity.Warning);
-
-            Label lblTop = new Label();
-            lblTop.Dock = DockStyle.Top;
-            lblTop.Height = 36;
-            lblTop.TextAlign = ContentAlignment.MiddleLeft;
-            lblTop.Padding = new Padding(12, 0, 12, 0);
-            lblTop.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
-            if (errs > 0)
+            using (Form dlg = new Form())
             {
-                lblTop.BackColor = Color.FromArgb(110, 32, 36);
-                lblTop.Text = string.Format("Обнаружено критических ошибок: {0}, предупреждений: {1}", errs, warns);
-            }
-            else if (warns > 0)
-            {
-                lblTop.BackColor = Color.FromArgb(120, 82, 24);
-                lblTop.Text = string.Format("Обнаружено предупреждений: {0} (критических ошибок нет)", warns);
-            }
-            else
-            {
-                lblTop.BackColor = Color.FromArgb(28, 96, 54);
-                lblTop.Text = "Проверка пройдена успешно — замечаний не найдено.";
-            }
+                dlg.Text = "Проверка безопасности (Pre-flight check)";
+                dlg.Size = new Size(620, 420);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.KeyPreview = true;
+                dlg.BackColor = Color.FromArgb(24, 29, 38);
+                dlg.ForeColor = Color.White;
+                dlg.Font = new Font("Segoe UI", 9.0F);
 
-            ListView lv = new ListView();
-            lv.Dock = DockStyle.Fill;
-            lv.View = View.Details;
-            lv.FullRowSelect = true;
-            lv.GridLines = true;
-            lv.BackColor = Color.FromArgb(17, 21, 28);
-            lv.ForeColor = Color.White;
-            lv.Columns.Add("Уровень", 90);
-            lv.Columns.Add("Операция", 150);
-            lv.Columns.Add("Описание", 345);
+                int errs = CountBySeverity(issues, PreFlightSeverity.Error);
+                int warns = CountBySeverity(issues, PreFlightSeverity.Warning);
 
-            if (issues != null && issues.Count > 0)
-            {
-                for (int i = 0; i < issues.Count; i++)
+                Label lblTop = new Label();
+                lblTop.Dock = DockStyle.Top;
+                lblTop.Height = 36;
+                lblTop.TextAlign = ContentAlignment.MiddleLeft;
+                lblTop.Padding = new Padding(12, 0, 12, 0);
+                lblTop.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+                lblTop.AccessibleName = "Сводка проверки безопасности";
+                if (errs > 0)
                 {
-                    PreFlightIssue it = issues[i];
-                    string sLabel = (it.Severity == PreFlightSeverity.Error) ? "ОШИБКА" : (it.Severity == PreFlightSeverity.Warning ? "ВНИМАНИЕ" : "ИНФО");
-                    ListViewItem lvi = new ListViewItem(sLabel);
-                    lvi.SubItems.Add(it.OpName);
-                    lvi.SubItems.Add(it.Message);
-                    lvi.ForeColor = (it.Severity == PreFlightSeverity.Error)
-                        ? Color.FromArgb(255, 130, 130)
-                        : (it.Severity == PreFlightSeverity.Warning ? Color.FromArgb(255, 215, 115) : Color.FromArgb(160, 215, 255));
-                    lv.Items.Add(lvi);
+                    lblTop.BackColor = Color.FromArgb(110, 32, 36);
+                    lblTop.Text = string.Format("Обнаружено критических ошибок: {0}, предупреждений: {1}", errs, warns);
                 }
+                else if (warns > 0)
+                {
+                    lblTop.BackColor = Color.FromArgb(120, 82, 24);
+                    lblTop.Text = string.Format("Обнаружено предупреждений: {0} (критических ошибок нет)", warns);
+                }
+                else
+                {
+                    lblTop.BackColor = Color.FromArgb(28, 96, 54);
+                    lblTop.Text = "Проверка пройдена успешно — замечаний не найдено.";
+                }
+
+                ListView lv = new ListView();
+                lv.Dock = DockStyle.Fill;
+                lv.View = View.Details;
+                lv.FullRowSelect = true;
+                lv.GridLines = true;
+                lv.ShowItemToolTips = true;
+                lv.TabIndex = 0;
+                lv.AccessibleName = "Список замечаний проверки безопасности";
+                lv.BackColor = Color.FromArgb(17, 21, 28);
+                lv.ForeColor = Color.White;
+                lv.Columns.Add("Уровень", 90);
+                lv.Columns.Add("Операция", 150);
+                lv.Columns.Add("Описание", 345);
+
+                if (issues != null && issues.Count > 0)
+                {
+                    for (int i = 0; i < issues.Count; i++)
+                    {
+                        PreFlightIssue it = issues[i];
+                        string sLabel = (it.Severity == PreFlightSeverity.Error) ? "ОШИБКА" : (it.Severity == PreFlightSeverity.Warning ? "ВНИМАНИЕ" : "ИНФО");
+                        ListViewItem lvi = new ListViewItem(sLabel);
+                        lvi.SubItems.Add(it.OpName);
+                        lvi.SubItems.Add(it.Message);
+                        lvi.ToolTipText = it.Message;
+                        lvi.ForeColor = (it.Severity == PreFlightSeverity.Error)
+                            ? Color.FromArgb(255, 130, 130)
+                            : (it.Severity == PreFlightSeverity.Warning ? Color.FromArgb(255, 215, 115) : Color.FromArgb(160, 215, 255));
+                        lv.Items.Add(lvi);
+                    }
+                }
+                else
+                {
+                    ListViewItem ok = new ListViewItem("ОК");
+                    ok.SubItems.Add("Проект");
+                    string okMsg = "Все проверки SafeZ, глубины, диаметров инструмента, оборотов и подач пройдены.";
+                    ok.SubItems.Add(okMsg);
+                    ok.ToolTipText = okMsg;
+                    ok.ForeColor = Color.FromArgb(126, 231, 135);
+                    lv.Items.Add(ok);
+                }
+
+                Action fitLastCol = delegate
+                {
+                    int w = lv.ClientSize.Width - lv.Columns[0].Width - lv.Columns[1].Width - 4;
+                    if (w > 120) lv.Columns[2].Width = w;
+                };
+                lv.Resize += delegate { fitLastCol(); };
+                dlg.Shown += delegate { fitLastCol(); };
+
+                Panel pnlBtns = new Panel();
+                pnlBtns.Dock = DockStyle.Bottom;
+                pnlBtns.Height = 44;
+                pnlBtns.Padding = new Padding(10, 6, 10, 6);
+                pnlBtns.TabIndex = 1;
+
+                bool proceed = false;
+                Button btnClose = new Button();
+                btnClose.Text = askContinue ? "Отмена" : "Закрыть";
+                btnClose.Width = 100;
+                btnClose.Dock = DockStyle.Right;
+                btnClose.TabIndex = 0;
+                btnClose.AccessibleName = btnClose.Text;
+                btnClose.BackColor = Color.FromArgb(52, 62, 82);
+                btnClose.ForeColor = Color.White;
+                btnClose.FlatStyle = FlatStyle.Flat;
+                btnClose.Click += delegate { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
+                pnlBtns.Controls.Add(btnClose);
+                dlg.CancelButton = btnClose;
+
+                if (askContinue)
+                {
+                    Panel spacer = new Panel { Width = 8, Dock = DockStyle.Right };
+                    Button btnProceed = new Button();
+                    btnProceed.Text = (errs > 0) ? "Всё равно продолжить" : "Продолжить пуск";
+                    btnProceed.Width = 175;
+                    btnProceed.Dock = DockStyle.Right;
+                    btnProceed.TabIndex = 1;
+                    btnProceed.AccessibleName = btnProceed.Text;
+                    btnProceed.BackColor = (errs > 0) ? Color.FromArgb(155, 52, 42) : Color.FromArgb(35, 134, 54);
+                    btnProceed.ForeColor = Color.White;
+                    btnProceed.FlatStyle = FlatStyle.Flat;
+                    btnProceed.Click += delegate { proceed = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+                    pnlBtns.Controls.Add(spacer);
+                    pnlBtns.Controls.Add(btnProceed);
+                    dlg.AcceptButton = btnProceed;
+                }
+
+                dlg.Controls.Add(lv);
+                dlg.Controls.Add(pnlBtns);
+                dlg.Controls.Add(lblTop);
+
+                dlg.ShowDialog(owner);
+                return proceed;
             }
-            else
-            {
-                ListViewItem ok = new ListViewItem("ОК");
-                ok.SubItems.Add("Проект");
-                ok.SubItems.Add("Все проверки SafeZ, глубины, диаметров инструмента, оборотов и подач пройдены.");
-                ok.ForeColor = Color.FromArgb(126, 231, 135);
-                lv.Items.Add(ok);
-            }
-
-            Panel pnlBtns = new Panel();
-            pnlBtns.Dock = DockStyle.Bottom;
-            pnlBtns.Height = 44;
-            pnlBtns.Padding = new Padding(10, 6, 10, 6);
-
-            bool proceed = false;
-            Button btnClose = new Button();
-            btnClose.Text = askContinue ? "Отмена" : "Закрыть";
-            btnClose.Width = 100;
-            btnClose.Dock = DockStyle.Right;
-            btnClose.BackColor = Color.FromArgb(52, 62, 82);
-            btnClose.ForeColor = Color.White;
-            btnClose.FlatStyle = FlatStyle.Flat;
-            btnClose.Click += delegate { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
-            pnlBtns.Controls.Add(btnClose);
-
-            if (askContinue)
-            {
-                Button btnProceed = new Button();
-                btnProceed.Text = (errs > 0) ? "Всё равно продолжить" : "Продолжить пуск";
-                btnProceed.Width = 175;
-                btnProceed.Dock = DockStyle.Right;
-                btnProceed.BackColor = (errs > 0) ? Color.FromArgb(155, 52, 42) : Color.FromArgb(35, 134, 54);
-                btnProceed.ForeColor = Color.White;
-                btnProceed.FlatStyle = FlatStyle.Flat;
-                btnProceed.Click += delegate { proceed = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
-                pnlBtns.Controls.Add(btnProceed);
-            }
-
-            dlg.Controls.Add(lv);
-            dlg.Controls.Add(pnlBtns);
-            dlg.Controls.Add(lblTop);
-
-            dlg.ShowDialog(owner);
-            dlg.Dispose();
-            return proceed;
         }
     }
 }

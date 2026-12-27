@@ -148,6 +148,8 @@ namespace NcStudioProbeGen
     {
         private ToolLibrary library;
         private ListBox lstTools;
+        private GroupBox gb;
+        private Button btnDel;
         private TextBox tbNum, tbName, tbD, tbTipD, tbRpm, tbFxy, tbFz, tbFent, tbPassZ, tbStepPct;
         private ComboBox cbCat;
         private Label lHint;
@@ -189,13 +191,23 @@ namespace NcStudioProbeGen
             lstTools.BackColor = Color.FromArgb(16, 20, 27);
             lstTools.ForeColor = Color.White;
             lstTools.BorderStyle = BorderStyle.FixedSingle;
+            lstTools.AccessibleName = "Список инструментов";
             lstTools.SelectedIndexChanged += delegate {
                 if (suppress) return;
                 LoadSelectedToFields();
             };
+            lstTools.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Delete)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    DeleteSelectedTool();
+                }
+            };
             this.Controls.Add(lstTools);
 
             Button btnAdd = MakeBtn("+ Добавить", 12, 306, 86, Color.FromArgb(35, 118, 72));
+            btnAdd.AccessibleName = "Добавить инструмент";
             btnAdd.Click += delegate {
                 ToolPreset t = new ToolPreset();
                 t.Number = library.NextFreeNumber();
@@ -203,16 +215,11 @@ namespace NcStudioProbeGen
                 library.Tools.Add(t);
                 RefreshList(library.Tools.Count - 1);
             };
-            Button btnDel = MakeBtn("Удалить", 104, 306, 74, Color.FromArgb(128, 46, 52));
-            btnDel.Click += delegate {
-                int idx = lstTools.SelectedIndex;
-                if (idx >= 0 && idx < library.Tools.Count)
-                {
-                    library.Tools.RemoveAt(idx);
-                    RefreshList(Math.Min(idx, library.Tools.Count - 1));
-                }
-            };
+            btnDel = MakeBtn("Удалить", 104, 306, 74, Color.FromArgb(128, 46, 52));
+            btnDel.AccessibleName = "Удалить выбранный инструмент";
+            btnDel.Click += delegate { DeleteSelectedTool(); };
             Button btnReset = MakeBtn("Сброс", 184, 306, 66, Color.FromArgb(52, 62, 80));
+            btnReset.AccessibleName = "Сбросить библиотеку к заводским настройкам";
             btnReset.Click += delegate {
                 if (MessageBox.Show(this, "Сбросить библиотеку инструментов к заводским настройкам?\r\nВсе пользовательские правки будут потеряны.",
                     "Сброс библиотеки", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -220,16 +227,17 @@ namespace NcStudioProbeGen
                 RefreshList(0);
             };
             tip.SetToolTip(btnAdd, "Добавить новый инструмент в библиотеку");
-            tip.SetToolTip(btnDel, "Удалить выбранный инструмент");
+            tip.SetToolTip(btnDel, "Удалить выбранный инструмент (Delete)");
             tip.SetToolTip(btnReset, "Восстановить стандартный набор фрез и свёрл");
             this.Controls.AddRange(new Control[] { btnAdd, btnDel, btnReset });
 
-            GroupBox gb = new GroupBox();
+            gb = new GroupBox();
             gb.Text = "Параметры инструмента";
             gb.ForeColor = Color.FromArgb(135, 205, 255);
             gb.Location = new Point(262, 10);
             gb.Size = new Size(354, 288);
             gb.BackColor = Color.FromArgb(30, 36, 48);
+            gb.AccessibleName = "Параметры выбранного инструмента";
             this.Controls.Add(gb);
 
             gb.Controls.Add(MakeLbl("Номер T:", 12, 26, 72));
@@ -338,10 +346,49 @@ namespace NcStudioProbeGen
             LoadSelectedToFields();
         }
 
+        private void DeleteSelectedTool()
+        {
+            int idx = lstTools.SelectedIndex;
+            if (idx >= 0 && idx < library.Tools.Count)
+            {
+                library.Tools.RemoveAt(idx);
+                RefreshList(Math.Min(idx, library.Tools.Count - 1));
+            }
+        }
+
         private void LoadSelectedToFields()
         {
             int idx = lstTools.SelectedIndex;
-            if (idx < 0 || idx >= library.Tools.Count) return;
+            if (idx < 0 || idx >= library.Tools.Count)
+            {
+                suppress = true;
+                tbNum.Text = "";
+                tbName.Text = "";
+                cbCat.SelectedIndex = -1;
+                tbD.Text = "";
+                tbTipD.Text = "";
+                tbRpm.Text = "";
+                tbFxy.Text = "";
+                tbFz.Text = "";
+                tbFent.Text = "";
+                tbPassZ.Text = "";
+                tbStepPct.Text = "";
+                tbNum.BackColor = InputBg;
+                tbD.BackColor = InputBg;
+                tbTipD.BackColor = InputBg;
+                tbRpm.BackColor = InputBg;
+                tbFxy.BackColor = InputBg;
+                tbFz.BackColor = InputBg;
+                tbFent.BackColor = InputBg;
+                tbPassZ.BackColor = InputBg;
+                tbStepPct.BackColor = InputBg;
+                suppress = false;
+                if (gb != null) gb.Enabled = false;
+                if (btnDel != null) btnDel.Enabled = false;
+                return;
+            }
+            if (gb != null) gb.Enabled = true;
+            if (btnDel != null) btnDel.Enabled = true;
             ToolPreset t = library.Tools[idx];
             suppress = true;
             tbNum.Text = t.Number.ToString(CultureInfo.InvariantCulture);

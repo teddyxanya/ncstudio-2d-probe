@@ -533,20 +533,17 @@ namespace NcStudioProbeGen
 
         private bool activeRotActive = false;
         private double activeRotCx = 0.0, activeRotCy = 0.0, activeRotDeg = 0.0;
-        private double lastCutDepth = 0.0;
         private int lastStockKind = 0; // 0=none, 1=rect, 2=circle
         private double lastStockX0 = 0, lastStockY0 = 0, lastStockX1 = 0, lastStockY1 = 0;
         private double lastStockCx = 0, lastStockCy = 0, lastStockR = 0;
         private bool lastChamferTooLarge = false;
         private CheckBox chkMill3D, chkShowRest;
-        private double lastCutToolD = 0.0;
         private Bitmap restBitmap = null;
         private double restWorldX0 = 0, restWorldY0 = 0, restWorldX1 = 0, restWorldY1 = 0;
         private double lastCoveragePct = -1.0;
         private double lastRestPct = -1.0;
         private int arcMismatchCount = 0;
         private string lastArcMismatch = "";
-        private List<ToolpathSeg> localPreviewSegs = new List<ToolpathSeg>();
         private List<ToolpathSeg> previewSegs = new List<ToolpathSeg>();
         private double millYaw = -0.65, millPitch = 0.62;
         private double millZoom = 1.0, millPanX = 0.0, millPanY = 0.0;
@@ -771,6 +768,8 @@ namespace NcStudioProbeGen
                 if (tbBossToolD != null) tbBossToolD.Text = sd;
                 if (tbBossPassZ != null) tbBossPassZ.Text = sAp;
                 if (tbBossStepPct != null) tbBossStepPct.Text = sStep;
+                if (tbTextToolD != null) tbTextToolD.Text = sd;
+                if (tbTextPassZ != null) tbTextPassZ.Text = sAp;
             }
             finally { suppressMillRegen = oldSup; }
             RegenerateMillCode();
@@ -4679,16 +4678,13 @@ namespace NcStudioProbeGen
             CamGenResult res = CamProjectGenerator.GenerateSingle(boundWorkpiece, boundOperation, feats, pts);
 
             previewSegs = res.PreviewSegs ?? new List<ToolpathSeg>();
-            localPreviewSegs = res.LocalPreviewSegs ?? new List<ToolpathSeg>();
             arcMismatchCount = res.ArcMismatchCount;
             lastArcMismatch = res.LastArcMismatch ?? "";
-            lastCutDepth = res.MaxCutDepth;
             lastChamferTooLarge = res.ChamferTooLarge;
             lastStockKind = res.StockKind;
             lastStockX0 = res.StockX0; lastStockY0 = res.StockY0;
             lastStockX1 = res.StockX1; lastStockY1 = res.StockY1;
             lastStockCx = res.StockCx; lastStockCy = res.StockCy; lastStockR = res.StockR;
-            lastCutToolD = res.CutToolD;
             activeRotActive = (boundWorkpiece.ApplyRotation && Math.Abs(boundWorkpiece.AngleDeg) > 1e-4);
             activeRotCx = boundWorkpiece.BaseX;
             activeRotCy = boundWorkpiece.BaseY;

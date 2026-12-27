@@ -15,6 +15,7 @@ namespace NcStudioProbeGen
     {
         private static string F(double v)
         {
+            if (double.IsNaN(v) || double.IsInfinity(v)) v = 0.0;
             if (Math.Abs(v) < 1e-6) v = 0.0;
             return v.ToString("0.####", CultureInfo.InvariantCulture);
         }
@@ -155,25 +156,16 @@ namespace NcStudioProbeGen
             StringBuilder sb = new StringBuilder();
             WorkpieceSpec wp = (proj != null && proj.Workpiece != null) ? proj.Workpiece : new WorkpieceSpec();
 
-            sb.AppendLine("0");
-            sb.AppendLine("SECTION");
-            sb.AppendLine("2");
-            sb.AppendLine("HEADER");
-            sb.AppendLine("9");
-            sb.AppendLine("$ACADVER");
-            sb.AppendLine("1");
-            sb.AppendLine("AC1009");
-            sb.AppendLine("9");
-            sb.AppendLine("$INSUNITS");
-            sb.AppendLine("70");
-            sb.AppendLine("4");
-            sb.AppendLine("0");
-            sb.AppendLine("ENDSEC");
+            AppendPair(sb, "0", "SECTION");
+            AppendPair(sb, "2", "HEADER");
+            AppendPair(sb, "9", "$ACADVER");
+            AppendPair(sb, "1", "AC1009");
+            AppendPair(sb, "9", "$INSUNITS");
+            AppendPair(sb, "70", "4");
+            AppendPair(sb, "0", "ENDSEC");
 
-            sb.AppendLine("0");
-            sb.AppendLine("SECTION");
-            sb.AppendLine("2");
-            sb.AppendLine("ENTITIES");
+            AppendPair(sb, "0", "SECTION");
+            AppendPair(sb, "2", "ENTITIES");
 
             // 1. Workpiece outline
             double x0, y0, x1, y1;

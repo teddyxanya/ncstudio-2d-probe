@@ -166,7 +166,7 @@ namespace NcStudioProbeGen
             if (bounds.Width < 8 || bounds.Height < 8) return;
 
             SmoothingMode prevSmooth = g.SmoothingMode;
-            LineJoin prevJoin = g.PixelOffsetMode == PixelOffsetMode.Invalid ? LineJoin.Round : LineJoin.Round;
+            LineJoin prevJoin = LineJoin.Round;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             WorkpieceSpec wp = proj.Workpiece;
@@ -718,6 +718,11 @@ namespace NcStudioProbeGen
                 quads.Add(q);
             }
 
+            DrawSortedWallQuads(g, quads, isRound, edgePen);
+        }
+
+        private static void DrawSortedWallQuads(Graphics g, List<WallQuad> quads, bool isRound, Pen edgePen)
+        {
             quads.Sort(delegate(WallQuad q1, WallQuad q2) { return q2.Depth.CompareTo(q1.Depth); });
 
             // Reuse a single GDI+ brush/pen across all quads to avoid hundreds of native handle allocations per frame.
@@ -802,30 +807,7 @@ namespace NcStudioProbeGen
                 quads.Add(q);
             }
 
-            quads.Sort(delegate(WallQuad q1, WallQuad q2) { return q2.Depth.CompareTo(q1.Depth); });
-
-            // Reuse a single GDI+ brush/pen across all bevel quads to avoid per-quad native handle churn.
-            PointF[] poly = new PointF[4];
-            using (SolidBrush br = new SolidBrush(Color.Empty))
-            using (Pen seamPen = isRound ? new Pen(Color.Empty, 0.6F) : null)
-            {
-                for (int i = 0; i < quads.Count; i++)
-                {
-                    WallQuad q = quads[i];
-                    poly[0] = q.P0; poly[1] = q.P1; poly[2] = q.P2; poly[3] = q.P3;
-                    br.Color = q.Fill;
-                    g.FillPolygon(br, poly);
-                    if (seamPen != null)
-                    {
-                        seamPen.Color = q.Fill;
-                        g.DrawPolygon(seamPen, poly);
-                    }
-                    if (q.DrawTop) g.DrawLine(edgePen, q.P3, q.P2);
-                    if (q.DrawBot) g.DrawLine(edgePen, q.P0, q.P1);
-                    if (q.DrawEdge03) g.DrawLine(edgePen, q.P0, q.P3);
-                    if (q.DrawEdge12) g.DrawLine(edgePen, q.P1, q.P2);
-                }
-            }
+            DrawSortedWallQuads(g, quads, isRound, edgePen);
         }
 
         private void DrawStockAllowanceWireframe(

@@ -27,14 +27,19 @@ namespace NcStudioProbeGen
             return v.ToString("G17", CultureInfo.InvariantCulture);
         }
 
+        private static double ParseDoubleValue(string s, double def)
+        {
+            double v;
+            // Security invariant: reject NaN/Infinity so corrupted .ncproj files cannot poison G-code coordinates.
+            if (!string.IsNullOrEmpty(s) && double.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
+                return v;
+            return def;
+        }
+
         private static double ParseD(Dictionary<string, string> d, string key, double def)
         {
             string s;
-            double v;
-            // Security invariant: reject NaN/Infinity so corrupted .ncproj files cannot poison G-code coordinates.
-            if (d.TryGetValue(key, out s) && double.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v))
-                return v;
-            return def;
+            return d.TryGetValue(key, out s) ? ParseDoubleValue(s, def) : def;
         }
 
         private static int ParseI(Dictionary<string, string> d, string key, int def)
@@ -88,12 +93,13 @@ namespace NcStudioProbeGen
         {
             if (proj == null) proj = new PartProject();
             WorkpieceSpec wp = proj.Workpiece ?? new WorkpieceSpec();
-            StringBuilder sb = new StringBuilder();
+            int opCount = (proj.Operations != null) ? proj.Operations.Count : 0;
+            StringBuilder sb = new StringBuilder(4096 + opCount * 512);
 
             sb.AppendLine("[Project]");
             sb.AppendLine("FormatVersion=6.5");
             sb.AppendLine("ActiveSetupSide=" + proj.ActiveSetupSide.ToString(CultureInfo.InvariantCulture));
-            sb.AppendLine("OpCount=" + (proj.Operations != null ? proj.Operations.Count : 0).ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("OpCount=" + opCount.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine();
 
             sb.AppendLine("[Workpiece]");
@@ -249,7 +255,12 @@ namespace NcStudioProbeGen
         public static void SaveProject(string filePath, PartProject proj, ToolLibrary lib)
         {
             string content = SerializeToString(proj, lib);
-            File.WriteAllText(filePath, content, Encoding.UTF8);
+            string tmpPath = filePath + ".tmp";
+            File.WriteAllText(tmpPath, content, Encoding.UTF8);
+            if (File.Exists(filePath))
+                File.Replace(tmpPath, filePath, null);
+            else
+                File.Move(tmpPath, filePath);
         }
 
         public static PartProject DeserializeFromString(string content, ToolLibrary libToUpdate)
@@ -262,25 +273,28 @@ namespace NcStudioProbeGen
             string curSec = "";
             if (!string.IsNullOrEmpty(content))
             {
-                string[] lines = content.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None);
-                for (int i = 0; i < lines.Length; i++)
+                using (StringReader sr = new StringReader(content))
                 {
-                    string line = lines[i].Trim();
-                    if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#")) continue;
-                    if (line.StartsWith("[") && line.EndsWith("]"))
+                    string rawLine;
+                    while ((rawLine = sr.ReadLine()) != null)
                     {
-                        curSec = line.Substring(1, line.Length - 2).Trim();
-                        if (!sections.ContainsKey(curSec))
-                            sections[curSec] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    }
-                    else if (!string.IsNullOrEmpty(curSec))
-                    {
-                        int eq = line.IndexOf('=');
-                        if (eq > 0)
+                        string line = rawLine.Trim();
+                        if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#")) continue;
+                        if (line.StartsWith("[") && line.EndsWith("]"))
                         {
-                            string k = line.Substring(0, eq).Trim();
-                            string v = line.Substring(eq + 1);
-                            sections[curSec][k] = v;
+                            curSec = line.Substring(1, line.Length - 2).Trim();
+                            if (!sections.ContainsKey(curSec))
+                                sections[curSec] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        }
+                        else if (!string.IsNullOrEmpty(curSec))
+                        {
+                            int eq = line.IndexOf('=');
+                            if (eq > 0)
+                            {
+                                string k = line.Substring(0, eq).Trim();
+                                string v = line.Substring(eq + 1);
+                                sections[curSec][k] = v;
+                            }
                         }
                     }
                 }
@@ -434,14 +448,9 @@ namespace NcStudioProbeGen
                             string[] p = vLine.Split(';');
                             if (p.Length >= 2)
                             {
-                                double vx = 0, vy = 0, vb = 0;
-                                double.TryParse(p[0].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out vx);
-                                double.TryParse(p[1].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out vy);
-                                if (p.Length >= 3)
-                                    double.TryParse(p[2].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out vb);
-                                if (double.IsNaN(vx) || double.IsInfinity(vx)) vx = 0.0;
-                                if (double.IsNaN(vy) || double.IsInfinity(vy)) vy = 0.0;
-                                if (double.IsNaN(vb) || double.IsInfinity(vb)) vb = 0.0;
+                                double vx = ParseDoubleValue(p[0], 0.0);
+                                double vy = ParseDoubleValue(p[1], 0.0);
+                                double vb = (p.Length >= 3) ? ParseDoubleValue(p[2], 0.0) : 0.0;
                                 op.Contour.Vertices.Add(new ContourVertex(vx, vy, vb));
                             }
                         }

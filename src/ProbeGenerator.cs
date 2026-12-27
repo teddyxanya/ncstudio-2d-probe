@@ -163,6 +163,7 @@ namespace NcStudioProbeGen
         private double kWx = 0, kWy = 0, kWz = 0, kMx = 0, kMy = 0, kMz = 0, kFeed = 0;
         private ulong kInRaw = 0, kPol = 0, kOutMask = 0;
         private int lastAutoInjectedPid = 0;
+        private DateTime lastNcProcScanUtc = DateTime.MinValue;
         private bool stateCmdSupported = true;
         private bool simToggleActive = false;
         private int activeTabIndex = 0;
@@ -2188,33 +2189,39 @@ namespace NcStudioProbeGen
                     }
                     else if (resp == null)
                     {
-                        // Auto-inject bridge once per newly discovered NcStudio PID
-                        Process[] procs = Process.GetProcessesByName("NcStudio");
-                        try
+                        // Throttle NcStudio process enumeration to every 2.5s while disconnected (not every 240ms).
+                        DateTime nowUtc = DateTime.UtcNow;
+                        if ((nowUtc - lastNcProcScanUtc).TotalMilliseconds >= 2500.0)
                         {
-                            if (procs != null && procs.Length > 0)
+                            lastNcProcScanUtc = nowUtc;
+                            // Auto-inject bridge once per newly discovered NcStudio PID
+                            Process[] procs = Process.GetProcessesByName("NcStudio");
+                            try
                             {
-                                int pid = procs[0].Id;
-                                if (pid != lastAutoInjectedPid)
+                                if (procs != null && procs.Length > 0)
                                 {
-                                    lastAutoInjectedPid = pid;
-                                    string dllPath = Path.Combine(appDir, "NcProbeBridge.dll");
-                                    if (File.Exists(dllPath) && TryInjectBridgeSilent(pid, dllPath))
+                                    int pid = procs[0].Id;
+                                    if (pid != lastAutoInjectedPid)
                                     {
-                                        Thread.Sleep(200);
-                                        stateCmdSupported = true;
-                                        resp = SendPipeCmd("STATE");
+                                        lastAutoInjectedPid = pid;
+                                        string dllPath = Path.Combine(appDir, "NcProbeBridge.dll");
+                                        if (File.Exists(dllPath) && TryInjectBridgeSilent(pid, dllPath))
+                                        {
+                                            Thread.Sleep(200);
+                                            stateCmdSupported = true;
+                                            resp = SendPipeCmd("STATE");
+                                        }
                                     }
                                 }
+                                else
+                                {
+                                    lastAutoInjectedPid = 0;
+                                }
                             }
-                            else
+                            finally
                             {
-                                lastAutoInjectedPid = 0;
+                                if (procs != null) { for (int i = 0; i < procs.Length; i++) procs[i].Dispose(); }
                             }
-                        }
-                        finally
-                        {
-                            if (procs != null) { for (int i = 0; i < procs.Length; i++) procs[i].Dispose(); }
                         }
                     }
                     SafeBeginInvoke(delegate { ApplyBridgeStatusResponse(resp, alm); });
@@ -4886,6 +4893,16 @@ namespace NcStudioProbeGen
             Color.FromArgb(255, 120, 120),
             Color.FromArgb(165, 240, 210)
         };
+        // Cached GDI brushes for FeatColors to avoid allocating/disposing a SolidBrush per point/feature on redraw.
+        private static readonly Brush[] FeatBrushes = CreateFeatBrushes();
+
+        private static Brush[] CreateFeatBrushes()
+        {
+            Brush[] arr = new Brush[FeatColors.Length];
+            for (int i = 0; i < FeatColors.Length; i++)
+                arr[i] = new SolidBrush(FeatColors[i]);
+            return arr;
+        }
 
         public ScanForm(MainForm owner)
         {
@@ -5608,6 +5625,26 @@ namespace NcStudioProbeGen
                 if (features[i].Id == id) return FeatColors[i % FeatColors.Length];
             }
             return FeatColors[0];
+        }
+
+        private Brush GetFeatureBrush(int id)
+        {
+            for (int i = 0; i < features.Count; i++)
+            {
+                if (features[i].Id == id) return FeatBrushes[i % FeatBrushes.Length];
+            }
+            return FeatBrushes[0];
+        }
+
+        private HashSet<int> SnapshotSelectedPointIndices()
+        {
+            HashSet<int> set = new HashSet<int>();
+            if (lvPoints != null && lvPoints.SelectedIndices.Count > 0)
+            {
+                foreach (int idx in lvPoints.SelectedIndices)
+                    set.Add(idx);
+            }
+            return set;
         }
 
         private void BtnNewFeature_Click(object sender, EventArgs e)
@@ -6615,9 +6652,9 @@ namespace NcStudioProbeGen
                     MeasuredFeature f = features[fi];
                     if (!f.Valid) continue;
                     Color fc = FeatColors[fi % FeatColors.Length];
+                    Brush fb = FeatBrushes[fi % FeatBrushes.Length];
                     bool isAct = (active != null && active.Id == f.Id);
                     using (Pen fp = new Pen(fc, isAct ? 2.2F : 1.5F))
-                    using (Brush fb = new SolidBrush(fc))
                     {
                         if (f.Kind == 0)
                         {
@@ -6661,8 +6698,7 @@ namespace NcStudioProbeGen
                 {
                     ScanPoint p = points[i];
                     float sx = (float)(ox + p.X * scale2D), sy = (float)(oy - p.Y * scale2D);
-                    using (Brush br = new SolidBrush(GetFeatureColor(p.FeatureId)))
-                        g.FillEllipse(br, sx - 3F, sy - 3F, 6, 6);
+                    g.FillEllipse(GetFeatureBrush(p.FeatureId), sx - 3F, sy - 3F, 6, 6);
                     g.DrawEllipse(Pens.White, sx - 3F, sy - 3F, 6, 6);
                 }
             }
@@ -6719,8 +6755,7 @@ namespace NcStudioProbeGen
             {
                 ScanPoint p = points[i];
                 PointF pt = proj3(p.X, p.Y, p.Z);
-                using (Brush br = new SolidBrush(GetFeatureColor(p.FeatureId)))
-                    g.FillEllipse(br, pt.X - 3, pt.Y - 3, 6, 6);
+                g.FillEllipse(GetFeatureBrush(p.FeatureId), pt.X - 3, pt.Y - 3, 6, 6);
             }
         }
 
@@ -6770,9 +6805,9 @@ namespace NcStudioProbeGen
                         MeasuredFeature f = features[fi];
                         if (!f.Valid) continue;
                         Color fc = FeatColors[fi % FeatColors.Length];
+                        Brush fb = FeatBrushes[fi % FeatBrushes.Length];
                         using (Pen fp = new Pen(fc, 1.8F))
                         using (Pen fpDim = new Pen(Color.FromArgb(130, fc.R, fc.G, fc.B), 1.1F))
-                        using (Brush fb = new SolidBrush(fc))
                         {
                             if (f.Kind == 0)
                             {
@@ -6875,13 +6910,14 @@ namespace NcStudioProbeGen
                         }
                     }
 
+                    HashSet<int> selIdx3 = SnapshotSelectedPointIndices();
                     for (int i = 0; i < points.Count; i++)
                     {
                         ScanPoint p = points[i];
-                        bool isSel = (lvPoints != null && i < lvPoints.Items.Count && lvPoints.Items[i].Selected);
+                        bool isSel = selIdx3.Contains(i);
                         PointF pt = Project3DWith(p.X, p.Y, p.Z, cx, cy, cz, zMul, scale, cyaw, syaw, cp, sp, W, H, panX, panY);
-                        using (Brush br = new SolidBrush(isSel ? Color.Yellow : GetFeatureColor(p.FeatureId)))
-                            g.FillEllipse(br, pt.X - (isSel ? 5 : 3), pt.Y - (isSel ? 5 : 3), isSel ? 10 : 6, isSel ? 10 : 6);
+                        Brush br = isSel ? Brushes.Yellow : GetFeatureBrush(p.FeatureId);
+                        g.FillEllipse(br, pt.X - (isSel ? 5 : 3), pt.Y - (isSel ? 5 : 3), isSel ? 10 : 6, isSel ? 10 : 6);
                         if (isSel) g.DrawEllipse(Pens.White, pt.X - 6, pt.Y - 6, 12, 12);
                     }
 
@@ -6929,9 +6965,9 @@ namespace NcStudioProbeGen
                         MeasuredFeature f = features[fi];
                         if (!f.Valid) continue;
                         Color fc = FeatColors[fi % FeatColors.Length];
+                        Brush fb = FeatBrushes[fi % FeatBrushes.Length];
                         bool isAct = (active != null && active.Id == f.Id);
                         using (Pen fp = new Pen(fc, isAct ? 2.4F : 1.6F))
-                        using (Brush fb = new SolidBrush(fc))
                         {
                             if (f.Kind == 0)
                             {
@@ -7003,10 +7039,11 @@ namespace NcStudioProbeGen
                         }
                     }
 
+                    HashSet<int> selIdx2 = SnapshotSelectedPointIndices();
                     for (int i = 0; i < points.Count; i++)
                     {
                         ScanPoint p = points[i];
-                        bool isSel = (lvPoints != null && i < lvPoints.Items.Count && lvPoints.Items[i].Selected);
+                        bool isSel = selIdx2.Contains(i);
                         float sx = (float)(ox + p.X * scale2D);
                         float sy = (float)(oy - p.Y * scale2D);
                         if (isSel)
@@ -7014,8 +7051,7 @@ namespace NcStudioProbeGen
                             using (Pen selP = new Pen(Color.Yellow, 2.0F))
                                 g.DrawEllipse(selP, sx - 7, sy - 7, 14, 14);
                         }
-                        using (Brush br = new SolidBrush(GetFeatureColor(p.FeatureId)))
-                            g.FillEllipse(br, sx - 3.5F, sy - 3.5F, 7, 7);
+                        g.FillEllipse(GetFeatureBrush(p.FeatureId), sx - 3.5F, sy - 3.5F, 7, 7);
                         g.DrawEllipse(Pens.White, sx - 3.5F, sy - 3.5F, 7, 7);
                         if (isSel || points.Count <= 30)
                             g.DrawString(isSel ? ("#" + (i + 1) + " " + p.DirTag) : p.DirTag, fSmall, isSel ? Brushes.Yellow : Brushes.WhiteSmoke, sx + 6, sy - 6);
@@ -7041,13 +7077,16 @@ namespace NcStudioProbeGen
                     double hmDZ = hmMaxZ - hmMinZ;
 
                     int r = (hmPts.Count > 80) ? 5 : (hmPts.Count > 30 ? 7 : 9);
-                    for (int i = 0; i < hmPts.Count; i++)
+                    using (SolidBrush hmBr = new SolidBrush(Color.White))
                     {
-                        float sx = (float)(ox + hmPts[i].X * scale2D);
-                        float sy = (float)(oy - hmPts[i].Y * scale2D);
-                        double t = (hmDZ > 1e-6) ? ((hmPts[i].Z - hmMinZ) / hmDZ) : 0.3;
-                        using (Brush br = new SolidBrush(HeightToColor(t)))
-                            g.FillEllipse(br, sx - r, sy - r, r * 2, r * 2);
+                        for (int i = 0; i < hmPts.Count; i++)
+                        {
+                            float sx = (float)(ox + hmPts[i].X * scale2D);
+                            float sy = (float)(oy - hmPts[i].Y * scale2D);
+                            double t = (hmDZ > 1e-6) ? ((hmPts[i].Z - hmMinZ) / hmDZ) : 0.3;
+                            hmBr.Color = HeightToColor(t);
+                            g.FillEllipse(hmBr, sx - r, sy - r, r * 2, r * 2);
+                        }
                     }
                     g.DrawString(string.Format(CultureInfo.InvariantCulture,
                         "Карта Z ({0} т.): Zmin={1:0.000} Zmax={2:0.000} dZ={3:0.000}", hmPts.Count, hmMinZ, hmMaxZ, hmDZ),

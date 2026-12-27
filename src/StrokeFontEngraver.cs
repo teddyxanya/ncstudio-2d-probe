@@ -10,9 +10,12 @@ namespace NcStudioProbeGen
     /// </summary>
     public static class StrokeFontEngraver
     {
-        private static readonly Dictionary<char, string[]> Glyphs = BuildGlyphTable();
+        public const int MaxEngraveChars = 256;
 
-        private static Dictionary<char, string[]> BuildGlyphTable()
+        // Pre-parsed once at type init to avoid Split/float.TryParse on every redraw and G-code regen.
+        private static readonly Dictionary<char, PointF[][]> Glyphs = BuildGlyphTable();
+
+        private static Dictionary<char, PointF[][]> BuildGlyphTable()
         {
             Dictionary<char, string[]> d = new Dictionary<char, string[]>();
 
@@ -115,13 +118,27 @@ namespace NcStudioProbeGen
             d['%'] = new string[] { "0.5,0 3.5,6", "0.5,4.8 1.3,4.8 1.3,5.6 0.5,5.6 0.5,4.8", "2.7,0.4 3.5,0.4 3.5,1.2 2.7,1.2 2.7,0.4" };
             d[' '] = new string[0];
 
-            return d;
+            Dictionary<char, PointF[][]> parsed = new Dictionary<char, PointF[][]>(d.Count);
+            Dictionary<string[], PointF[][]> rawCache = new Dictionary<string[], PointF[][]>();
+            foreach (KeyValuePair<char, string[]> kv in d)
+            {
+                PointF[][] strokes;
+                if (!rawCache.TryGetValue(kv.Value, out strokes))
+                {
+                    strokes = new PointF[kv.Value.Length][];
+                    for (int i = 0; i < kv.Value.Length; i++)
+                        strokes[i] = ParseStroke(kv.Value[i]);
+                    rawCache[kv.Value] = strokes;
+                }
+                parsed[kv.Key] = strokes;
+            }
+            return parsed;
         }
 
-        private static List<PointF> ParseStroke(string s)
+        private static PointF[] ParseStroke(string s)
         {
             List<PointF> pts = new List<PointF>();
-            if (string.IsNullOrEmpty(s)) return pts;
+            if (string.IsNullOrEmpty(s)) return new PointF[0];
             string[] tokens = s.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < tokens.Length; i++)
             {
@@ -136,7 +153,7 @@ namespace NcStudioProbeGen
                     }
                 }
             }
-            return pts;
+            return pts.ToArray();
         }
 
         public static void MeasureText(string text, double heightMm, out double widthMm, out double heightOutMm)
@@ -148,10 +165,11 @@ namespace NcStudioProbeGen
                 widthMm = h * 0.67;
                 return;
             }
+            int len = Math.Min(text.Length, MaxEngraveChars);
             double unit = h / 6.0;
             double glyphW = 4.0 * unit;
             double gap = 1.4 * unit;
-            widthMm = text.Length * glyphW + Math.Max(0, text.Length - 1) * gap;
+            widthMm = len * glyphW + Math.Max(0, len - 1) * gap;
         }
 
         /// <summary>
@@ -168,7 +186,8 @@ namespace NcStudioProbeGen
             List<List<PointF>> result = new List<List<PointF>>();
             if (string.IsNullOrEmpty(text)) return result;
 
-            string upper = text.ToUpperInvariant();
+            string capped = (text.Length > MaxEngraveChars) ? text.Substring(0, MaxEngraveChars) : text;
+            string upper = capped.ToUpperInvariant();
             double h = Math.Max(1.0, heightMm);
             double unit = h / 6.0;
             double glyphW = 4.0 * unit;
@@ -184,16 +203,16 @@ namespace NcStudioProbeGen
             for (int ci = 0; ci < upper.Length; ci++)
             {
                 char ch = upper[ci];
-                string[] rawStrokes;
-                if (!Glyphs.TryGetValue(ch, out rawStrokes))
+                PointF[][] glyphStrokes;
+                if (!Glyphs.TryGetValue(ch, out glyphStrokes))
                     continue;
                 double xBase = ci * (glyphW + gap);
-                for (int si = 0; si < rawStrokes.Length; si++)
+                for (int si = 0; si < glyphStrokes.Length; si++)
                 {
-                    List<PointF> raw = ParseStroke(rawStrokes[si]);
-                    if (raw.Count < 2) continue;
-                    List<PointF> transformed = new List<PointF>(raw.Count);
-                    for (int pi = 0; pi < raw.Count; pi++)
+                    PointF[] raw = glyphStrokes[si];
+                    if (raw.Length < 2) continue;
+                    List<PointF> transformed = new List<PointF>(raw.Length);
+                    for (int pi = 0; pi < raw.Length; pi++)
                     {
                         double lx = (xBase + raw[pi].X * unit) - halfW;
                         double ly = (raw[pi].Y * unit) - halfH;

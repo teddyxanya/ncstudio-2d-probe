@@ -247,33 +247,28 @@ namespace NcStudioProbeGen
                 return res;
             }
 
-            string[] lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
-            List<DxfPair> pairs = new List<DxfPair>(lines.Length / 2);
-            int lineIdx = 0;
-            while (lineIdx < lines.Length)
+            // Stream lines via StringReader to avoid 3 full-file string copies on 32-bit x86.
+            List<DxfPair> pairs = new List<DxfPair>();
+            using (StringReader sr = new StringReader(text))
             {
-                string codeStr = lines[lineIdx].Trim();
-                if (codeStr.Length == 0)
+                string rawLine;
+                while ((rawLine = sr.ReadLine()) != null)
                 {
-                    lineIdx++;
-                    continue;
+                    string codeStr = rawLine.Trim();
+                    if (codeStr.Length == 0) continue;
+                    int code;
+                    if (!int.TryParse(codeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out code))
+                        continue;
+                    string nextLine = sr.ReadLine();
+                    if (nextLine == null) break;
+                    pairs.Add(new DxfPair(code, nextLine.Trim()));
+                    if (pairs.Count > MaxDxfPairs)
+                    {
+                        res.Success = false;
+                        res.ErrorMessage = "Превышен лимит записей DXF (более 1 000 000 пар).";
+                        return res;
+                    }
                 }
-                if (lineIdx + 1 >= lines.Length) break;
-                int code;
-                if (!int.TryParse(codeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out code))
-                {
-                    lineIdx++;
-                    continue;
-                }
-                string val = (lines[lineIdx + 1] ?? "").Trim();
-                pairs.Add(new DxfPair(code, val));
-                if (pairs.Count > MaxDxfPairs)
-                {
-                    res.Success = false;
-                    res.ErrorMessage = "Превышен лимит записей DXF (более 1 000 000 пар).";
-                    return res;
-                }
-                lineIdx += 2;
             }
 
             if (pairs.Count == 0)
@@ -358,6 +353,8 @@ namespace NcStudioProbeGen
 
             List<LooseSeg> looseSegs = new List<LooseSeg>();
             List<ContourPath> directPaths = new List<ContourPath>();
+            // O(1) duplicate check for skipped entity types instead of List.Contains linear scan.
+            HashSet<string> skippedTypeSet = new HashSet<string>(StringComparer.Ordinal);
 
             int idx = Math.Max(0, entitiesStartIdx);
             while (idx < entitiesEndIdx)
@@ -616,7 +613,7 @@ namespace NcStudioProbeGen
                 else
                 {
                     res.SkippedEntityCount++;
-                    if (!res.SkippedTypes.Contains(entType)) res.SkippedTypes.Add(entType);
+                    if (skippedTypeSet.Add(entType)) res.SkippedTypes.Add(entType);
                 }
 
                 idx = nextIdx;

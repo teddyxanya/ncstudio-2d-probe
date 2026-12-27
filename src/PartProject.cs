@@ -1193,7 +1193,8 @@ namespace NcStudioProbeGen
                 int side = sides[si];
                 for (int stage = 0; stage <= 4; stage++)
                 {
-                    List<string> toolKeys = new List<string>();
+                    // O(n) grouping by tool key while preserving first-seen cluster order.
+                    Dictionary<string, List<CamOperation>> clusterMap = new Dictionary<string, List<CamOperation>>(StringComparer.Ordinal);
                     List<List<CamOperation>> clusters = new List<List<CamOperation>>();
                     for (int i = 0; i < Operations.Count; i++)
                     {
@@ -1206,18 +1207,14 @@ namespace NcStudioProbeGen
                         ToolCategory cat = op.EffectiveToolCategory();
                         double dRound = Math.Round(Math.Max(0.1, op.ToolD), 2);
                         string key = op.ToolNumber.ToString(CultureInfo.InvariantCulture) + "|" + ((int)cat).ToString(CultureInfo.InvariantCulture) + "|" + dRound.ToString("0.00", CultureInfo.InvariantCulture);
-                        int kIdx = toolKeys.IndexOf(key);
-                        if (kIdx < 0)
+                        List<CamOperation> cl;
+                        if (!clusterMap.TryGetValue(key, out cl))
                         {
-                            toolKeys.Add(key);
-                            List<CamOperation> cl = new List<CamOperation>();
-                            cl.Add(op);
+                            cl = new List<CamOperation>();
+                            clusterMap[key] = cl;
                             clusters.Add(cl);
                         }
-                        else
-                        {
-                            clusters[kIdx].Add(op);
-                        }
+                        cl.Add(op);
                     }
                     for (int ci = 0; ci < clusters.Count; ci++)
                         sorted.AddRange(clusters[ci]);
@@ -1976,7 +1973,8 @@ namespace NcStudioProbeGen
             }
             bool multiSide = hasSideA && hasSideB;
 
-            List<string> keys = new List<string>();
+            // O(n) grouping by side+tool key while preserving first-seen program order.
+            Dictionary<string, List<CamOperation>> groupMap = new Dictionary<string, List<CamOperation>>(StringComparer.Ordinal);
             List<List<CamOperation>> groups = new List<List<CamOperation>>();
             for (int i = 0; i < activeOps.Count; i++)
             {
@@ -1985,18 +1983,14 @@ namespace NcStudioProbeGen
                 ToolCategory cat = op.EffectiveToolCategory();
                 double dRound = Math.Round(Math.Max(0.1, op.ToolD), 2);
                 string key = side.ToString(CultureInfo.InvariantCulture) + "|" + op.ToolNumber.ToString(CultureInfo.InvariantCulture) + "|" + ((int)cat).ToString(CultureInfo.InvariantCulture) + "|" + dRound.ToString("0.00", CultureInfo.InvariantCulture);
-                int idx = keys.IndexOf(key);
-                if (idx < 0)
+                List<CamOperation> g;
+                if (!groupMap.TryGetValue(key, out g))
                 {
-                    keys.Add(key);
-                    List<CamOperation> g = new List<CamOperation>();
-                    g.Add(op);
+                    g = new List<CamOperation>();
+                    groupMap[key] = g;
                     groups.Add(g);
                 }
-                else
-                {
-                    groups[idx].Add(op);
-                }
+                g.Add(op);
             }
 
             for (int gi = 0; gi < groups.Count; gi++)
@@ -5188,6 +5182,12 @@ namespace NcStudioProbeGen
         // === STRICT TEXT-LEVEL G-CODE VERIFIER ===
         private static readonly Regex rxWordCoord = new Regex(@"([A-Z])\s*([+-]?\d+(?:\.\d+)?)", RegexOptions.Compiled);
         private static readonly Regex rxBannedCode = new Regex(@"(?<![A-Z0-9])(G40|G49|G80|G81|G83)(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxG90 = new Regex(@"(?<![A-Z0-9])G90(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxG91 = new Regex(@"(?<![A-Z0-9])G91(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxG17 = new Regex(@"(?<![A-Z0-9])G17(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxM30 = new Regex(@"(?<![A-Z0-9])M30(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxG02 = new Regex(@"(?<![A-Z0-9])G0?2(?![0-9])", RegexOptions.Compiled);
+        private static readonly Regex rxG03 = new Regex(@"(?<![A-Z0-9])G0?3(?![0-9])", RegexOptions.Compiled);
 
         public static bool VerifyGCodeText(string gcode, out string err)
         {
@@ -5244,15 +5244,15 @@ namespace NcStudioProbeGen
                     return false;
                 }
 
-                if (Regex.IsMatch(upper, @"(?<![A-Z0-9])G90(?![0-9])")) { hasG90 = true; absMode = true; }
-                if (Regex.IsMatch(upper, @"(?<![A-Z0-9])G91(?![0-9])")) { absMode = false; }
-                if (Regex.IsMatch(upper, @"(?<![A-Z0-9])G17(?![0-9])")) { hasG17 = true; }
-                if (Regex.IsMatch(upper, @"(?<![A-Z0-9])M30(?![0-9])")) { hasM30 = true; }
+                if (rxG90.IsMatch(upper)) { hasG90 = true; absMode = true; }
+                if (rxG91.IsMatch(upper)) { absMode = false; }
+                if (rxG17.IsMatch(upper)) { hasG17 = true; }
+                if (rxM30.IsMatch(upper)) { hasM30 = true; }
 
                 bool hasX = false, hasY = false, hasI = false, hasJ = false;
                 double valX = 0, valY = 0, valI = 0, valJ = 0;
-                bool isG02 = Regex.IsMatch(upper, @"(?<![A-Z0-9])G0?2(?![0-9])");
-                bool isG03 = Regex.IsMatch(upper, @"(?<![A-Z0-9])G0?3(?![0-9])");
+                bool isG02 = rxG02.IsMatch(upper);
+                bool isG03 = rxG03.IsMatch(upper);
 
                 MatchCollection mc = rxWordCoord.Matches(upper);
                 for (int mi = 0; mi < mc.Count; mi++)

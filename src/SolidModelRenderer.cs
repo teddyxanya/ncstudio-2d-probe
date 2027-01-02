@@ -216,6 +216,11 @@ namespace NcStudioProbeGen
                 CamOperation op = ops[i];
                 if (op == null || !op.Enabled) continue;
                 if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
+                if (proj.ActiveSetupSide == 1 && op.SetupSide == 1)
+                {
+                    op = op.Clone();
+                    PartProject.MirrorOperationGeometryInPlace(op, wp, wp.FlipAxis == 1, wp.FlipAxis == 0);
+                }
 
                 if (op.Kind == CamOpKind.FaceMill)
                 {
@@ -300,6 +305,11 @@ namespace NcStudioProbeGen
                 CamOperation op = ops[i];
                 if (op == null || !op.Enabled) continue;
                 if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
+                if (proj.ActiveSetupSide == 1 && op.SetupSide == 1)
+                {
+                    op = op.Clone();
+                    PartProject.MirrorOperationGeometryInPlace(op, wp, wp.FlipAxis == 1, wp.FlipAxis == 0);
+                }
 
                 double offCx, offCy;
                 op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
@@ -343,8 +353,8 @@ namespace NcStudioProbeGen
                     double r = Math.Max(0.1, op.HoleD * 0.5);
                     int nx = Math.Max(1, op.CountX);
                     int ny = Math.Max(1, op.CountY);
-                    double startX = ocx - (nx - 1) * op.StepX * 0.5;
-                    double startY = ocy - (ny - 1) * op.StepY * 0.5;
+                    double startX = (op.FeatureAnchor == 4) ? ocx : (ocx - (nx - 1) * op.StepX * 0.5);
+                    double startY = (op.FeatureAnchor == 4) ? ocy : (ocy - (ny - 1) * op.StepY * 0.5);
                     double cTop = opTopZ;
                     double cBot = Math.Max(zBot, cTop - depth);
                     for (int gy = 0; gy < ny; gy++)
@@ -391,6 +401,20 @@ namespace NcStudioProbeGen
                         (cClamped > 0.01) ? BuildSlotLoop(ocx, ocy, l + 2.0 * cClamped, w + 2.0 * cClamped, op.SlotAngleDeg, slotArcSegs) : null,
                         ocx, ocy, cTop, cBot, cClamped, true,
                         wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, cyaw, syaw, cp, sp);
+                }
+                else if (op.Kind == CamOpKind.Contour && op.Contour != null && op.Contour.Closed && op.Contour.Vertices.Count >= 3 && op.CutSide == 1)
+                {
+                    List<PointF> disc = op.Contour.ToDiscretizedPoints(12.0);
+                    if (disc.Count >= 3)
+                    {
+                        List<Vec2> loop = new List<Vec2>(disc.Count);
+                        for (int di = 0; di < disc.Count; di++)
+                            loop.Add(new Vec2(ocx + disc[di].X, ocy + disc[di].Y));
+                        double cTop = opTopZ;
+                        double cBot = Math.Max(zBot, cTop - depth);
+                        AddCutout(cutouts, op, loop, null, ocx, ocy, cTop, cBot, 0.0, false,
+                            wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, cyaw, syaw, cp, sp);
+                    }
                 }
                 else if (op.Kind == CamOpKind.Boss)
                 {
@@ -495,12 +519,22 @@ namespace NcStudioProbeGen
                 for (int i = 0; i < cutouts.Count; i++)
                 {
                     CutoutInfo cu = cutouts[i];
-                    // Floor
-                    PointF[] floorPts = ProjectLoop(cu.InnerLoop, cu.BotZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
-                    Color fCol = ShadeColor(ColPocketFloor, 0, 0, 1, cA, sA, rotActive, cyaw, syaw, cp, sp, 0.36, 0.50, 0.10, 20.0, false);
-                    using (Brush br = new SolidBrush(fCol))
-                        g.FillPolygon(br, floorPts);
-                    g.DrawPolygon(edgeSoftPen, floorPts);
+                    // Floor (skip solid floor for through-cuts so they render cleanly open)
+                    if (cu.BotZ > zBot + 0.01)
+                    {
+                        PointF[] floorPts = ProjectLoop(cu.InnerLoop, cu.BotZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                        Color fCol = ShadeColor(ColPocketFloor, 0, 0, 1, cA, sA, rotActive, cyaw, syaw, cp, sp, 0.36, 0.50, 0.10, 20.0, false);
+                        using (Brush br = new SolidBrush(fCol))
+                            g.FillPolygon(br, floorPts);
+                        g.DrawPolygon(edgeSoftPen, floorPts);
+                    }
+                    else
+                    {
+                        PointF[] openPts = ProjectLoop(cu.InnerLoop, cu.BotZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                        using (Brush br = new SolidBrush(Color.FromArgb(255, 0x0C, 0x10, 0x17)))
+                            g.FillPolygon(br, openPts);
+                        g.DrawPolygon(edgeSoftPen, openPts);
+                    }
 
                     // Inward vertical walls (from BotZ to TopZ - ChamferSize)
                     double wallTop = cu.TopZ - cu.ChamferSize;
@@ -590,14 +624,29 @@ namespace NcStudioProbeGen
                             mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
                     }
 
-                    // Boss top cap
+                    // Boss top cap (with cutouts punched through via FillMode.Alternate)
                     if (topNvz > -0.02)
                     {
-                        PointF[] bTopPts = ProjectLoop(b.InnerTopLoop, b.TopZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
-                        Color bCol = ShadeColor(ColBossTop, 0, 0, 1, cA, sA, rotActive, cyaw, syaw, cp, sp, 0.45, 0.52, 0.22, 24.0, false);
-                        using (Brush br = new SolidBrush(bCol))
-                            g.FillPolygon(br, bTopPts);
-                        g.DrawPolygon(edgePen, bTopPts);
+                        using (GraphicsPath bTopPath = new GraphicsPath(FillMode.Alternate))
+                        {
+                            PointF[] bTopPts = ProjectLoop(b.InnerTopLoop, b.TopZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                            bTopPath.AddPolygon(bTopPts);
+                            for (int ci = 0; ci < cutouts.Count; ci++)
+                            {
+                                CutoutInfo cu = cutouts[ci];
+                                if (cu.Op != null && cu.Op.Kind == CamOpKind.Boss) continue;
+                                if (Math.Abs(cu.TopZ - b.TopZ) < 0.05 || cu.TopZ >= b.TopZ - 0.05)
+                                {
+                                    List<Vec2> hLip = (cu.OuterChamferLoop != null) ? cu.OuterChamferLoop : cu.InnerLoop;
+                                    PointF[] hPts = ProjectLoop(hLip, b.TopZ, wp.BaseX, wp.BaseY, cA, sA, rotActive, mCx, mCy, mCz, zMul, mOx, mOy, mScale, cyaw, syaw, cp, sp);
+                                    if (hPts.Length >= 3) bTopPath.AddPolygon(hPts);
+                                }
+                            }
+                            Color bCol = ShadeColor(ColBossTop, 0, 0, 1, cA, sA, rotActive, cyaw, syaw, cp, sp, 0.45, 0.52, 0.22, 24.0, false);
+                            using (Brush br = new SolidBrush(bCol))
+                                g.FillPath(br, bTopPath);
+                            g.DrawPolygon(edgePen, bTopPts);
+                        }
                     }
                 }
             }

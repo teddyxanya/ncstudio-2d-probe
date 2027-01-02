@@ -173,7 +173,7 @@ namespace NcStudioProbeGen
             double wcx = (x0 + x1) * 0.5;
             double wcy = (y0 + y1) * 0.5;
             if (wp.Shape == 1)
-                AddCircle(sb, "STOCK", wp.BaseX, wp.BaseY, Math.Max(0.5, wp.WidthX * 0.5));
+                AddCircle(sb, "STOCK", wcx, wcy, Math.Max(0.5, wp.WidthX * 0.5));
             else
                 AddRoundedRect(sb, "STOCK", wcx, wcy, x1 - x0, y1 - y0, 0.0);
 
@@ -185,6 +185,11 @@ namespace NcStudioProbeGen
                     CamOperation op = proj.Operations[i];
                     if (op == null || !op.Enabled) continue;
                     if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
+                    if (proj.ActiveSetupSide == 1 && op.SetupSide == 1)
+                    {
+                        op = op.Clone();
+                        PartProject.MirrorOperationGeometryInPlace(op, wp, wp.FlipAxis == 1, wp.FlipAxis == 0);
+                    }
 
                     double offCx, offCy;
                     op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
@@ -213,8 +218,8 @@ namespace NcStudioProbeGen
                         int nx = Math.Max(1, op.CountX);
                         int ny = Math.Max(1, op.CountY);
                         double r = Math.Max(0.1, op.HoleD * 0.5);
-                        double sx = cx - (nx - 1) * op.StepX * 0.5;
-                        double sy = cy - (ny - 1) * op.StepY * 0.5;
+                        double sx = (op.FeatureAnchor == 4) ? cx : (cx - (nx - 1) * op.StepX * 0.5);
+                        double sy = (op.FeatureAnchor == 4) ? cy : (cy - (ny - 1) * op.StepY * 0.5);
                         for (int gy = 0; gy < ny; gy++)
                             for (int gx = 0; gx < nx; gx++)
                                 AddCircle(sb, "HOLE", sx + gx * op.StepX, sy + gy * op.StepY, r);

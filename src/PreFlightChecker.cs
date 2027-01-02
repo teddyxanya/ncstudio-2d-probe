@@ -101,6 +101,21 @@ namespace NcStudioProbeGen
                                 op.ToolD, op.HoleD),
                             PreFlightSeverity.Error));
                     }
+                    else if (op.HoleMode == 2 && op.ThreadInternal && op.ToolD >= op.HoleD - 0.1)
+                    {
+                        issues.Add(new PreFlightIssue(op.Id, title, "TOOL_GT_HOLE",
+                            string.Format(CultureInfo.InvariantCulture,
+                                "Диаметр резьбофрезы Ø{0:0.##} ≥ диаметра внутренней резьбы Ø{1:0.##}.",
+                                op.ToolD, op.HoleD),
+                            PreFlightSeverity.Error));
+                    }
+                    if (op.HoleMode == 2 && op.ThreadPitch < 0.2)
+                    {
+                        issues.Add(new PreFlightIssue(op.Id, title, "BAD_THREAD_PITCH",
+                            string.Format(CultureInfo.InvariantCulture,
+                                "Шаг резьбы P={0:0.###} мм слишком мал (минимум 0.2 мм).", op.ThreadPitch),
+                            PreFlightSeverity.Error));
+                    }
                 }
                 else if (op.Kind == CamOpKind.Slot)
                 {
@@ -116,12 +131,13 @@ namespace NcStudioProbeGen
                 else if (op.Kind == CamOpKind.RectPocket)
                 {
                     double minSide = Math.Min(op.WidthX, op.WidthY);
-                    if (op.ToolD >= minSide)
+                    double finNeed = op.FinishWall ? (Math.Max(0.0, op.FinishAllowance) * 2.0) : 0.0;
+                    if (op.ToolD + 0.2 + finNeed >= minSide)
                     {
                         issues.Add(new PreFlightIssue(op.Id, title, "TOOL_GT_POCKET",
                             string.Format(CultureInfo.InvariantCulture,
-                                "Диаметр фрезы Ø{0:0.##} ≥ минимальной стороны кармана {1:0.##} мм!",
-                                op.ToolD, minSide),
+                                "Диаметр фрезы Ø{0:0.##} (с учётом припуска {1:0.##} мм) велик для стороны кармана {2:0.##} мм!",
+                                op.ToolD, finNeed, minSide),
                             PreFlightSeverity.Error));
                     }
                     else if (op.CornerRadius > 0.01 && op.ToolD * 0.5 > op.CornerRadius + 0.05)
@@ -131,6 +147,50 @@ namespace NcStudioProbeGen
                                 "Радиус фрезы R{0:0.##} больше радиуса угла кармана R{1:0.##} (останется недорез в углах).",
                                 op.ToolD * 0.5, op.CornerRadius),
                             PreFlightSeverity.Warning));
+                    }
+                }
+                else if (op.Kind == CamOpKind.Contour && op.TabsCount > 0 && op.TabsWidth <= op.ToolD + 0.1)
+                {
+                    issues.Add(new PreFlightIssue(op.Id, title, "TAB_TOO_NARROW",
+                        string.Format(CultureInfo.InvariantCulture,
+                            "Ширина перемычки ({0:0.##} мм) меньше или равна диаметру фрезы Ø{1:0.##} — перемычка будет срезана!",
+                            op.TabsWidth, op.ToolD),
+                        PreFlightSeverity.Warning));
+                }
+
+                // 3b. Drill category used on lateral milling operation
+                ToolCategory effCat = op.EffectiveToolCategory();
+                bool isMillingOp = (op.Kind == CamOpKind.RectPocket || op.Kind == CamOpKind.Contour ||
+                    op.Kind == CamOpKind.Slot || op.Kind == CamOpKind.FaceMill || op.Kind == CamOpKind.Boss ||
+                    ((op.Kind == CamOpKind.HoleSingle || op.Kind == CamOpKind.HoleGrid || op.Kind == CamOpKind.HoleCircle) && (op.HoleMode == 0 || op.HoleMode == 2)));
+                if (effCat == ToolCategory.Drill && isMillingOp)
+                {
+                    issues.Add(new PreFlightIssue(op.Id, title, "DRILL_ON_MILL",
+                        "Для фрезерной операции выбрано сверло (DRILL) — опасность поломки инструмента!",
+                        PreFlightSeverity.Error));
+                }
+
+                // 3c. Chamfer tip depth vs spoilboard
+                if (op.Kind == CamOpKind.Chamfer45)
+                {
+                    double chTipDepth = Math.Max(0.0, op.StartZ) + Math.Max(0.0, op.ChamferSize) + Math.Max(0.0, op.ChamferExtraZ);
+                    if (chTipDepth > wp.Thickness + Math.Max(0.0, wp.StockBottomZ) + 0.5)
+                    {
+                        issues.Add(new PreFlightIssue(op.Id, title, "CHAMFER_DEPTH",
+                            string.Format(CultureInfo.InvariantCulture,
+                                "Кончик фасочной фрезы опустится глубже толщины заготовки ({0:0.##} мм > {1:0.##} мм).",
+                                chTipDepth, wp.Thickness + Math.Max(0.0, wp.StockBottomZ)),
+                            PreFlightSeverity.Error));
+                    }
+                    double chReqR = Math.Max(0.0, op.ChamferTipD) * 0.5 + Math.Max(0.05, op.ChamferSize) + Math.Max(0.0, op.ChamferExtraZ);
+                    double chMaxR = Math.Max(0.5, op.ToolD) * 0.5;
+                    if (chReqR > chMaxR + 1e-6)
+                    {
+                        issues.Add(new PreFlightIssue(op.Id, title, "CHAMFER_TOO_LARGE",
+                            string.Format(CultureInfo.InvariantCulture,
+                                "Размер фаски C={0:0.##} (с выходом Z={1:0.##} и площадкой Ø{2:0.##}) требует радиус {3:0.##} > Rфрезы {4:0.##}!",
+                                op.ChamferSize, op.ChamferExtraZ, op.ChamferTipD, chReqR, chMaxR),
+                            PreFlightSeverity.Error));
                     }
                 }
 
@@ -159,6 +219,35 @@ namespace NcStudioProbeGen
                     "Нет ни одной включённой операции для генерации УП.", PreFlightSeverity.Error));
             }
 
+            if (genRes != null && genRes.HasError)
+            {
+                issues.Add(new PreFlightIssue(0, "Генератор", "GEN_ERROR",
+                    string.IsNullOrEmpty(genRes.ErrorSummary) ? "Ошибка генерации УП." : genRes.ErrorSummary,
+                    PreFlightSeverity.Error));
+            }
+            if (genRes != null && genRes.ArcMismatchCount > 0)
+            {
+                issues.Add(new PreFlightIssue(0, "Дуги G02/G03", "ARC_MISMATCH",
+                    string.Format(CultureInfo.InvariantCulture, "Несовпадение радиусов дуг ({0}): {1}", genRes.ArcMismatchCount, genRes.LastArcMismatch),
+                    PreFlightSeverity.Error));
+            }
+            List<ToolpathSeg> pfSimSegs = (genRes != null && genRes.LocalPreviewSegs != null && genRes.LocalPreviewSegs.Count > 0)
+                ? genRes.LocalPreviewSegs
+                : ((genRes != null) ? genRes.PreviewSegs : null);
+            if (pfSimSegs != null && pfSimSegs.Count > 0 && pfSimSegs.Count < 25000)
+            {
+                using (StockSimulationResult sim = StockSimulator.Simulate(proj, genRes, 96))
+                {
+                    if (sim.RapidGougeCount > 0)
+                    {
+                        issues.Add(new PreFlightIssue(0, "3D-Симуляция", "RAPID_GOUGE",
+                            string.Format(CultureInfo.InvariantCulture,
+                                "Обнаружен зарез материала на ускоренном ходе G00 ({0} сегм.)! Проверьте Безопасную Z и Начальную Z.",
+                                sim.RapidGougeCount),
+                            PreFlightSeverity.Error));
+                    }
+                }
+            }
             if (genRes != null && genRes.MachineLimitWarning)
             {
                 issues.Add(new PreFlightIssue(0, "Станок", "MACHINE_LIMITS",
@@ -166,8 +255,14 @@ namespace NcStudioProbeGen
             }
             if (genRes != null && genRes.ChamferTooLarge)
             {
-                issues.Add(new PreFlightIssue(0, "Фаска", "CHAMFER_TOO_LARGE",
-                    "Размер фаски превышает возможности заданной фасочной фрезы!", PreFlightSeverity.Error));
+                bool hasChErr = false;
+                for (int i = 0; i < issues.Count; i++)
+                    if (issues[i].Code == "CHAMFER_TOO_LARGE") { hasChErr = true; break; }
+                if (!hasChErr)
+                {
+                    issues.Add(new PreFlightIssue(0, "Фаска", "CHAMFER_TOO_LARGE",
+                        "Размер фаски превышает возможности заданной фасочной фрезы!", PreFlightSeverity.Error));
+                }
             }
 
             return issues;
@@ -184,6 +279,8 @@ namespace NcStudioProbeGen
 
         public static bool ShowPreFlightDialog(IWin32Window owner, List<PreFlightIssue> issues, bool askContinue)
         {
+            using (Font dlgFont = new Font("Segoe UI", 9.0F))
+            using (Font topFont = new Font("Segoe UI", 9.5F, FontStyle.Bold))
             using (Form dlg = new Form())
             {
                 dlg.Text = "Проверка безопасности (Pre-flight check)";
@@ -195,7 +292,7 @@ namespace NcStudioProbeGen
                 dlg.KeyPreview = true;
                 dlg.BackColor = Color.FromArgb(24, 29, 38);
                 dlg.ForeColor = Color.White;
-                dlg.Font = new Font("Segoe UI", 9.0F);
+                dlg.Font = dlgFont;
 
                 int errs = CountBySeverity(issues, PreFlightSeverity.Error);
                 int warns = CountBySeverity(issues, PreFlightSeverity.Warning);
@@ -205,7 +302,7 @@ namespace NcStudioProbeGen
                 lblTop.Height = 36;
                 lblTop.TextAlign = ContentAlignment.MiddleLeft;
                 lblTop.Padding = new Padding(12, 0, 12, 0);
-                lblTop.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+                lblTop.Font = topFont;
                 lblTop.AccessibleName = "Сводка проверки безопасности";
                 if (errs > 0)
                 {

@@ -1,5 +1,154 @@
 # Changelog
 
+## v7.9.0 — 2027-01-02
+- **Пятнадцатая волна (безопасность IPC-моста `SendPipeCmd`, быстрый возврат `Peck Drill`, защита дуг):**
+  - `src/ProbeGenerator.cs` (`SendPipeCmd`): критическая защита от **повторной отправки неидемпотентных команд** (`RUN`, `LOAD`, `SETWORK`, `PAUSE`, `RESUME`, `SIMPULSE`) при сбое `ReadFile` после успешного `WriteFile` — раньше клиент до 6 раз переотправлял команду в `NcCore.dll`, что могло вызвать двойной пуск или повторный сдвиг G54. Добавлена проверка лимита буфера `524200` байт (под 512 КБ буфер `NcProbeBridge.cpp`).
+  - `src/PartProject.cs` (`GenerateHoles`, `Peck Drill`): добавлен ускоренный подвод `G00` до `zTop - curD + 0.5` перед следующим рабочим врезанием (экономит время цикла на глубоком сверлении, без зарезов в `StockSimulator`).
+  - `src/PartProject.cs` (`TryComputeOffsetContourPath`): в быстром пути для 2-вершинной окружности добавлена проверка совпадения знаков `Bulge` (`v0.Bulge * v1.Bulge > 0`), исключающая ложное распознавание вырожденного контура `+1 / -1`.
+  - `src/StockSimulator.cs`: исправлены ложные срабатывания `RAPID_GOUGE` на вертикальном быстром подъёме `G00` со дна уже вырезанного отверстия (особенно на `Peck Drill` со сверлом 118°).
+  - `src/SelfTestSuite.cs`: добавлен `TestV790HardcoreAudit`.
+
+## v7.8.0 — 2027-01-02
+- **Четырнадцатая волна (`CreateRestMachiningOp`, калибровка шарика X/Y, GDI):**
+  - `src/PartProject.cs` (`CreateRestMachiningOp`): при создании операции доработки углов явно сбрасываются конфликтующие флаги `PocketStrategy = 0`, `ContourPocketFill = false`, `VCarveEnabled = false`.
+  - `src/ProbeGenerator.cs` (`ComputeCalibratedBallD`): исправлен расчёт при заданном только `measuredY` (когда `measuredX <= 0.05` — раньше усреднялось с нулём и давало `11.95 мм` вместо `1.9 мм`).
+  - `src/ProbeGenerator.cs` (`BtnCalib_Click`): исходный диаметр `origBallD` фиксируется до обработчика `bApply.Click`, чтобы повторное нажатие «Рассчитать и применить Ø» в том же окне не применяло поправку дважды; 3 `Font` обёрнуты в `using` (устранены 4 утечки GDI).
+  - `src/SelfTestSuite.cs`: добавлен `TestV780FinalAudit`.
+
+## v7.7.0 — 2027-01-02
+- **Тринадцатая волна (фаски `ChamferTooLarge`, `PreFlightChecker` и `SafeZ` в пазах):**
+  - `src/PartProject.cs` (`GenerateChamfer`): убран сброс `ctx.ChamferTooLarge = false;` в ветке `else` (теперь вторая валидная фаска в проекте не затирает ошибку от первой; `ctx.ChamferCalcText` также не перезаписывается).
+  - `src/PartProject.cs` (`GenerateChamfer`, `geom == 7` и `geom == 8`): добавлен явный подъём `EmitRapidZ(ctx, safeZ)` перед ускоренным переездом к пазу/бобышке.
+  - `src/PreFlightChecker.cs`: добавлена пооперационная проверка `CHAMFER_TOO_LARGE` с точным `OpId` (работает даже без `genRes`, без дублирования при передаче `genRes`).
+  - `src/SelfTestSuite.cs`: добавлен `TestV770ChamferAudit`.
+
+## v7.6.0 — 2027-01-02
+- **Двенадцатая волна (точность `EmitRoundedRectPass`, `ClimbCut` и `FinishAllowance` в карманах/пазах):**
+  - `src/PartProject.cs` (`GenerateRectPocket`): в чистовом проходе трохоидального кармана точка старта перенесена в `(cx, fy0)` (точно под ожидание `EmitRoundedRectPass`), а для прямоугольных углов (`rFinPath <= 0.05`) добавлено соблюдение направления `ClimbCut`.
+  - `src/PartProject.cs` (`GenerateRectPocket`): в обычном кармане со скруглением углов точка старта каждого кольца перенесена с `(lx0 + rRing, ly0)` на `(cx, ly0)` (убрана дублирующая ветка `if (r == 1)`).
+  - `src/PartProject.cs` (`GenerateSlot`): захардкоженный чистовой припуск `0.15 мм` заменён на пользовательский `op.FinishAllowance` (`Math.Min(Math.Max(0.01, op.FinishAllowance), rMax * 0.25)`).
+  - `src/SelfTestSuite.cs`: добавлен `TestV760PocketSlotAudit`.
+
+## v7.5.0 — 2027-01-02
+- **Одиннадцатая волна (геометрия спирального и рампового врезания в `GenerateBoss`):**
+  - `src/PartProject.cs` (`GenerateBoss`): исправлено направление смещения спирали врезания (`EntryZ == 2`) для всех 3 форм бобышек (`BossShape == 0` прямоугольник, `1` круг, `2` овал/паз под любым углом `SlotAngleDeg` и при любом `ClimbCut`). Ранее спираль могла строиться внутрь бобышки и зарезать её (особенно на узких/повёрнутых овалах и однопроходных бобышках); теперь спираль всегда строится строго **снаружи** кольца по внешней нормали.
+  - `src/PartProject.cs` (`GenerateBoss`, `BossShape == 0`): длина рампы (`EntryZ == 1`) ограничена половиной прямой нижней грани `(x1 - x0) * 0.5 - rCorner`, чтобы на скруглённых бобышках рампа не срезала радиус угла.
+  - `src/SelfTestSuite.cs`: добавлен `TestV750BossAudit` (геометрическая проверка отсутствия зареза бобышки на спирали врезания для всех 3 форм и `ArcMismatchCount == 0`).
+
+## v7.4.0 — 2027-01-02
+- **Десятая волна (`TextEngrave`, `SurfaceAutoLeveler`, `DxfExporter`):**
+  - `src/PartProject.cs` (`GenerateTextEngrave`): санитизация `(`, `)`, `\r`, `\n` в комментарии `' TEXT ENGRAVE "..."` (строгая совместимость с NcStudio 5.5.60); для V-Carve на промежуточных проходах по Z расчёт длины рампы `rampL` переведён на текущую глубину слоя `curDepth = dz * p` вместо полной `depth`.
+  - `src/SurfaceAutoLeveler.cs` (`ApplyZMapToGCode`): исправлен баг смещения индексов при ведущих пробелах на строках `G02/G03` (резка идёт по `trim`, а не `rawLine`); добавлена коррекция Z на плоских дугах `G02/G03` без явного слова `Z` (при `curZ < refZ + 0.5`).
+  - `src/DxfExporter.cs` (`BuildDxf`): центр окружности цилиндрической заготовки `STOCK` теперь вычисляется через `(wcx, wcy)` (единый источник правды с `GetLocalStockBounds`).
+  - `src/SelfTestSuite.cs`: добавлен `TestV740Audit` (`TextEngrave` со скобками, `SurfaceAutoLeveler` с ведущими пробелами и плоской дугой `G03`, `DxfExporter` центр цилиндра `STOCK`).
+
+## v7.3.0 — 2027-01-02
+- **Девятая волна (выворот DXF-карманов, наружное резьбофрезерование, GDI-шрифты):**
+  - `src/PartProject.cs` (`GenerateContour`): в `ContourPocketFill` добавлена проверка сохранения знака ориентированной площади (`a2 * origArea2 <= 0`) и строгого убывания площади колец — исключён выворот контура наизнанку на узких карманах.
+  - `src/PartProject.cs` (`GenerateHoles`): исправлено наружное резьбофрезерование (`!op.ThreadInternal`) — вместо опасного опускания в центр бобышки добавлены опускание, касательная дуга подвода, касательная дуга отвода и подъём строго снаружи бобышки.
+  - `src/SpeedsFeedsCalculator.cs`, `src/FastenerHoleDialog.cs`, `src/ToolLibrary.cs`: устранены утечки GDI-шрифтов (`Font` обёрнуты в `using` в диалогах и переиспользуются с `Dispose` в `ToolLibraryDialog`).
+  - `src/SelfTestSuite.cs`: добавлен `TestV730DeepAudit` (узкий `ContourPocketFill` и наружная резьба RH/LH с проверкой `ArcMismatchCount == 0` и зазора от центра бобышки).
+
+## v7.2.0 — 2027-01-02
+- **Восьмая волна (усиление 3D-симуляции, безопасности, сериализации и GDI):**
+  - `src/StockSimulator.cs`: добавлена точная маска цилиндрической заготовки (`wp.Shape == 1`) — исключены ложные `RAPID_GOUGE` на переездах в углах вне радиуса цилиндра и искажение объёма/нормалей на кромке; добавлен конический профиль V-гравера (`op.VCarveEnabled` с `VCarveAngleDeg`); обёрнуты `Font` в `using` в `ShowSimulationDialog` (устранена утечка GDI).
+  - `src/PreFlightChecker.cs`: правило `DRILL_ON_MILL` расширено на резьбофрезерование (`HoleMode == 2`); проверка `RAPID_GOUGE` теперь использует `LocalPreviewSegs` и повышенный лимит до `25000` сегментов; обёрнуты `Font` в `using` в `ShowPreFlightDialog`.
+  - `src/ProjectSerializer.cs`: добавлен безопасный clamping всех критичных числовых параметров `[Workpiece]` и `[Op_i]` при загрузке `.ncproj` (защита от отрицательных/нулевых/запредельных значений в битых файлах).
+  - `src/MillForm.cs`: в `CollectSettingsDict`/`ApplySettingsDict` добавлено сохранение/восстановление 7 настроек v7.x (`mill_dwell_ms`, `mill_vcarve_angle`, `mill_thread_rh`, `mill_adaptive_pocket`, `mill_contour_pocket_fill`, `mill_contour_vcarve`, `mill_text_vcarve`).
+  - `src/SelfTestSuite.cs`: добавлен `TestV720Hardening` (цилиндр в `StockSimulator`, конус V-Carve, `DRILL_ON_MILL` для резьбофрезы, clamping в `ProjectSerializer`).
+
+## v7.1.0 — 2027-01-01
+- **Полировка UI и отчётов v7.0:**
+  - `src/MillForm.cs`: в расширенную панель `pnlAdvanced` добавлены поля `tbDwellMs` (выдержка дна `G04 P<мс>`, 0–60000 мс), `tbVCarveAngle` (угол V-гравера, 15°–150°) и чекбокс `chkThreadRightHand` (правая RH / левая LH резьба) с полной привязкой к `LoadOperation` / `SyncControlsToModel` и подсказками.
+  - `src/UnifiedWorkspaceForm.cs`: `chkAutoLevel` («Авто-Z») вынесен в поле класса и синхронизируется внутри `SyncWorkpieceToUi()` (исправляет рассинхрон состояния чекбокса при загрузке `.ncproj` и Undo/Redo); добавлена защита `suppressWpSync`.
+  - `src/SetupSheetExporter.cs`: в текстовый и HTML листы наладки добавлены статус `Авто-уровень Z`, бейджи стратегий операций (`[Трохоида]`, `[Резьба P... RH/LH]`, `[G04 ...мс]`, `[V-Carve ...°]`, `[DXF-карман]`) и сводка 3D-симуляции `StockSimulator` (снятый объём, макс. глубина, зарезы `G00`).
+  - `src/SelfTestSuite.cs`: добавлен набор проверок `TestV710Polish`.
+  - `README.md`: актуализирована версия (`v7.1.0`) и список возможностей v7.x.
+
+## v7.0.6 — 2027-01-01
+- **Шестая волна аудита (Сторона B в 3D/DXF, взаимоисключение режимов и резьбофреза для сеток):**
+  - `src/SolidModelRenderer.cs` и `src/DxfExporter.cs`: при `ActiveSetupSide == 1` операции `SetupSide == 1` теперь зеркалируются через `PartProject.MirrorOperationGeometryInPlace` (3D-модель и DXF Стороны B полностью совпадают с G-кодом).
+  - `src/MillForm.cs`: добавлено взаимоисключение чекбоксов `RestMachining` ↔ `AdaptivePocket` и `ContourPocketFill` ↔ `ContourVCarve`; добавлен режим «Резьбофреза (спираль снизу-вверх)» (`HoleMode == 2`) в `cbGridMode` и `cbCircleMode` с сохранением/загрузкой `ThreadPitch`.
+  - `src/SelfTestSuite.cs`: добавлены проверки v7.0.6 (зеркалирование Стороны B в `DxfExporter`, `ThreadMill` в `HoleGrid` и `HoleCircle`).
+
+## v7.0.5 — 2027-01-01
+- **Пятая волна (финальная зачистка `NaN`/`Infinity` и чистоты G-кода):**
+  - `src/MillForm.cs`: защита от `NaN`/`Infinity` в `ParseM`, `ParseCell` и `FmtM`.
+  - `src/ProbeGenerator.cs`: защита от `NaN`/`Infinity` в `ScanForm.ParseVal` (плюс проверка `tb == null`) и в `ParseKernelState` (`WX/WY/WZ/MX/MY/MZ/FEED`).
+  - `src/UnifiedWorkspaceForm.cs`: защита от `NaN`/`Infinity` в `ApplySettingsDict` (`wp_w/l/h`, `mach_x/y/z`).
+  - `src/SurfaceAutoLeveler.cs`: защита от `NaN`/`Infinity` в `TryParseWord`.
+  - `src/PartProject.cs`: заменены круглые скобки `(...)` на `[...]` во всех 5 строках `' ERROR:` в `GenerateHoles` (строгая совместимость с NcStudio 5.5.60).
+
+## v7.0.4 — 2027-01-01
+- **Четвёртая волна аудита (4 исправления DXF, ToolLibrary и FastenerHoleDialog):**
+  - `src/DxfImporter.cs`: убрано ошибочное зеркалирование `X` при `230=-1` для `LINE` (координаты в WCS) и для 3D `POLYLINE` (`flags & 8`).
+  - `src/ToolLibrary.cs`: защита всех числовых полей `ToolPreset.Deserialize` от `NaN`/`Infinity` и запредельных значений.
+  - `src/FastenerHoleDialog.cs`: учёт `wp.StockBottomZ` в `throughDepth` для сквозных отверстий DIN 912/7991 и защита от `NaN`/`Infinity` в диалоге.
+  - `src/SelfTestSuite.cs`: добавлены 3 проверки v7.0.4 (`LINE 230=-1`, `ToolPreset.Deserialize`, `StockBottomZ` в `FastenerHoleHelper`).
+
+## v7.0.3 — 2027-01-01
+- **Третья волна скрупулёзного аудита (3 исправления):**
+  - `src/PartProject.cs`: исправлено зеркалирование `ChamferEdgeDir` для `ChamferGeom == 4` в `MirrorOperationGeometryInPlace` (`mirrorX` меняет `2↔3` левая/правая, `mirrorY` меняет `0↔1` нижняя/верхняя).
+  - `src/PartProject.cs`: `BuildToolPrograms` теперь получает и прокидывает `EnableSurfaceAutoLevel` в каждый отдельный `.nc`-файл по инструменту.
+  - `src/PartProject.cs`: усилена проверка касательности стыков (и замыкания) в `TryComputeOffsetContourPath` — некасательные углы с дугами строго передаются в полигональный оффсет с `round join` + `RemoveSelfIntersectionLoops` (без разрывов и скачков на дугах).
+  - `src/SelfTestSuite.cs`: добавлены 3 проверки v7.0.3 (зеркалирование `ChamferGeom == 4`, авто-уровень в `ToolPrograms`, касательность `TryComputeOffsetContourPath`).
+
+## v7.0.2 — 2027-01-01
+- **Вторая волна глубокого аудита (5 исправлений геометрии и проверок):**
+  - `src/PartProject.cs`:
+    - Адаптивная трохоида (`PocketStrategy == 1`): обратный микро-подъём возвращается строго в `posMain` (без врезания в целик на `+0.5*step`), перед финальным чистовым контуром добавлен подъём на `appZ` и чистый переход в угол старта.
+    - Резьбофреза (`HoleMode == 2`): исправлен знак дуги захода `lead-in` (`tmSweepSign * Math.PI`) для строго тангенциального стыка со спиралью.
+    - Бобышки `BossShape == 0` и `BossShape == 2`: добавлена полная поддержка спирального (`EntryZ == 2`) и рампового (`EntryZ == 1`) врезания (ранее была только для круглой бобышки).
+  - `src/SurfaceAutoLeveler.cs`: добавлена коррекция координаты `Z` на дугах `G02/G03` (без изменения `I/J/X/Y/F`).
+  - `src/PreFlightChecker.cs`: добавлены проверки `TOOL_GT_HOLE` (внутренняя резьбофреза `ToolD >= HoleD - 0.1`) и `BAD_THREAD_PITCH` (`ThreadPitch < 0.2`).
+  - `src/SelfTestSuite.cs`: добавлены 4 новые проверки v7.0.2 (вертикальная трохоида, спираль в `BossShape 0/2`, авто-уровень на `G03`, Pre-Flight для `ThreadMill`).
+
+## v7.0.1 — 2027-01-01
+- **Перепроверка v7.0.0 — найдено и исправлено 7 дефектов (включая зарез трохоиды и скобки в G-коде):**
+  - `src/PartProject.cs`: ограничены центры дуг адаптивной трохоидальной выборки (`PocketStrategy == 1`) с учётом `rTroc` и `CornerRadius` (устранён зарез стенок кармана); убрано лишнее вертикальное врезание перед V-рампом в `GenerateTextEngrave`; исправлено направление спирали для левой резьбы (`HoleMode == 2`, обе резьбы снизу-вверх: RH=`G03`, LH=`G02`).
+  - `src/StockSimulator.cs`: `Simulate()` использует `LocalPreviewSegs`, устранено расхождение координат на повёрнутой детали (`ApplyRotation == true`).
+  - `src/SurfaceAutoLeveler.cs`: убраны запрещённые в NcStudio 5.5.60 круглые скобки `(...)` из комментария `AUTO-LEVEL Z-MAP APPLIED [...]`.
+  - `src/MillForm.cs`: выведены все недостающие элементы управления v7.0.0 (`chkAdaptivePocket`, `chkContourPocketFill`, `chkContourVCarve`, `chkTextVCarve`) и обновлена подпись «Шаг резьбы P (мм):» при `cbBoreMode == 2`.
+  - `src/SelfTestSuite.cs`: усилен `TestV700RoadmapFeatures` проверками границ трохоиды, `VerifyGCodeText` на `SurfaceAutoLeveler`, отсутствия вертикального врезания в V-Carve, `StockSimulator` под углом 25° и левой резьбы `G02`.
+
+## v7.0.0 — 2027-01-01
+- **Реализован полный CAM / КИМ Roadmap (приоритеты P1–P3), все автотесты `--selftest-ui` пройдены (ExitCode=0).**
+- **P1 — Траектории и оффсет (`src/PartProject.cs`):**
+  - Адаптивная / трохоидальная выборка карманов (`PocketStrategy = 1`) с постоянным малым радиальным съёмом `ae <= 0.25·D` и микро-подъёмом по Z на холостом ходе.
+  - Истинные дуги `G02/G03` при оффсете `Contour` (`TryComputeOffsetContourPath`): сохранение `Bulge` для круговых и дуговых контуров с `ArcMismatchCount == 0`.
+  - Спиральный и рамповый заход (`EntryZ = 1/2`) в `GenerateBoss` и полная выборка произвольных замкнутых DXF-карманов (`ContourPocketFill`).
+- **P2 — Симуляция, авто-уровень Z и калибровка щупа:**
+  - Новый модуль `src/StockSimulator.cs`: Z-буфер / Dexel 3D-симуляция снятия материала (плоские фрезы, конус 45°, сверло 118°), расчёт снятого объёма, hillshade-карта высот, детектор зарезов на ускоренном ходе `G00` (`RapidGougeCount`), интегрирован в `PreFlightChecker` (`RAPID_GOUGE`) и кнопку «Симуляция» в `UnifiedWorkspaceForm`.
+  - Новый модуль `src/SurfaceAutoLeveler.cs`: IDW-интерполяция сетки пробинга Z (`p=2`), дробление длинных отрезков `G01` и авто-коррекция Z в G-коде; чекбокс «Авто-Z» в `UnifiedWorkspaceForm` (`PartProject.EnableSurfaceAutoLevel`).
+  - Авто-калибровка диаметра шарика в 1 клик по обеим осям X/Y (`MainForm.ComputeCalibratedBallD`, расширенный диалог `BtnCalib_Click` с кнопкой генерации `meas_x`).
+- **P3 — V-Carving, резьбофреза, база режимов:**
+  - V-Carving переменной глубины (`VCarveEnabled`, `VCarveAngleDeg`) в `GenerateTextEngrave` (серифные V-заходы/выходы) и замкнутом `Contour` (медиальная глубина).
+  - Резьбофрезерование (`HoleMode = 2`, `ThreadPitch`, `ThreadRightHand`, `ThreadInternal`) со спиральным подъёмом снизу-вверх и дуговым входом/выходом; выдержка на дне `G04 P<DwellMs>` для `HoleMode = 1` (зенковка).
+  - Расширенная база `src/SpeedsFeedsCalculator.cs`: 7 материалов (+Нержавейка AISI 304, +Композит/FR4), тип/покрытие инструмента (твердосплав, TiAlN/DLC, HSS, одноперая), жёсткость станка (настольный, портальный, промышленный) и обновлённый диалог расчёта.
+- **UI, сериализация и тесты:**
+  - `src/ProjectSerializer.cs`: формат `7.0` с полной сериализацией всех новых полей v7.0.0 и обратной совместимостью со старыми `.ncproj`.
+  - `src/MillForm.cs`: добавлен 3-й режим `cbBoreMode` («Резьбофреза (спираль снизу-вверх)»).
+  - `src/SelfTestSuite.cs`: добавлен `TestV700RoadmapFeatures` (P1.1–P3.3 + round-trip `.ncproj`).
+
+## v6.6.0 — 2027-01-01
+- **Полный аудит математики, логики, макросов 3D-щупа, КИМ и CAM-ядра (все тесты `--selftest-ui` пройдены: ExitCode=0).**
+- **3D-Щуп, макросы и HTA/HTML:**
+  - `probe_macros/13..29.nc`: исправлены инвертированные знаки `G904` и отводов `G91 G01` в 15 из 29 готовых макросов (`-X`, `-Y`, `-Z` и вторые стенки наружного центра); в `21_Circle_3Pt_Y+.nc` и `22_Circle_3Pt_Y-.nc` добавлена защита от деления на ноль `IF(ABS(#22)<0.001)`.
+  - `src/ProbeGenerator.cs`: `APP_VERSION` синхронизирован с `6.6.0`; возвращены пропущенные кнопки режимов `meas_x` / `meas_y`; исправлена потеря знака при отрицательном шаге `tbAlignStep`.
+  - `NcStudio_Probe_Generator.hta`, `NcStudio_Probe_Generator.html`: учёт `noZero` при `probeZFirst`, защита от деления на 0 в `circ_3pt_*`, ограничения `Math.max` для положительных скоростей/диаметра/отвода.
+- **Математика КИМ (CMM):**
+  - `src/ProbeGenerator.cs`: добавлен `ScanPoint.CompBallR`; `MeasuredFeature.FitCircle2D` (public static) переведён на несмещённую алгебраическую аппроксимацию **Taubin**; добавлена радиальная компенсация шарика (`FitCircleWithRadialComp`) вместо осевого сдвига; многоуровневый цилиндр усредняется по всем слоям (`Slices`); `Kind == 2` вычисляет МНК-плоскость (`PlaneTiltXDeg`, `PlaneTiltYDeg`, истинная неплоскостность); `ScanForm.WriteDxfToFile` экспортирует повёрнутые прямоугольники по `f.Corners`.
+  - `src/MillForm.cs`: в `BtnQuickProbe_Click` диаметр отверстия вычисляется по точной окружности `FitCircle2D` от сырых центров шарика `+ 2*rBall`.
+- **Ядро CAM и геометрия:**
+  - `src/PartProject.cs`: черновые кольца `GenerateRectPocket` теперь соблюдают `CornerRadius` (устранён зарез скруглённых углов); `GenerateChamfer (geom==5)` поддерживает ассоциативную фаску на `Contour`; `ComputeOffsetContour` строит круговые обходы (`round join`) на острых наружных углах и удаляет самопересекающиеся петли (`RemoveSelfIntersectionLoops`); `RestMachining` учитывает `ClimbCut` и делает несколько радиальных проходов; `ExecuteClosedPolyWithTabs` использует 3D-рамп съезда с перемычки, `ComputeContourTabMarkers` учитывает `SetupSide == 1` и `ClimbCut`; `GenerateInternal` отслеживает `ToolNumber`, `ChamferTipD` и выводит `M3 S<rpm>` при смене оборотов; время цикла считается по фактическим подачам `ToolpathSeg.Feed` с учётом меж-операционного подъёма `EmitRapidZ`; `StripDuplicateVertices` и `DxfImporter.NormalizeClosedDuplicate` сохраняют исходящий `Bulge`; синхронизировано зеркалирование `HoleGrid`/`ChamferGeom == 4`.
+  - `src/DxfExporter.cs`, `src/SolidModelRenderer.cs`: синхронизирована привязка `HoleGrid` (`FeatureAnchor == 4`), в 3D добавлены вырез отверстий в крышке `Boss`, отображение `Contour (CutSide == 1)` и тёмный просвет для сквозных вырезов.
+- **Pre-Flight, режимы резания и лист наладки:**
+  - `src/PreFlightChecker.cs`: добавлены проверки `GEN_ERROR`, `ARC_MISMATCH`, `DRILL_ON_MILL`, `CHAMFER_DEPTH`, `TAB_TOO_NARROW`, уточнён `TOOL_GT_POCKET`.
+  - `src/SpeedsFeedsCalculator.cs`: минимальные обороты снижены до 800 RPM (защита крупных фрез по стали), добавлена перегрузка с учётом утонения стружки (`stepPct`).
+  - `src/SetupSheetExporter.cs`: фильтрация секции 3 по `ActiveSetupSide`.
+- **Тестирование:**
+  - `src/SelfTestSuite.cs`: добавлен `TestV660MathAndCamAudit` (9 проверок: все 29 макросов, `meas_x`/`meas_y`, радиальная компенсация шарика, МНК-плоскость, скруглённый карман, ассоциативная фаска на `Contour`, `round join` в `ComputeOffsetContour`, смена `M3 S<rpm>`, сохранение `Bulge`).
+
 ## v6.5.3 — 2026-12-27
 - **Расширенный аудит всей кодовой базы (4 зоны: CAM, Probe/КИМ, UI, C++ Bridge/IO/HTA/HTML, >70 кандидатов → отобраны топ 4×4 = 16 улучшений).**
 - **Безопасность (4 изменения):**

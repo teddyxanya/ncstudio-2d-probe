@@ -58,6 +58,39 @@ namespace NcStudioProbeGen
                 // 4j. v6.5.0 Feature Tests (all 15 features: StartZ, .ncproj, Tabs, PreFlight, Mirror/Dup, Backplot, SpeedsFeeds, Undo/Redo, GroupByTool, DIN 912/7991, SetupSheet, TextEngrave, 2-Sided, DXF Export, Probe StockTopZ)
                 TestV650Features(main, ws, mill);
 
+                // 4k. v6.6.0 Math, Probing Macros, CMM & CAM Audit Regression Tests
+                TestV660MathAndCamAudit(main, ws, mill);
+
+                // 4l. v7.0.0 Full Roadmap Tests (P1-P3)
+                TestV700RoadmapFeatures(main, ws, mill);
+
+                // 4m. v7.1.0 Polish Tests (MillForm advanced params, chkAutoLevel sync, SetupSheet v7.0)
+                TestV710Polish(main, ws, mill);
+
+                // 4n. v7.2.0 Hardening Tests (cylinder StockSimulator, V-Carve cone, DRILL_ON_MILL thread, Serializer clamping)
+                TestV720Hardening(main, ws, mill);
+
+                // 4o. v7.3.0 Deep Audit Tests (ContourPocketFill inversion guard, external ThreadMill lead-in/out)
+                TestV730DeepAudit(main, ws, mill);
+
+                // 4p. v7.4.0 Audit Tests (TextEngrave parens, SurfaceAutoLeveler leading spaces & flat arcs, DxfExporter cylinder origin)
+                TestV740Audit(main, ws, mill);
+
+                // 4q. v7.5.0 Boss Helical/Ramp Entry Audit Tests (BossShape 0/1/2)
+                TestV750BossAudit(main, ws, mill);
+
+                // 4r. v7.6.0 Pocket/Slot Audit Tests (EmitRoundedRectPass midX start, ClimbCut, Slot FinishAllowance)
+                TestV760PocketSlotAudit(main, ws, mill);
+
+                // 4s. v7.7.0 Chamfer Audit Tests (sticky ChamferTooLarge, per-op PreFlight CHAMFER_TOO_LARGE)
+                TestV770ChamferAudit(main, ws, mill);
+
+                // 4t. v7.8.0 Final Audit Tests (CreateRestMachiningOp flag reset, ComputeCalibratedBallD Y-only)
+                TestV780FinalAudit(main, ws, mill);
+
+                // 4u. v7.9.0 Hardcore Audit Tests (degenerate 2-vertex circle bulge, Peck Drill rapid return)
+                TestV790HardcoreAudit(main, ws, mill);
+
                 // 5. Preserve Legacy Self-Tests
                 ws.SwitchSubMode(false);
                 Application.DoEvents();
@@ -2068,6 +2101,1076 @@ namespace NcStudioProbeGen
                 holeGridProj.Operations.Add(bigPeck);
                 if (!CamProjectGenerator.Generate(holeGridProj, null, null).GCode.Contains("' ERROR:"))
                     throw new InvalidOperationException("Security regression: Peck drill > 5000 passes must return ERROR");
+            }
+        }
+
+        // =========================================================================
+        // 4k. v6.6.0 Math, Probing Macros, CMM & CAM Audit Regression Tests
+        // =========================================================================
+        private static void TestV660MathAndCamAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. Validate all 29 probe_macros/*.nc: G904 signs, no parens/%, no banned G-codes
+            string macroDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "probe_macros");
+            if (Directory.Exists(macroDir))
+            {
+                string[] files = Directory.GetFiles(macroDir, "*.nc");
+                if (files.Length < 29)
+                    throw new InvalidOperationException("v6.6.0: expected >= 29 probe macros, found " + files.Length);
+                for (int fi = 0; fi < files.Length; fi++)
+                {
+                    string name = Path.GetFileName(files[fi]);
+                    string txt = File.ReadAllText(files[fi], Encoding.ASCII);
+                    if (txt.Contains("%") || txt.Contains("G40") || txt.Contains("G49") || txt.Contains("G80") || txt.Contains("G81") || txt.Contains("G83"))
+                        throw new InvalidOperationException("v6.6.0: forbidden G-code or % in " + name);
+                    if (name == "25_Surface_Z_Minus.nc" || name == "26_Outer_Center_Workpiece_XYZ.nc" ||
+                        name == "27_Outer_Corner_3D_X-Y-Z.nc" || name == "28_Align_Z_Along_X.nc" || name == "29_Align_Z_Along_Y.nc")
+                    {
+                        if (txt.Contains("G904 Z=#13") || !txt.Contains("G904 Z=-#13"))
+                            throw new InvalidOperationException("v6.6.0: inverted Z probe sign in " + name);
+                    }
+                    if (name == "13_Inner_Center_X.nc" || name == "15_Inner_Center_Hole_XY.nc" ||
+                        name == "19_Measure_Width_X.nc" || name == "21_Circle_3Pt_Y+.nc" || name == "22_Circle_3Pt_Y-.nc")
+                    {
+                        if (!txt.Contains("G904 X=-#3"))
+                            throw new InvalidOperationException("v6.6.0: missing negative X probe in " + name);
+                    }
+                    if (name == "14_Inner_Center_Y.nc" || name == "20_Measure_Width_Y.nc" || name == "22_Circle_3Pt_Y-.nc")
+                    {
+                        if (!txt.Contains("G904 Y=-#3"))
+                            throw new InvalidOperationException("v6.6.0: missing negative Y probe in " + name);
+                    }
+                    if (name == "16_Outer_Center_X.nc" || name == "18_Outer_Center_Workpiece_XY.nc")
+                    {
+                        if (!txt.Contains("G904 X=#3") || !txt.Contains("G904 X=-#3"))
+                            throw new InvalidOperationException("v6.6.0: outer X center must probe both +X and -X in " + name);
+                    }
+                    if (name == "17_Outer_Center_Y.nc" || name == "18_Outer_Center_Workpiece_XY.nc")
+                    {
+                        if (!txt.Contains("G904 Y=#3") || !txt.Contains("G904 Y=-#3"))
+                            throw new InvalidOperationException("v6.6.0: outer Y center must probe both +Y and -Y in " + name);
+                    }
+                }
+            }
+
+            // 2. Verify meas_x / meas_y buttons exist in MainForm
+            List<Button> mainBtns = new List<Button>();
+            CollectControlsOfType<Button>(main, mainBtns);
+            bool foundMeasX = false, foundMeasY = false;
+            for (int i = 0; i < mainBtns.Count; i++)
+            {
+                string t = mainBtns[i].Text ?? "";
+                if (t.Contains("Замер") && t.Contains("X")) foundMeasX = true;
+                if (t.Contains("Замер") && t.Contains("Y")) foundMeasY = true;
+            }
+            if (!foundMeasX || !foundMeasY)
+                throw new InvalidOperationException("v6.6.0: missing meas_x/meas_y buttons in MainForm (X=" + foundMeasX + ", Y=" + foundMeasY + ")");
+
+            // 3. Radial ball-radius compensation on off-center 4-point hole probe (D=10, ball D=4 -> r=2, offset dy=2)
+            {
+                double R = 5.0, rBall = 2.0, rEff = R - rBall; // 3.0
+                double dy = 2.0; // off-center Y probe line
+                double dxOff = Math.Sqrt(rEff * rEff - dy * dy);
+                double dPlus = Math.Sqrt(rEff * rEff); // centered on X=0
+                List<ScanPoint> pts = new List<ScanPoint>();
+                // Simulate ScanForm storing axially-compensated points WITH CompBallR=rBall
+                pts.Add(new ScanPoint("A4-X-", -dxOff - rBall, dy, 0, 10, "X-", rBall));
+                pts.Add(new ScanPoint("A4-X+",  dxOff + rBall, dy, 0, 10, "X+", rBall));
+                pts.Add(new ScanPoint("A4-Y-", 0, -dPlus - rBall, 0, 10, "Y-", rBall));
+                pts.Add(new ScanPoint("A4-Y+", 0,  dPlus + rBall, 0, 10, "Y+", rBall));
+
+                MeasuredFeature mf = new MeasuredFeature(10, "Hole", 0, true);
+                mf.Recalculate(pts);
+                if (!mf.Valid || Math.Abs(mf.Diameter - 10.0) > 0.02 || Math.Abs(mf.CenterX) > 0.02 || Math.Abs(mf.CenterY) > 0.02)
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "v6.6.0: radial ball compensation failed: expected D=10.0 @(0,0), got D={0:0.000} @({1:0.000},{2:0.000})",
+                        mf.Diameter, mf.CenterX, mf.CenterY));
+            }
+
+            // 4. LSQ plane fit for Kind==2 (tilted plane Z = 0.02*x - 0.01*y + 5.0 -> flatness ~ 0)
+            {
+                List<ScanPoint> pPts = new List<ScanPoint>();
+                double[] xs = new double[] { 0, 100, 100, 0 };
+                double[] ys = new double[] { 0, 0, 100, 100 };
+                for (int i = 0; i < 4; i++)
+                    pPts.Add(new ScanPoint("Z" + i, xs[i], ys[i], 0.02 * xs[i] - 0.01 * ys[i] + 5.0, 20, "Z-"));
+                MeasuredFeature pf = new MeasuredFeature(20, "Plane", 2, false);
+                pf.Recalculate(pPts);
+                if (!pf.Valid || pf.MaxErr > 0.01 || Math.Abs(pf.PlaneTiltXDeg - (Math.Atan(0.02) * 180.0 / Math.PI)) > 0.05)
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "v6.6.0: LSQ plane fit failed: flatness={0:0.0000}, tiltX={1:0.000}", pf.MaxErr, pf.PlaneTiltXDeg));
+            }
+
+            // 5. GenerateRectPocket roughing rings must NOT gouge rounded corners (CornerRadius=10, ToolD=6 -> rPath=7)
+            {
+                PartProject rp = new PartProject();
+                CamOperation pkt = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pkt.WidthX = 40.0; pkt.WidthY = 40.0; pkt.CornerRadius = 10.0;
+                pkt.ToolD = 6.0; pkt.Depth = 2.0; pkt.PassZ = 2.0;
+                pkt.FinishWall = true; pkt.FinishAllowance = 0.2; pkt.UseG02G03 = true;
+                rp.AddOperation(pkt);
+                CamGenResult rpRes = CamProjectGenerator.Generate(rp, null, null);
+                if (rpRes.HasError)
+                    throw new InvalidOperationException("v6.6.0: rounded pocket failed: " + rpRes.ErrorSummary);
+                // Corner arc center in top-right quadrant: (+10, +10), max allowed tool-center distance from arc center = 10 - 3 = 7.0
+                for (int i = 0; i < rpRes.PreviewSegs.Count; i++)
+                {
+                    ToolpathSeg s = rpRes.PreviewSegs[i];
+                    if (s.Kind != 1) continue;
+                    double px = Math.Abs(s.X2), py = Math.Abs(s.Y2);
+                    if (px > 10.0 && py > 10.0)
+                    {
+                        double dist = Math.Sqrt((px - 10.0) * (px - 10.0) + (py - 10.0) * (py - 10.0));
+                        if (dist > 7.15)
+                            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                                "v6.6.0: RectPocket roughing gouged rounded corner! dist={0:0.000} > 7.0 at ({1:0.00},{2:0.00})",
+                                dist, s.X2, s.Y2));
+                    }
+                }
+            }
+
+            // 6. Associative chamfer on Contour (ChamferGeom=5, ParentOpId>0) uses op.Contour
+            {
+                PartProject cp = new PartProject();
+                CamOperation cOp = CamOperation.CreateDefault(CamOpKind.Contour);
+                cOp.Contour = new ContourPath();
+                cOp.Contour.Closed = true;
+                cOp.Contour.Vertices.Add(new ContourVertex(-15, -10, 0));
+                cOp.Contour.Vertices.Add(new ContourVertex(15, -10, 0));
+                cOp.Contour.Vertices.Add(new ContourVertex(15, 10, 0));
+                cOp.Contour.Vertices.Add(new ContourVertex(-15, 10, 0));
+                cp.AddOperation(cOp);
+                CamOperation ch = cp.CreateAssociativeChamfer(cOp.Id, 1.0);
+                if (ch == null || ch.ChamferGeom != 5)
+                    throw new InvalidOperationException("v6.6.0: associative chamfer on Contour did not set ChamferGeom=5");
+                CamGenResult cRes = CamProjectGenerator.Generate(cp, null, null);
+                if (cRes.GCode.Contains("NO SCAN CONTOUR") || cRes.HasError)
+                    throw new InvalidOperationException("v6.6.0: associative chamfer on Contour failed with NO SCAN CONTOUR");
+            }
+
+            // 7. ComputeOffsetContour round join on sharp convex outer corner (30 deg tip must NOT clip inside offset)
+            {
+                List<ScanPoint> tri = new List<ScanPoint>();
+                tri.Add(new ScanPoint("0", 0, 0, 0));
+                tri.Add(new ScanPoint("1", 40, 0, 0));
+                tri.Add(new ScanPoint("2", 20, 10, 0));
+                // Acute 26.5° corners at (0,0) and (40,0)
+                List<PointF> off = CamProjectGenerator.ComputeOffsetContour(tri, true, 0, 3.0);
+                if (off.Count < 4)
+                    throw new InvalidOperationException("v6.6.0: ComputeOffsetContour round join produced too few vertices: " + off.Count);
+                // Every offset vertex around sharp corner (0,0) must be >= 2.9 mm from (0,0)
+                for (int i = 0; i < off.Count; i++)
+                {
+                    double d0 = Math.Sqrt(off[i].X * off[i].X + off[i].Y * off[i].Y);
+                    if (d0 < 2.8)
+                        throw new InvalidOperationException("v6.6.0: ComputeOffsetContour clipped convex corner inside offset: d=" + d0);
+                }
+            }
+
+            // 8. Spindle RPM change between consecutive ops emits new M3 S<rpm>
+            {
+                PartProject sp = new PartProject();
+                CamOperation o1 = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                o1.ToolD = 6.0; o1.HoleD = 12.0; o1.SpindleRpm = 18000; o1.PauseOnToolChange = false;
+                CamOperation o2 = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                o2.ToolD = 6.0; o2.HoleD = 14.0; o2.SpindleRpm = 8000; o2.PauseOnToolChange = false;
+                sp.AddOperation(o1);
+                sp.AddOperation(o2);
+                CamGenResult spRes = CamProjectGenerator.Generate(sp, null, null);
+                if (!spRes.GCode.Contains("M3 S18000") || !spRes.GCode.Contains("M3 S8000"))
+                    throw new InvalidOperationException("v6.6.0: missing M3 S8000 when SpindleRpm changed between ops");
+            }
+
+            // 9. Bulge preserved on micro-duplicate vertex removal
+            {
+                ContourPath bp = new ContourPath();
+                bp.Closed = true;
+                bp.Vertices.Add(new ContourVertex(0, 0, 0.0));
+                bp.Vertices.Add(new ContourVertex(0.00001, 0, 0.75));
+                bp.Vertices.Add(new ContourVertex(10, 0, 0.0));
+                bp.Vertices.Add(new ContourVertex(10, 10, 0.0));
+                bp.StripDuplicateVertices(1e-4);
+                if (bp.Vertices.Count != 3 || Math.Abs(bp.Vertices[0].Bulge - 0.75) > 1e-4)
+                    throw new InvalidOperationException("v6.6.0: StripDuplicateVertices dropped outgoing Bulge");
+            }
+        }
+
+        // =========================================================================
+        // 4l. v7.0.0 Full Roadmap Feature Tests (P1-P3)
+        // =========================================================================
+        private static void TestV700RoadmapFeatures(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 100.0; wp.LengthY = 80.0; wp.Thickness = 20.0;
+
+            // P1.1: Adaptive / Trochoidal pocket (strictly inside pocket wall bounds)
+            {
+                CamOperation troc = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                troc.WidthX = 40.0; troc.WidthY = 24.0; troc.CornerRadius = 4.0;
+                troc.ToolD = 6.0; troc.Depth = 4.0; troc.PassZ = 2.0;
+                troc.PocketStrategy = 1; troc.UseG02G03 = true;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, troc, null, null);
+                string err = "";
+                if (res.HasError || res.ArcMismatchCount != 0 || !res.GCode.Contains("ADAPTIVE TROCHOIDAL") || !CamProjectGenerator.VerifyGCodeText(res.GCode, out err))
+                    throw new InvalidOperationException("v7.0.0 P1.1 Adaptive pocket failed: " + res.ErrorSummary + " " + res.LastArcMismatch + " " + err);
+                double fxLim = troc.WidthX * 0.5 - troc.ToolD * 0.5 + 0.05;
+                double fyLim = troc.WidthY * 0.5 - troc.ToolD * 0.5 + 0.05;
+                for (int si = 0; si < res.PreviewSegs.Count; si++)
+                {
+                    ToolpathSeg sg = res.PreviewSegs[si];
+                    if (sg.Kind != 1 && sg.Kind != 3) continue;
+                    if (Math.Abs(sg.X2) > fxLim || Math.Abs(sg.Y2) > fyLim)
+                        throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                            "v7.0.1 P1.1 Adaptive pocket gouged wall! ({0:0.00},{1:0.00}) exceeds +/-({2:0.00},{3:0.00})",
+                            sg.X2, sg.Y2, fxLim, fyLim));
+                }
+            }
+
+            // P1.2: True G02/G03 arcs on Contour offset (circle with bulge ±1)
+            {
+                ContourPath circ = new ContourPath();
+                circ.Closed = true;
+                circ.Vertices.Add(new ContourVertex(-10, 0, 1.0));
+                circ.Vertices.Add(new ContourVertex(10, 0, 1.0));
+                ContourPath off;
+                if (!CamProjectGenerator.TryComputeOffsetContourPath(circ, 0, 3.0, out off) || off.Vertices.Count != 2)
+                    throw new InvalidOperationException("v7.0.0 P1.2 TryComputeOffsetContourPath failed on circular contour");
+                if (Math.Abs(Math.Abs(off.Vertices[0].X) - 13.0) > 1e-3)
+                    throw new InvalidOperationException("v7.0.0 P1.2 offset circle radius mismatch: X=" + off.Vertices[0].X);
+
+                CamOperation cOp = CamOperation.CreateDefault(CamOpKind.Contour);
+                cOp.Contour = circ; cOp.CutSide = 0; cOp.ToolD = 6.0; cOp.Depth = 2.0; cOp.PassZ = 2.0; cOp.UseG02G03 = true;
+                CamGenResult cRes = CamProjectGenerator.GenerateSingle(wp, cOp, null, null);
+                if (cRes.HasError || cRes.ArcMismatchCount != 0 || (!cRes.GCode.Contains("G02") && !cRes.GCode.Contains("G03")))
+                    throw new InvalidOperationException("v7.0.0 P1.2 GenerateContour arc offset failed");
+            }
+
+            // P1.3: Boss spiral entry + DXF Contour pocket area fill
+            {
+                CamOperation boss = CamOperation.CreateDefault(CamOpKind.Boss);
+                boss.BossShape = 1; boss.HoleD = 20.0; boss.ToolD = 6.0;
+                boss.Depth = 4.0; boss.PassZ = 2.0; boss.EntryZ = 2; boss.BossClearMargin = 10.0; boss.UseG02G03 = true;
+                CamGenResult bRes = CamProjectGenerator.GenerateSingle(wp, boss, null, null);
+                if (bRes.HasError || bRes.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.0.0 P1.3 Boss helical entry failed: " + bRes.LastArcMismatch);
+
+                CamOperation dxfPkt = CamOperation.CreateDefault(CamOpKind.Contour);
+                dxfPkt.Contour = new ContourPath();
+                dxfPkt.Contour.Closed = true;
+                dxfPkt.Contour.Vertices.Add(new ContourVertex(-20, -15, 0));
+                dxfPkt.Contour.Vertices.Add(new ContourVertex(20, -15, 0));
+                dxfPkt.Contour.Vertices.Add(new ContourVertex(20, 15, 0));
+                dxfPkt.Contour.Vertices.Add(new ContourVertex(-20, 15, 0));
+                dxfPkt.ToolD = 6.0; dxfPkt.Depth = 3.0; dxfPkt.PassZ = 3.0; dxfPkt.ContourPocketFill = true;
+                CamGenResult pRes = CamProjectGenerator.GenerateSingle(wp, dxfPkt, null, null);
+                if (pRes.HasError || !pRes.GCode.Contains("DXF CONTOUR POCKET FILL"))
+                    throw new InvalidOperationException("v7.0.0 P1.3 DXF Contour pocket fill failed");
+            }
+
+            // P2.1: StockSimulator heightmap + rapid gouge detection
+            {
+                PartProject simProj = new PartProject();
+                simProj.Workpiece = wp.Clone();
+                CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pk.WidthX = 30.0; pk.WidthY = 20.0; pk.Depth = 4.0; pk.PassZ = 2.0; pk.ToolD = 6.0;
+                simProj.AddOperation(pk);
+                CamGenResult simGen = CamProjectGenerator.Generate(simProj, null, null);
+                using (StockSimulationResult sim = StockSimulator.Simulate(simProj, simGen, 96))
+                {
+                    if (sim.RemovedVolumeMm3 < 1000.0 || sim.RapidGougeCount != 0)
+                        throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                            "v7.0.0 P2.1 StockSimulator unexpected result: vol={0:0.#}, gouges={1}", sim.RemovedVolumeMm3, sim.RapidGougeCount));
+                }
+                // Inject a rapid move straight through solid stock
+                simGen.LocalPreviewSegs.Add(new ToolpathSeg(-40, -30, -5.0, 40, -30, -5.0, 0));
+                using (StockSimulationResult simBad = StockSimulator.Simulate(simProj, simGen, 96))
+                {
+                    if (simBad.RapidGougeCount <= 0)
+                        throw new InvalidOperationException("v7.0.0 P2.1 StockSimulator failed to detect injected G00 gouge");
+                }
+                // Rotated workpiece (25 deg) must use LocalPreviewSegs
+                PartProject rotProj = new PartProject();
+                rotProj.Workpiece = wp.Clone();
+                rotProj.Workpiece.ApplyRotation = true;
+                rotProj.Workpiece.AngleDeg = 25.0;
+                CamOperation rPk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                rPk.WidthX = 30.0; rPk.WidthY = 20.0; rPk.Depth = 4.0; rPk.PassZ = 2.0; rPk.ToolD = 6.0;
+                rotProj.AddOperation(rPk);
+                CamGenResult rGen = CamProjectGenerator.Generate(rotProj, null, null);
+                using (StockSimulationResult rSim = StockSimulator.Simulate(rotProj, rGen, 96))
+                {
+                    if (rSim.RemovedVolumeMm3 < 1000.0 || rSim.RapidGougeCount != 0)
+                        throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                            "v7.0.1 P2.1 Rotated StockSimulator mismatch: vol={0:0.#}, gouges={1}", rSim.RemovedVolumeMm3, rSim.RapidGougeCount));
+                }
+            }
+
+            // P2.2: SurfaceAutoLeveler IDW interpolation & G-code splitting
+            {
+                List<ScanPoint> grid = new List<ScanPoint>();
+                grid.Add(new ScanPoint("G0", 0, 0, 0.0, 1, "Z-"));
+                grid.Add(new ScanPoint("G1", 50, 0, 0.5, 1, "Z-"));
+                grid.Add(new ScanPoint("G2", 0, 50, 0.0, 1, "Z-"));
+                grid.Add(new ScanPoint("G3", 50, 50, 0.5, 1, "Z-"));
+                double dz0 = SurfaceAutoLeveler.InterpolateZ(grid, 0, 0, 0.0);
+                double dz1 = SurfaceAutoLeveler.InterpolateZ(grid, 50, 0, 0.0);
+                if (Math.Abs(dz0 - 0.0) > 1e-4 || Math.Abs(dz1 - 0.5) > 1e-4)
+                    throw new InvalidOperationException("v7.0.0 P2.2 SurfaceAutoLeveler.InterpolateZ mismatch");
+                string gIn = "G90 G17\r\nG00 Z5\r\nG00 X0 Y0\r\nG01 Z-1 F200\r\nG01 X50 Y0 F400\r\nM30\r\n";
+                string gOut = SurfaceAutoLeveler.ApplyZMapToGCode(gIn, grid, 10.0);
+                string gErr = "";
+                if (!gOut.Contains("AUTO-LEVEL Z-MAP APPLIED") || !CamProjectGenerator.VerifyGCodeText(gOut, out gErr))
+                    throw new InvalidOperationException("v7.0.0 P2.2 ApplyZMapToGCode invalid: " + gErr);
+            }
+
+            // P2.3: 1-click ball calibration math
+            {
+                double newD = MainForm.ComputeCalibratedBallD(2.0, 20.0, 19.8, 19.8);
+                if (Math.Abs(newD - 2.2) > 1e-6)
+                    throw new InvalidOperationException("v7.0.0 P2.3 ComputeCalibratedBallD expected 2.2, got " + newD);
+            }
+
+            // P3.1: V-Carving (TextEngrave + Contour)
+            {
+                CamOperation vt = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                vt.EngraveText = "V"; vt.VCarveEnabled = true; vt.VCarveAngleDeg = 60.0; vt.Depth = 1.0; vt.PassZ = 1.0;
+                CamGenResult vtRes = CamProjectGenerator.GenerateSingle(wp, vt, null, null);
+                if (vtRes.HasError) throw new InvalidOperationException("v7.0.0 P3.1 V-Carve text failed");
+                for (int si = 0; si < vtRes.PreviewSegs.Count; si++)
+                {
+                    ToolpathSeg sg = vtRes.PreviewSegs[si];
+                    if (sg.Kind == 3 && Math.Abs(sg.X1 - sg.X2) < 1e-4 && Math.Abs(sg.Y1 - sg.Y2) < 1e-4 && sg.Z2 < -0.5)
+                        throw new InvalidOperationException("v7.0.1 P3.1 V-Carve text plunged vertically to Z=" + sg.Z2);
+                }
+
+                CamOperation vc = CamOperation.CreateDefault(CamOpKind.Contour);
+                vc.Contour = new ContourPath();
+                vc.Contour.Closed = true;
+                vc.Contour.Vertices.Add(new ContourVertex(-12, -8, 0));
+                vc.Contour.Vertices.Add(new ContourVertex(12, -8, 0));
+                vc.Contour.Vertices.Add(new ContourVertex(12, 8, 0));
+                vc.Contour.Vertices.Add(new ContourVertex(-12, 8, 0));
+                vc.VCarveEnabled = true; vc.VCarveAngleDeg = 60.0; vc.Depth = 2.0;
+                CamGenResult vcRes = CamProjectGenerator.GenerateSingle(wp, vc, null, null);
+                if (vcRes.HasError || !vcRes.GCode.Contains("V-CARVE CONTOUR"))
+                    throw new InvalidOperationException("v7.0.0 P3.1 V-Carve contour failed");
+            }
+
+            // P3.2: Thread Milling (HoleMode=2) + Drill Dwell (G04 P300)
+            {
+                CamOperation tm = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                tm.HoleMode = 2; tm.HoleD = 12.0; tm.ToolD = 6.0; tm.Depth = 6.0; tm.ThreadPitch = 1.5; tm.UseG02G03 = true;
+                CamGenResult tmRes = CamProjectGenerator.GenerateSingle(wp, tm, null, null);
+                if (tmRes.HasError || tmRes.ArcMismatchCount != 0 || !tmRes.GCode.Contains("THREAD MILL") || !tmRes.GCode.Contains("G03"))
+                    throw new InvalidOperationException("v7.0.0 P3.2 ThreadMill RH failed: " + tmRes.ErrorSummary + " " + tmRes.LastArcMismatch);
+
+                CamOperation tmLh = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                tmLh.HoleMode = 2; tmLh.HoleD = 12.0; tmLh.ToolD = 6.0; tmLh.Depth = 6.0; tmLh.ThreadPitch = 1.5; tmLh.ThreadRightHand = false; tmLh.UseG02G03 = true;
+                CamGenResult tmLhRes = CamProjectGenerator.GenerateSingle(wp, tmLh, null, null);
+                if (tmLhRes.HasError || tmLhRes.ArcMismatchCount != 0 || !tmLhRes.GCode.Contains("LH") || !tmLhRes.GCode.Contains("G02"))
+                    throw new InvalidOperationException("v7.0.1 P3.2 ThreadMill LH failed: " + tmLhRes.ErrorSummary + " " + tmLhRes.LastArcMismatch);
+
+                CamOperation dw = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                dw.HoleMode = 1; dw.HoleD = 6.0; dw.ToolD = 6.0; dw.Depth = 4.0; dw.PeckZ = 4.0; dw.DwellMs = 300;
+                CamGenResult dwRes = CamProjectGenerator.GenerateSingle(wp, dw, null, null);
+                if (dwRes.HasError || !dwRes.GCode.Contains("G04 P300"))
+                    throw new InvalidOperationException("v7.0.0 P3.2 Drill dwell G04 P300 missing");
+            }
+
+            // P3.3: Extended Speeds & Feeds + ProjectSerializer round-trip
+            {
+                SpeedsFeedsResult ss = SpeedsFeedsCalculator.Calculate(5, 6.0, 4, 18000, 40.0, 1, 0); // Stainless, Coated, Hobby
+                SpeedsFeedsResult alu = SpeedsFeedsCalculator.Calculate(0, 6.0, 2, 18000, 50.0, 0, 2); // Alu, Carbide, Industrial
+                if (ss.SpindleRpm >= alu.SpindleRpm || ss.PassZ >= alu.PassZ)
+                    throw new InvalidOperationException("v7.0.0 P3.3 SpeedsFeeds extended DB ordering invalid");
+
+                PartProject serP = new PartProject();
+                serP.EnableSurfaceAutoLevel = true;
+                CamOperation serOp = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                serOp.PocketStrategy = 1; serOp.ContourPocketFill = true;
+                serOp.ThreadPitch = 1.75; serOp.DwellMs = 450;
+                serOp.VCarveEnabled = true; serOp.VCarveAngleDeg = 90.0;
+                serP.AddOperation(serOp);
+                string txt = ProjectSerializer.SerializeToString(serP, null);
+                PartProject loadP = ProjectSerializer.DeserializeFromString(txt, null);
+                if (!loadP.EnableSurfaceAutoLevel || loadP.Operations[0].PocketStrategy != 1 ||
+                    !loadP.Operations[0].ContourPocketFill || Math.Abs(loadP.Operations[0].ThreadPitch - 1.75) > 1e-4 ||
+                    loadP.Operations[0].DwellMs != 450 || !loadP.Operations[0].VCarveEnabled ||
+                    Math.Abs(loadP.Operations[0].VCarveAngleDeg - 90.0) > 1e-3)
+                {
+                    throw new InvalidOperationException("v7.0.0 P3.3 ProjectSerializer round-trip failed for v7 fields");
+                }
+            }
+
+            // v7.0.2 deep-audit checks
+            {
+                // 1. Vertical adaptive pocket bounds + ArcMismatchCount==0
+                CamOperation vtroc = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                vtroc.WidthX = 20.0; vtroc.WidthY = 40.0; vtroc.CornerRadius = 3.0;
+                vtroc.ToolD = 6.0; vtroc.Depth = 2.0; vtroc.PassZ = 2.0;
+                vtroc.PocketStrategy = 1; vtroc.UseG02G03 = true;
+                CamGenResult vtRes = CamProjectGenerator.GenerateSingle(wp, vtroc, null, null);
+                if (vtRes.HasError || vtRes.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.0.2: vertical adaptive pocket failed: " + vtRes.LastArcMismatch);
+                for (int si = 0; si < vtRes.PreviewSegs.Count; si++)
+                {
+                    ToolpathSeg sg = vtRes.PreviewSegs[si];
+                    if (sg.Kind != 1 && sg.Kind != 3) continue;
+                    if (Math.Abs(sg.X2) > 7.05 || Math.Abs(sg.Y2) > 17.05)
+                        throw new InvalidOperationException("v7.0.2: vertical adaptive pocket gouged wall!");
+                }
+
+                // 2. BossShape 0 & 2 helical entry (EntryZ=2)
+                for (int bs = 0; bs <= 2; bs += 2)
+                {
+                    CamOperation bOp = CamOperation.CreateDefault(CamOpKind.Boss);
+                    bOp.BossShape = bs; bOp.WidthX = 28.0; bOp.WidthY = 18.0;
+                    bOp.SlotLength = 28.0; bOp.SlotWidth = 12.0; bOp.ToolD = 6.0;
+                    bOp.Depth = 3.0; bOp.PassZ = 3.0; bOp.EntryZ = 2; bOp.BossClearMargin = 8.0; bOp.UseG02G03 = true;
+                    CamGenResult bRes = CamProjectGenerator.GenerateSingle(wp, bOp, null, null);
+                    if (bRes.HasError || bRes.ArcMismatchCount != 0)
+                        throw new InvalidOperationException("v7.0.2: Boss shape=" + bs + " EntryZ=2 failed: " + bRes.LastArcMismatch);
+                }
+
+                // 3. SurfaceAutoLeveler patches Z on G03 arc lines
+                List<ScanPoint> arcGrid = new List<ScanPoint>();
+                arcGrid.Add(new ScanPoint("G0", 0, 0, 0.0, 1, "Z-"));
+                arcGrid.Add(new ScanPoint("G1", 10, 0, 0.4, 1, "Z-"));
+                arcGrid.Add(new ScanPoint("G2", 0, 10, 0.0, 1, "Z-"));
+                string arcIn = "G90 G17\r\nG00 X0 Y0\r\nG03 X10 Y0 Z-1 I5 J0 F300\r\nM30\r\n";
+                string arcOut = SurfaceAutoLeveler.ApplyZMapToGCode(arcIn, arcGrid, 10.0);
+                string arcErr = "";
+                if (!CamProjectGenerator.VerifyGCodeText(arcOut, out arcErr) || arcOut.Contains("Z-1 I5"))
+                    throw new InvalidOperationException("v7.0.2: SurfaceAutoLeveler did not adjust Z on G03 arc: " + arcErr);
+
+                // 4. PreFlightChecker catches ThreadMill ToolD >= HoleD
+                PartProject pfTm = new PartProject();
+                CamOperation badTm = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                badTm.HoleMode = 2; badTm.ThreadInternal = true; badTm.HoleD = 8.0; badTm.ToolD = 8.0;
+                pfTm.AddOperation(badTm);
+                List<PreFlightIssue> tmIss = PreFlightChecker.Check(pfTm, null);
+                bool foundTmErr = false;
+                for (int i = 0; i < tmIss.Count; i++)
+                    if (tmIss[i].Code == "TOOL_GT_HOLE") foundTmErr = true;
+                if (!foundTmErr)
+                    throw new InvalidOperationException("v7.0.2: PreFlightChecker missed TOOL_GT_HOLE for ThreadMill");
+            }
+
+            // v7.0.3 audit wave 3 checks
+            {
+                // 1. MirrorOperationGeometryInPlace for ChamferGeom==4 (0<->1 on Y, 2<->3 on X)
+                CamOperation eX = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+                eX.ChamferGeom = 4; eX.ChamferEdgeDir = 2; // left (-X)
+                PartProject.MirrorOperationGeometryInPlace(eX, wp, true, false);
+                if (eX.ChamferEdgeDir != 3)
+                    throw new InvalidOperationException("v7.0.3: MirrorX ChamferEdgeDir 2->3 failed, got " + eX.ChamferEdgeDir);
+                CamOperation eY = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+                eY.ChamferGeom = 4; eY.ChamferEdgeDir = 0; // bottom (-Y)
+                PartProject.MirrorOperationGeometryInPlace(eY, wp, false, true);
+                if (eY.ChamferEdgeDir != 1)
+                    throw new InvalidOperationException("v7.0.3: MirrorY ChamferEdgeDir 0->1 failed, got " + eY.ChamferEdgeDir);
+
+                // 2. BuildToolPrograms propagates EnableSurfaceAutoLevel
+                PartProject alProj = new PartProject();
+                alProj.Workpiece = wp.Clone();
+                alProj.EnableSurfaceAutoLevel = true;
+                CamOperation alOp = CamOperation.CreateDefault(CamOpKind.Slot);
+                alOp.Depth = 2.0; alOp.PassZ = 2.0; alOp.ToolD = 6.0;
+                alProj.AddOperation(alOp);
+                List<ScanPoint> alGrid = new List<ScanPoint>();
+                alGrid.Add(new ScanPoint("G0", -20, -10, 0.0, 1, "Z-"));
+                alGrid.Add(new ScanPoint("G1",  20, -10, 0.3, 1, "Z-"));
+                alGrid.Add(new ScanPoint("G2",   0,  10, 0.1, 1, "Z-"));
+                CamGenResult alRes = CamProjectGenerator.Generate(alProj, null, alGrid);
+                if (alRes.ToolPrograms.Count < 1 || !alRes.ToolPrograms[0].GCode.Contains("AUTO-LEVEL Z-MAP APPLIED"))
+                    throw new InvalidOperationException("v7.0.3: BuildToolPrograms did not apply EnableSurfaceAutoLevel to tool chunk");
+
+                // 3. TryComputeOffsetContourPath rejects non-tangent corner and accepts tangent stadium
+                ContourPath nonTan = new ContourPath();
+                nonTan.Closed = true;
+                nonTan.Vertices.Add(new ContourVertex(0, 0, 0.0));
+                nonTan.Vertices.Add(new ContourVertex(20, 0, 0.5));
+                nonTan.Vertices.Add(new ContourVertex(20, 20, 0.0));
+                ContourPath ntOff;
+                if (CamProjectGenerator.TryComputeOffsetContourPath(nonTan, 0, 3.0, out ntOff))
+                    throw new InvalidOperationException("v7.0.3: TryComputeOffsetContourPath should reject non-tangent contour");
+
+                ContourPath stad = new ContourPath();
+                stad.Closed = true;
+                stad.Vertices.Add(new ContourVertex(-10, -5, 0.0));
+                stad.Vertices.Add(new ContourVertex(10, -5, 1.0));
+                stad.Vertices.Add(new ContourVertex(10, 5, 0.0));
+                stad.Vertices.Add(new ContourVertex(-10, 5, 1.0));
+                ContourPath stOff;
+                if (!CamProjectGenerator.TryComputeOffsetContourPath(stad, 0, 3.0, out stOff))
+                    throw new InvalidOperationException("v7.0.3: TryComputeOffsetContourPath should accept tangent stadium");
+            }
+
+            // v7.0.4 audit wave 4 checks
+            {
+                // 1. DXF LINE with 230=-1 stays in WCS (does NOT negate X)
+                string lineWcsDxf =
+                    "0\nSECTION\n2\nENTITIES\n" +
+                    "0\nLINE\n10\n10\n20\n0\n11\n20\n0\n230\n-1\n" +
+                    "0\nENDSEC\n0\nEOF\n";
+                DxfImportResult lRes = DxfImporter.ParseText(lineWcsDxf, false);
+                if (!lRes.Success || lRes.Contours.Count != 1 || Math.Abs(lRes.Contours[0].Vertices[0].X - 10.0) > 1e-4)
+                    throw new InvalidOperationException("v7.0.4: DXF LINE with 230=-1 must stay in WCS");
+
+                // 2. ToolPreset.Deserialize rejects Infinity / NaN
+                ToolPreset badTp = ToolPreset.Deserialize("1|Test|0|Infinity|NaN|Infinity|NaN|Infinity|NaN|Infinity|NaN");
+                if (badTp == null || double.IsInfinity(badTp.Diameter) || double.IsNaN(badTp.TipDiameter) || double.IsInfinity(badTp.FeedXY))
+                    throw new InvalidOperationException("v7.0.4: ToolPreset.Deserialize accepted NaN/Infinity");
+
+                // 3. FastenerHoleHelper accounts for StockBottomZ
+                PartProject fp = new PartProject();
+                fp.Workpiece.Thickness = 10.0; fp.Workpiece.StockBottomZ = 2.0;
+                List<CamOperation> fOps = FastenerHoleHelper.AddFastenerHoles(fp, 0, 2, 0, 0, 0, 0, 3.0);
+                if (fOps.Count < 1 || Math.Abs(fOps[0].Depth - 12.5) > 1e-3)
+                    throw new InvalidOperationException("v7.0.4: FastenerHoleHelper missed StockBottomZ in throughDepth: " + (fOps.Count > 0 ? fOps[0].Depth : -1));
+            }
+
+            // v7.0.6 audit wave 6 checks
+            {
+                // 1. DxfExporter mirrors Side B (SetupSide=1, FlipAxis=0)
+                PartProject dxfSideB = new PartProject();
+                dxfSideB.Workpiece = wp.Clone();
+                dxfSideB.Workpiece.FlipAxis = 0; // Y -> -Y
+                dxfSideB.ActiveSetupSide = 1;
+                CamOperation hb = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                hb.OffsetX = 20.0; hb.OffsetY = 15.0; hb.SetupSide = 1; hb.HoleD = 8.0;
+                dxfSideB.AddOperation(hb);
+                string dxfOut = DxfExporter.BuildDxf(dxfSideB);
+                if (!dxfOut.Contains("-15"))
+                    throw new InvalidOperationException("v7.0.6: DxfExporter did not mirror Side B Y to -15");
+
+                // 2. HoleGrid & HoleCircle support HoleMode=2 (ThreadMill)
+                CamOperation gTm = CamOperation.CreateDefault(CamOpKind.HoleGrid);
+                gTm.HoleMode = 2; gTm.CountX = 2; gTm.CountY = 2; gTm.HoleD = 12.0; gTm.ToolD = 6.0; gTm.ThreadPitch = 1.5; gTm.Depth = 4.5; gTm.UseG02G03 = true;
+                CamGenResult gTmRes = CamProjectGenerator.GenerateSingle(wp, gTm, null, null);
+                if (gTmRes.HasError || gTmRes.ArcMismatchCount != 0 || !gTmRes.GCode.Contains("THREAD MILL N=4"))
+                    throw new InvalidOperationException("v7.0.6: HoleGrid ThreadMill failed");
+
+                CamOperation cTm = CamOperation.CreateDefault(CamOpKind.HoleCircle);
+                cTm.HoleMode = 2; cTm.CircleCount = 3; cTm.CircleDiameter = 40.0; cTm.HoleD = 12.0; cTm.ToolD = 6.0; cTm.ThreadPitch = 1.5; cTm.Depth = 4.5; cTm.UseG02G03 = true;
+                CamGenResult cTmRes = CamProjectGenerator.GenerateSingle(wp, cTm, null, null);
+                if (cTmRes.HasError || cTmRes.ArcMismatchCount != 0 || !cTmRes.GCode.Contains("THREAD MILL N=3"))
+                    throw new InvalidOperationException("v7.0.6: HoleCircle ThreadMill failed");
+            }
+        }
+
+        private static void TestV710Polish(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. MillForm round-trip for DwellMs, VCarveAngleDeg, ThreadRightHand
+            bool oldAdv = mill.AdvancedExpanded;
+            CamOperation savedOp = (ws.Project.Operations.Count > 0) ? ws.Project.Operations[0] : CamOperation.CreateDefault(CamOpKind.HoleSingle);
+            mill.AdvancedExpanded = true;
+            Application.DoEvents();
+            try
+            {
+                CamOperation op = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                op.HoleMode = 2;
+                op.ThreadRightHand = false;
+                op.DwellMs = 350;
+                op.VCarveAngleDeg = 60.0;
+                mill.LoadOperation(op, ws.Project.Workpiece);
+                Application.DoEvents();
+                mill.FlushPendingEdits();
+                if (op.DwellMs != 350)
+                    throw new InvalidOperationException("v7.1.0: DwellMs round-trip failed, got " + op.DwellMs);
+                if (Math.Abs(op.VCarveAngleDeg - 60.0) > 1e-4)
+                    throw new InvalidOperationException("v7.1.0: VCarveAngleDeg round-trip failed, got " + op.VCarveAngleDeg);
+                if (op.ThreadRightHand != false)
+                    throw new InvalidOperationException("v7.1.0: ThreadRightHand round-trip failed");
+            }
+            finally
+            {
+                mill.LoadOperation(savedOp, ws.Project.Workpiece);
+                mill.AdvancedExpanded = oldAdv;
+                Application.DoEvents();
+            }
+
+            // 2. chkAutoLevel sync on SyncWorkpieceToUi()
+            bool oldAl = ws.Project.EnableSurfaceAutoLevel;
+            try
+            {
+                ws.Project.EnableSurfaceAutoLevel = true;
+                ws.SyncWorkpieceToUi();
+                List<CheckBox> cbs = new List<CheckBox>();
+                CollectControlsOfType<CheckBox>(ws, cbs);
+                CheckBox foundAl = null;
+                for (int i = 0; i < cbs.Count; i++)
+                    if (cbs[i].Text == "Авто-Z") { foundAl = cbs[i]; break; }
+                if (foundAl == null || !foundAl.Checked)
+                    throw new InvalidOperationException("v7.1.0: chkAutoLevel did not sync to true in SyncWorkpieceToUi()");
+
+                ws.Project.EnableSurfaceAutoLevel = false;
+                ws.SyncWorkpieceToUi();
+                if (foundAl.Checked)
+                    throw new InvalidOperationException("v7.1.0: chkAutoLevel did not sync to false in SyncWorkpieceToUi()");
+            }
+            finally
+            {
+                ws.Project.EnableSurfaceAutoLevel = oldAl;
+                ws.SyncWorkpieceToUi();
+            }
+
+            // 3. SetupSheetExporter v7.1.0 (Auto-Z, mode badges, 3D stock simulation summary)
+            PartProject sp = new PartProject();
+            sp.Workpiece.WidthX = 80.0; sp.Workpiece.LengthY = 60.0; sp.Workpiece.Thickness = 12.0;
+            sp.EnableSurfaceAutoLevel = true;
+            CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+            pk.PocketStrategy = 1; pk.WidthX = 30.0; pk.WidthY = 20.0; pk.Depth = 3.0; pk.PassZ = 3.0; pk.ToolD = 6.0;
+            sp.AddOperation(pk);
+            CamOperation tm = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+            tm.HoleMode = 2; tm.HoleD = 12.0; tm.ToolD = 6.0; tm.Depth = 6.0; tm.ThreadPitch = 1.5; tm.ThreadRightHand = false;
+            sp.AddOperation(tm);
+            CamGenResult sRes = CamProjectGenerator.Generate(sp, null, null);
+            string txt = SetupSheetExporter.BuildTextSheet(sp, sRes);
+            string html = SetupSheetExporter.BuildHtmlSheet(sp, sRes);
+            if (!txt.Contains("Авто-уровень Z") || !txt.Contains("[Трохоида]") || !txt.Contains("[Резьба") || !txt.Contains("LH]") || !txt.Contains("3D-симуляция"))
+                throw new InvalidOperationException("v7.1.0: SetupSheet TXT missing v7.1 sections");
+            if (!html.Contains("Авто-уровень Z") || !html.Contains("[Трохоида]") || !html.Contains("[Резьба") || !html.Contains("LH]") || !html.Contains("3D-симуляция съёма"))
+                throw new InvalidOperationException("v7.1.0: SetupSheet HTML missing v7.1 sections");
+        }
+
+        private static void TestV720Hardening(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. Cylinder stock in StockSimulator: rapid move outside radius must not report RAPID_GOUGE
+            {
+                PartProject cp = new PartProject();
+                cp.Workpiece.Shape = 1;
+                cp.Workpiece.WidthX = 40.0;
+                cp.Workpiece.LengthY = 40.0;
+                cp.Workpiece.Thickness = 10.0;
+                CamGenResult cg = new CamGenResult();
+                ToolpathSeg sCyl = new ToolpathSeg(-19.0, -19.0, -1.0, -19.0, -10.0, -1.0, 0);
+                sCyl.OpId = 1;
+                cg.LocalPreviewSegs.Add(sCyl);
+                using (StockSimulationResult sim = StockSimulator.Simulate(cp, cg, 64))
+                {
+                    if (sim.RapidGougeCount != 0)
+                        throw new InvalidOperationException("v7.2.0: Cylinder rapid outside R triggered false RAPID_GOUGE: " + sim.RapidGougeCount);
+                }
+            }
+
+            // 2. V-Carve conical profile in StockSimulator removes strictly less volume than FlatEndMill
+            {
+                PartProject vp = new PartProject();
+                vp.Workpiece.WidthX = 40.0; vp.Workpiece.LengthY = 40.0; vp.Workpiece.Thickness = 10.0;
+                CamOperation flatOp = CamOperation.CreateDefault(CamOpKind.Slot);
+                flatOp.ToolD = 6.0; flatOp.VCarveEnabled = false;
+                vp.AddOperation(flatOp);
+                CamGenResult vg = new CamGenResult();
+                ToolpathSeg sCut = new ToolpathSeg(-10.0, 0.0, -3.0, 10.0, 0.0, -3.0, 1);
+                sCut.OpId = flatOp.Id;
+                vg.LocalPreviewSegs.Add(sCut);
+                double flatVol, vVol;
+                using (StockSimulationResult sFlat = StockSimulator.Simulate(vp, vg, 96))
+                    flatVol = sFlat.RemovedVolumeMm3;
+                flatOp.VCarveEnabled = true;
+                flatOp.VCarveAngleDeg = 60.0;
+                using (StockSimulationResult sV = StockSimulator.Simulate(vp, vg, 96))
+                    vVol = sV.RemovedVolumeMm3;
+                if (!(vVol > 0.0 && vVol < flatVol))
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "v7.2.0: Expected V-Carve volume ({0:0.##}) < Flat volume ({1:0.##})", vVol, flatVol));
+            }
+
+            // 3. PreFlightChecker catches DRILL_ON_MILL for ThreadMill (HoleMode == 2)
+            {
+                PartProject pf = new PartProject();
+                CamOperation tm = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                tm.HoleMode = 2; tm.HoleD = 12.0; tm.ToolD = 6.0; tm.Depth = 6.0; tm.ThreadPitch = 1.5;
+                tm.ExplicitToolCategory = true;
+                tm.ToolCat = ToolCategory.Drill;
+                pf.AddOperation(tm);
+                List<PreFlightIssue> iss = PreFlightChecker.Check(pf, null);
+                bool found = false;
+                for (int i = 0; i < iss.Count; i++)
+                    if (iss[i].Code == "DRILL_ON_MILL") found = true;
+                if (!found)
+                    throw new InvalidOperationException("v7.2.0: PreFlightChecker missed DRILL_ON_MILL for HoleMode=2");
+            }
+
+            // 4. ProjectSerializer clamps corrupted numeric values to safe ranges
+            {
+                string badProj =
+                    "[Project]\r\nFormatVersion=7.0\r\nOpCount=1\r\n\r\n" +
+                    "[Workpiece]\r\nWidthX=-10\r\nLengthY=0\r\nThickness=0\r\n\r\n" +
+                    "[Op_0]\r\nId=1\r\nKind=1\r\nToolD=-5\r\nPassZ=0\r\nThreadPitch=0\r\nCountX=999999\r\n";
+                PartProject loaded = ProjectSerializer.DeserializeFromString(badProj, null);
+                if (loaded.Workpiece.WidthX < 1.0 || loaded.Workpiece.LengthY < 1.0 || loaded.Workpiece.Thickness < 0.1)
+                    throw new InvalidOperationException("v7.2.0: ProjectSerializer did not clamp Workpiece bounds");
+                if (loaded.Operations.Count != 1)
+                    throw new InvalidOperationException("v7.2.0: ProjectSerializer lost op");
+                CamOperation lo = loaded.Operations[0];
+                if (lo.ToolD < 0.1 || lo.PassZ < 0.05 || lo.ThreadPitch < 0.2 || lo.CountX > 500)
+                    throw new InvalidOperationException("v7.2.0: ProjectSerializer did not clamp Operation params");
+            }
+        }
+
+        private static void TestV730DeepAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 60.0; wp.LengthY = 60.0; wp.Thickness = 15.0;
+
+            // 1. Narrow ContourPocketFill must not invert rings outside original contour bounds
+            {
+                CamOperation cp = CamOperation.CreateDefault(CamOpKind.Contour);
+                cp.Contour = new ContourPath();
+                cp.Contour.Closed = true;
+                cp.Contour.Vertices.Add(new ContourVertex(-10.0, -7.0, 0.0));
+                cp.Contour.Vertices.Add(new ContourVertex(10.0, -7.0, 0.0));
+                cp.Contour.Vertices.Add(new ContourVertex(10.0, 7.0, 0.0));
+                cp.Contour.Vertices.Add(new ContourVertex(-10.0, 7.0, 0.0));
+                cp.ContourPocketFill = true;
+                cp.ToolD = 6.0;
+                cp.StepPct = 50.0;
+                cp.Depth = 2.0;
+                cp.PassZ = 2.0;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, cp, null, null);
+                if (res.HasError)
+                    throw new InvalidOperationException("v7.3.0: Narrow ContourPocketFill failed: " + res.ErrorSummary);
+                for (int i = 0; i < res.LocalPreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.LocalPreviewSegs[i];
+                    if (sg.Kind != 1) continue;
+                    if (Math.Abs(sg.X1) > 10.05 || Math.Abs(sg.X2) > 10.05 || Math.Abs(sg.Y1) > 7.05 || Math.Abs(sg.Y2) > 7.05)
+                        throw new InvalidOperationException("v7.3.0: ContourPocketFill ring escaped contour bounds!");
+                }
+            }
+
+            // 2. External ThreadMill (RH and LH) must plunge/retract outside the boss and have 0 arc mismatches
+            for (int rh = 0; rh <= 1; rh++)
+            {
+                CamOperation tm = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                tm.HoleMode = 2;
+                tm.ThreadInternal = false;
+                tm.ThreadRightHand = (rh == 1);
+                tm.HoleD = 12.0;
+                tm.ToolD = 6.0;
+                tm.Depth = 6.0;
+                tm.ThreadPitch = 1.5;
+                tm.UseG02G03 = true;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, tm, null, null);
+                if (res.HasError || res.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.3.0: External ThreadMill RH=" + (rh == 1) + " failed: " + res.ErrorSummary + " " + res.LastArcMismatch);
+                double minAllowedR = (tm.HoleD + tm.ToolD) * 0.5 - 0.15;
+                for (int i = 0; i < res.LocalPreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.LocalPreviewSegs[i];
+                    if (sg.Kind == 2) continue;
+                    if (sg.Z2 < wp.ZTop - 0.01)
+                    {
+                        double r2 = Math.Sqrt(sg.X2 * sg.X2 + sg.Y2 * sg.Y2);
+                        if (r2 < minAllowedR)
+                            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                                "v7.3.0: External ThreadMill RH={0} plunged inside boss (r={1:0.##} < {2:0.##})",
+                                rh == 1, r2, minAllowedR));
+                    }
+                }
+            }
+        }
+
+        private static void TestV740Audit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 80.0; wp.LengthY = 40.0; wp.Thickness = 10.0;
+
+            // 1. TextEngrave with parentheses in text must emit valid NcStudio G-code without '(' or ')'
+            {
+                CamOperation te = CamOperation.CreateDefault(CamOpKind.TextEngrave);
+                te.EngraveText = "PART (A)";
+                te.TextHeight = 6.0;
+                te.Depth = 0.5;
+                te.PassZ = 0.5;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, te, null, null);
+                string gErr;
+                if (res.HasError || res.GCode.Contains("(") || res.GCode.Contains(")") || !CamProjectGenerator.VerifyGCodeText(res.GCode, out gErr))
+                    throw new InvalidOperationException("v7.4.0: TextEngrave with parens produced invalid G-code: " + res.ErrorSummary);
+            }
+
+            // 2. SurfaceAutoLeveler handles leading spaces on G03 and flat G03 without Z
+            {
+                List<ScanPoint> grid = new List<ScanPoint>();
+                grid.Add(new ScanPoint("G0", 0, 0, 0.0, 1, "Z-"));
+                grid.Add(new ScanPoint("G1", 10, 0, 0.6, 1, "Z-"));
+                grid.Add(new ScanPoint("G2", 0, 10, 0.0, 1, "Z-"));
+
+                string inSpaced = "G90 G17\r\nG00 X0 Y0\r\n   G03 X10 Y0 Z-1 I5 J0 F300\r\nM30\r\n";
+                string outSpaced = SurfaceAutoLeveler.ApplyZMapToGCode(inSpaced, grid, 10.0);
+                string err1;
+                if (!CamProjectGenerator.VerifyGCodeText(outSpaced, out err1) || outSpaced.Contains("Z-1 I5"))
+                    throw new InvalidOperationException("v7.4.0: SurfaceAutoLeveler failed on indented G03: " + err1);
+
+                string inFlat = "G90 G17\r\nG00 X0 Y0\r\nG01 Z-2 F200\r\nG03 X10 Y0 I5 J0 F300\r\nM30\r\n";
+                string outFlat = SurfaceAutoLeveler.ApplyZMapToGCode(inFlat, grid, 10.0);
+                string err2;
+                if (!CamProjectGenerator.VerifyGCodeText(outFlat, out err2) || outFlat.Contains("G03 X10 Y0 I5 J0 F300\r\n"))
+                    throw new InvalidOperationException("v7.4.0: SurfaceAutoLeveler did not add Z to flat G03 arc: " + err2);
+            }
+
+            // 3. DxfExporter cylinder stock center stays consistent with GetLocalStockBounds (BaseX, BaseY)
+            {
+                PartProject dp = new PartProject();
+                dp.Workpiece.Shape = 1;
+                dp.Workpiece.OriginMode = 1;
+                dp.Workpiece.WidthX = 40.0;
+                dp.Workpiece.BaseX = 12.0;
+                dp.Workpiece.BaseY = -5.0;
+                string dxf = DxfExporter.BuildDxf(dp);
+                if (!dxf.Contains("10\r\n12\r\n20\r\n-5\r\n40\r\n20\r\n"))
+                    throw new InvalidOperationException("v7.4.0: DxfExporter cylinder STOCK center mismatch with GetLocalStockBounds");
+            }
+        }
+
+        private static void TestV750BossAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 80.0; wp.LengthY = 80.0; wp.Thickness = 15.0;
+
+            // 1. Oval/slot boss rotated 90 deg, both ClimbCut=false and ClimbCut=true, helical entry strictly outside
+            for (int cl = 0; cl <= 1; cl++)
+            {
+                CamOperation bo = CamOperation.CreateDefault(CamOpKind.Boss);
+                bo.BossShape = 2;
+                bo.SlotLength = 30.0;
+                bo.SlotWidth = 10.0;
+                bo.SlotAngleDeg = 90.0;
+                bo.ToolD = 6.0;
+                bo.Depth = 3.0;
+                bo.PassZ = 3.0;
+                bo.EntryZ = 2;
+                bo.ClimbCut = (cl == 1);
+                bo.BossClearMargin = 3.0;
+                bo.UseG02G03 = true;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, bo, null, null);
+                if (res.HasError || res.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.5.0: BossShape=2 rotated 90 helical failed: " + res.ErrorSummary + " " + res.LastArcMismatch);
+                double minAbsX = 5.0 + 3.0 - 0.1; // SlotWidth/2 + ToolD/2
+                for (int i = 0; i < res.LocalPreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.LocalPreviewSegs[i];
+                    if (sg.Kind == 3 && sg.Z2 < wp.ZTop - 0.01 && Math.Abs(sg.Y2) < 9.5)
+                    {
+                        if (Math.Abs(sg.X2) < minAbsX)
+                            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                                "v7.5.0: BossShape=2 climb={0} helix entered boss (X={1:0.##}, min={2:0.##})",
+                                bo.ClimbCut, sg.X2, minAbsX));
+                    }
+                }
+            }
+
+            // 2. Rectangular boss with CornerRadius, single pass helical entry strictly outside bottom wall
+            {
+                CamOperation br = CamOperation.CreateDefault(CamOpKind.Boss);
+                br.BossShape = 0;
+                br.WidthX = 12.0;
+                br.WidthY = 12.0;
+                br.CornerRadius = 5.5;
+                br.ToolD = 6.0;
+                br.Depth = 3.0;
+                br.PassZ = 3.0;
+                br.EntryZ = 2;
+                br.BossClearMargin = 3.0;
+                br.UseG02G03 = true;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, br, null, null);
+                if (res.HasError || res.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.5.0: BossShape=0 helical failed: " + res.ErrorSummary + " " + res.LastArcMismatch);
+                for (int i = 0; i < res.LocalPreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.LocalPreviewSegs[i];
+                    if (sg.Kind == 3 && sg.Z2 < wp.ZTop - 0.01 && sg.Y2 > -6.0 - 3.0 + 0.05)
+                        throw new InvalidOperationException("v7.5.0: BossShape=0 helix entered boss at Y=" + sg.Y2);
+                }
+            }
+
+            // 3. Circular boss, single pass helical entry strictly outside radius
+            {
+                CamOperation bc = CamOperation.CreateDefault(CamOpKind.Boss);
+                bc.BossShape = 1;
+                bc.HoleD = 20.0;
+                bc.ToolD = 6.0;
+                bc.Depth = 3.0;
+                bc.PassZ = 3.0;
+                bc.EntryZ = 2;
+                bc.BossClearMargin = 3.0;
+                bc.UseG02G03 = true;
+                CamGenResult res = CamProjectGenerator.GenerateSingle(wp, bc, null, null);
+                if (res.HasError || res.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.5.0: BossShape=1 helical failed: " + res.ErrorSummary + " " + res.LastArcMismatch);
+                for (int i = 0; i < res.LocalPreviewSegs.Count; i++)
+                {
+                    ToolpathSeg sg = res.LocalPreviewSegs[i];
+                    if (sg.Kind == 3 && sg.Z2 < wp.ZTop - 0.01)
+                    {
+                        double r2 = Math.Sqrt(sg.X2 * sg.X2 + sg.Y2 * sg.Y2);
+                        if (r2 < 10.0 + 3.0 - 0.05)
+                            throw new InvalidOperationException("v7.5.0: BossShape=1 helix entered boss at r=" + r2);
+                    }
+                }
+            }
+        }
+
+        private static void TestV760PocketSlotAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            WorkpieceSpec wp = new WorkpieceSpec();
+            wp.WidthX = 80.0; wp.LengthY = 80.0; wp.Thickness = 15.0;
+
+            // 1. Trochoidal pocket with CornerRadius=0 respects ClimbCut
+            {
+                CamOperation pT = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pT.PocketStrategy = 1; pT.WidthX = 30.0; pT.WidthY = 20.0; pT.Depth = 2.0; pT.PassZ = 2.0; pT.ToolD = 6.0; pT.ClimbCut = true; pT.UseG02G03 = true;
+                CamOperation pF = pT.Clone(); pF.ClimbCut = false;
+                CamGenResult rT = CamProjectGenerator.GenerateSingle(wp, pT, null, null);
+                CamGenResult rF = CamProjectGenerator.GenerateSingle(wp, pF, null, null);
+                if (rT.HasError || rF.HasError || rT.ArcMismatchCount != 0 || rF.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.6.0: Trochoidal pocket ClimbCut failed");
+                if (rT.GCode == rF.GCode)
+                    throw new InvalidOperationException("v7.6.0: Trochoidal pocket finish pass ignored ClimbCut=false");
+            }
+
+            // 2. Trochoidal and standard pockets with CornerRadius=8.0, both ClimbCut directions
+            for (int strat = 0; strat <= 1; strat++)
+            {
+                for (int cl = 0; cl <= 1; cl++)
+                {
+                    CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                    pk.PocketStrategy = strat; pk.WidthX = 40.0; pk.WidthY = 30.0; pk.CornerRadius = 8.0;
+                    pk.Depth = 2.0; pk.PassZ = 2.0; pk.ToolD = 6.0; pk.ClimbCut = (cl == 1); pk.UseG02G03 = true;
+                    CamGenResult r = CamProjectGenerator.GenerateSingle(wp, pk, null, null);
+                    if (r.HasError || r.ArcMismatchCount != 0)
+                        throw new InvalidOperationException("v7.6.0: Pocket strat=" + strat + " climb=" + (cl == 1) + " failed: " + r.LastArcMismatch);
+                }
+            }
+
+            // 3. Wide slot respects op.FinishAllowance when SlotFinishWall is enabled
+            {
+                CamOperation s1 = CamOperation.CreateDefault(CamOpKind.Slot);
+                s1.SlotLength = 40.0; s1.SlotWidth = 16.0; s1.ToolD = 6.0; s1.Depth = 2.0; s1.PassZ = 2.0;
+                s1.SlotFinishWall = true; s1.FinishAllowance = 0.05; s1.UseG02G03 = true;
+                CamOperation s2 = s1.Clone(); s2.FinishAllowance = 0.40;
+                CamGenResult rs1 = CamProjectGenerator.GenerateSingle(wp, s1, null, null);
+                CamGenResult rs2 = CamProjectGenerator.GenerateSingle(wp, s2, null, null);
+                if (rs1.HasError || rs2.HasError || rs1.ArcMismatchCount != 0 || rs2.ArcMismatchCount != 0)
+                    throw new InvalidOperationException("v7.6.0: Wide slot FinishAllowance failed");
+                if (rs1.GCode == rs2.GCode)
+                    throw new InvalidOperationException("v7.6.0: Wide slot ignored op.FinishAllowance");
+            }
+        }
+
+        private static void TestV770ChamferAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            PartProject proj = new PartProject();
+            proj.Workpiece.WidthX = 80.0;
+            proj.Workpiece.LengthY = 60.0;
+            proj.Workpiece.Thickness = 15.0;
+
+            CamOperation badCh = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+            badCh.ToolD = 4.0;
+            badCh.ChamferSize = 3.0;
+            badCh.ChamferExtraZ = 0.5;
+            badCh.ChamferTipD = 0.5;
+            proj.AddOperation(badCh);
+
+            CamOperation goodCh = CamOperation.CreateDefault(CamOpKind.Chamfer45);
+            goodCh.ToolD = 10.0;
+            goodCh.ChamferSize = 0.5;
+            goodCh.ChamferExtraZ = 0.5;
+            goodCh.ChamferTipD = 0.5;
+            proj.AddOperation(goodCh);
+
+            // 1. Sticky ChamferTooLarge must remain true after a valid second chamfer
+            CamGenResult res = CamProjectGenerator.Generate(proj, null, null);
+            if (!res.ChamferTooLarge)
+                throw new InvalidOperationException("v7.7.0: Valid second chamfer overwrote ChamferTooLarge=true");
+
+            // 2. PreFlightChecker detects CHAMFER_TOO_LARGE per-op without genRes and without duplicates with genRes
+            List<PreFlightIssue> issNoGen = PreFlightChecker.Check(proj, null);
+            int c1 = 0;
+            bool hitBadOp = false;
+            for (int i = 0; i < issNoGen.Count; i++)
+            {
+                if (issNoGen[i].Code == "CHAMFER_TOO_LARGE")
+                {
+                    c1++;
+                    if (issNoGen[i].OpId == badCh.Id) hitBadOp = true;
+                }
+            }
+            if (c1 != 1 || !hitBadOp)
+                throw new InvalidOperationException("v7.7.0: PreFlightChecker per-op CHAMFER_TOO_LARGE failed (count=" + c1 + ")");
+
+            List<PreFlightIssue> issWithGen = PreFlightChecker.Check(proj, res);
+            int c2 = 0;
+            for (int i = 0; i < issWithGen.Count; i++)
+                if (issWithGen[i].Code == "CHAMFER_TOO_LARGE") c2++;
+            if (c2 != 1)
+                throw new InvalidOperationException("v7.7.0: PreFlightChecker duplicated CHAMFER_TOO_LARGE (count=" + c2 + ")");
+        }
+
+        private static void TestV780FinalAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. CreateRestMachiningOp resets conflicting v7.0 flags (e.g. PocketStrategy=1)
+            {
+                PartProject p = new PartProject();
+                CamOperation pk = CamOperation.CreateDefault(CamOpKind.RectPocket);
+                pk.PocketStrategy = 1;
+                pk.ContourPocketFill = true;
+                pk.VCarveEnabled = true;
+                pk.ToolD = 10.0;
+                p.AddOperation(pk);
+                CamOperation rest = p.CreateRestMachiningOp(pk.Id, 4.0);
+                if (rest == null || !rest.RestMachining || rest.PocketStrategy != 0 || rest.ContourPocketFill || rest.VCarveEnabled)
+                    throw new InvalidOperationException("v7.8.0: CreateRestMachiningOp did not reset conflicting v7.0 flags");
+            }
+
+            // 2. ComputeCalibratedBallD handles X-only, Y-only, and XY averaging
+            {
+                double dX = MainForm.ComputeCalibratedBallD(2.0, 20.0, 20.1, 0.0);
+                double dY = MainForm.ComputeCalibratedBallD(2.0, 20.0, 0.0, 20.1);
+                double dXY = MainForm.ComputeCalibratedBallD(2.0, 20.0, 20.1, 20.2);
+                if (Math.Abs(dX - 1.9) > 1e-4 || Math.Abs(dY - 1.9) > 1e-4 || Math.Abs(dXY - 1.85) > 1e-4)
+                    throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                        "v7.8.0: ComputeCalibratedBallD mismatch X={0:0.###} Y={1:0.###} XY={2:0.###}", dX, dY, dXY));
+            }
+        }
+
+        private static void TestV790HardcoreAudit(MainForm main, UnifiedWorkspaceForm ws, MillForm mill)
+        {
+            // 1. Degenerate 2-vertex closed contour with opposite bulge (+1, -1) must NOT be treated as a circle
+            {
+                ContourPath bad = new ContourPath();
+                bad.Closed = true;
+                bad.Vertices.Add(new ContourVertex(-10.0, 0.0, 1.0));
+                bad.Vertices.Add(new ContourVertex(10.0, 0.0, -1.0));
+                ContourPath offOut;
+                if (CamProjectGenerator.TryComputeOffsetContourPath(bad, 0, 2.0, out offOut))
+                    throw new InvalidOperationException("v7.9.0: Opposite-bulge (+1/-1) 2-vertex path falsely accepted as circle");
+            }
+
+            // 2. Peck Drill rapid return clears previous bottom by 0.5mm with 0 rapid gouges
+            {
+                PartProject proj = new PartProject();
+                proj.Workpiece.WidthX = 40.0; proj.Workpiece.LengthY = 40.0; proj.Workpiece.Thickness = 20.0;
+                CamOperation dr = CamOperation.CreateDefault(CamOpKind.HoleSingle);
+                dr.HoleMode = 1;
+                dr.HoleD = 6.0;
+                dr.ToolD = 6.0;
+                dr.Depth = 15.0;
+                dr.PeckZ = 3.0;
+                dr.ApproachZ = 2.0;
+                proj.AddOperation(dr);
+                CamGenResult res = CamProjectGenerator.Generate(proj, null, null);
+                string gErr = "";
+                if (res.HasError || !CamProjectGenerator.VerifyGCodeText(res.GCode, out gErr))
+                    throw new InvalidOperationException("v7.9.0: Peck Drill G-code invalid: " + gErr);
+                if (!res.GCode.Contains("G00 Z-2.5"))
+                    throw new InvalidOperationException("v7.9.0: Peck Drill missing rapid return G00 Z-2.5");
+                using (StockSimulationResult sim = StockSimulator.Simulate(proj, res, 96))
+                {
+                    if (sim.RapidGougeCount != 0)
+                        throw new InvalidOperationException("v7.9.0: Peck Drill rapid return triggered RAPID_GOUGE: " + sim.RapidGougeCount);
+                }
             }
         }
 

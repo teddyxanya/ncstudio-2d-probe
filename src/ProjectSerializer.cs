@@ -97,8 +97,9 @@ namespace NcStudioProbeGen
             StringBuilder sb = new StringBuilder(4096 + opCount * 512);
 
             sb.AppendLine("[Project]");
-            sb.AppendLine("FormatVersion=6.5");
+            sb.AppendLine("FormatVersion=7.0");
             sb.AppendLine("ActiveSetupSide=" + proj.ActiveSetupSide.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("EnableSurfaceAutoLevel=" + (proj.EnableSurfaceAutoLevel ? "1" : "0"));
             sb.AppendLine("OpCount=" + opCount.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine();
 
@@ -210,6 +211,14 @@ namespace NcStudioProbeGen
                     sb.AppendLine("TextHeight=" + Fmt(op.TextHeight));
                     sb.AppendLine("TextAngleDeg=" + Fmt(op.TextAngleDeg));
                     sb.AppendLine("TextMirrorX=" + (op.TextMirrorX ? "1" : "0"));
+                    sb.AppendLine("PocketStrategy=" + op.PocketStrategy.ToString(CultureInfo.InvariantCulture));
+                    sb.AppendLine("ContourPocketFill=" + (op.ContourPocketFill ? "1" : "0"));
+                    sb.AppendLine("ThreadPitch=" + Fmt(op.ThreadPitch));
+                    sb.AppendLine("ThreadRightHand=" + (op.ThreadRightHand ? "1" : "0"));
+                    sb.AppendLine("ThreadInternal=" + (op.ThreadInternal ? "1" : "0"));
+                    sb.AppendLine("DwellMs=" + op.DwellMs.ToString(CultureInfo.InvariantCulture));
+                    sb.AppendLine("VCarveEnabled=" + (op.VCarveEnabled ? "1" : "0"));
+                    sb.AppendLine("VCarveAngleDeg=" + Fmt(op.VCarveAngleDeg));
                     sb.AppendLine("SourceFeatureId=" + op.SourceFeatureId.ToString(CultureInfo.InvariantCulture));
 
                     if (op.SelectedCmmFeatureIds != null && op.SelectedCmmFeatureIds.Count > 0)
@@ -306,6 +315,7 @@ namespace NcStudioProbeGen
             if (sections.TryGetValue("Project", out secProj))
             {
                 proj.ActiveSetupSide = ParseI(secProj, "ActiveSetupSide", -1);
+                proj.EnableSurfaceAutoLevel = ParseB(secProj, "EnableSurfaceAutoLevel", false);
                 opCount = Math.Max(0, Math.Min(MaxOperations, ParseI(secProj, "OpCount", 0)));
             }
 
@@ -329,9 +339,19 @@ namespace NcStudioProbeGen
                 wp.MachineMaxZ = ParseD(secWp, "MachineMaxZ", 100.0);
                 wp.StockTopZ = ParseD(secWp, "StockTopZ", 0.0);
                 wp.StockBottomZ = ParseD(secWp, "StockBottomZ", 0.0);
-                wp.StockSideX = ParseD(secWp, "StockSideX", 0.0);
-                wp.StockSideY = ParseD(secWp, "StockSideY", 0.0);
-                wp.FlipAxis = ParseI(secWp, "FlipAxis", 0);
+                wp.StockSideX = Math.Max(0.0, ParseD(secWp, "StockSideX", 0.0));
+                wp.StockSideY = Math.Max(0.0, ParseD(secWp, "StockSideY", 0.0));
+                wp.FlipAxis = (ParseI(secWp, "FlipAxis", 0) == 1) ? 1 : 0;
+                wp.OriginMode = (wp.OriginMode == 1) ? 1 : 0;
+                wp.Shape = (wp.Shape == 1) ? 1 : 0;
+                wp.WidthX = Math.Max(1.0, wp.WidthX);
+                wp.LengthY = Math.Max(1.0, wp.LengthY);
+                wp.Thickness = Math.Max(0.1, wp.Thickness);
+                wp.StockTopZ = Math.Max(0.0, wp.StockTopZ);
+                wp.StockBottomZ = Math.Max(0.0, wp.StockBottomZ);
+                wp.MachineMaxX = Math.Max(10.0, wp.MachineMaxX);
+                wp.MachineMaxY = Math.Max(10.0, wp.MachineMaxY);
+                wp.MachineMaxZ = Math.Max(10.0, wp.MachineMaxZ);
             }
 
             for (int i = 0; i < opCount; i++)
@@ -419,7 +439,36 @@ namespace NcStudioProbeGen
                 op.TextHeight = ParseD(d, "TextHeight", 8.0);
                 op.TextAngleDeg = ParseD(d, "TextAngleDeg", 0.0);
                 op.TextMirrorX = ParseB(d, "TextMirrorX", false);
+                op.PocketStrategy = ParseI(d, "PocketStrategy", 0);
+                op.ContourPocketFill = ParseB(d, "ContourPocketFill", false);
+                op.ThreadPitch = ParseD(d, "ThreadPitch", 1.0);
+                op.ThreadRightHand = ParseB(d, "ThreadRightHand", true);
+                op.ThreadInternal = ParseB(d, "ThreadInternal", true);
+                op.DwellMs = Math.Max(0, Math.Min(60000, ParseI(d, "DwellMs", 0)));
+                op.VCarveEnabled = ParseB(d, "VCarveEnabled", false);
+                op.VCarveAngleDeg = Math.Max(15.0, Math.Min(150.0, ParseD(d, "VCarveAngleDeg", 60.0)));
                 op.SourceFeatureId = ParseI(d, "SourceFeatureId", -1);
+
+                // Clamp deserialized operation parameters to safe physical ranges
+                op.ToolD = Math.Max(0.1, op.ToolD);
+                op.Depth = Math.Max(0.0, op.Depth);
+                op.PassZ = Math.Max(0.05, op.PassZ);
+                op.StepPct = Math.Max(5.0, Math.Min(99.0, op.StepPct));
+                op.FeedXY = Math.Max(1.0, op.FeedXY);
+                op.FeedZ = Math.Max(1.0, op.FeedZ);
+                op.FeedEntry = Math.Max(1.0, op.FeedEntry);
+                op.SafeZ = Math.Max(0.5, op.SafeZ);
+                op.ApproachZ = Math.Max(0.1, op.ApproachZ);
+                op.PitchZ = Math.Max(0.05, op.PitchZ);
+                op.PeckZ = Math.Max(0.05, op.PeckZ);
+                op.ThreadPitch = Math.Max(0.2, op.ThreadPitch);
+                op.CountX = Math.Max(1, Math.Min(500, op.CountX));
+                op.CountY = Math.Max(1, Math.Min(500, op.CountY));
+                op.CircleCount = Math.Max(1, Math.Min(500, op.CircleCount));
+                op.RampDeg = Math.Max(0.5, Math.Min(45.0, op.RampDeg));
+                op.StartZ = Math.Max(0.0, op.StartZ);
+                op.FinishAllowance = Math.Max(0.0, op.FinishAllowance);
+                op.SpindleRpm = Math.Max(0, Math.Min(100000, op.SpindleRpm));
 
                 string cmmStr = ParseS(d, "SelectedCmmFeatureIds", "");
                 op.SelectedCmmFeatureIds.Clear();

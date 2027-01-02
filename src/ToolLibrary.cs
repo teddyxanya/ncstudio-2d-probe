@@ -51,6 +51,11 @@ namespace NcStudioProbeGen
                 Number, safeName, (int)Category, Diameter, TipDiameter, Rpm, FeedXY, FeedZ, FeedEntry, PassZ, StepPct);
         }
 
+        private static bool IsFinite(double v)
+        {
+            return !double.IsNaN(v) && !double.IsInfinity(v);
+        }
+
         public static ToolPreset Deserialize(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return null;
@@ -66,14 +71,14 @@ namespace NcStudioProbeGen
                 if (cat >= 0 && cat <= 3) t.Category = (ToolCategory)cat;
             }
             double v;
-            if (double.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.05) t.Diameter = v;
-            if (double.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0.0) t.TipDiameter = v;
-            if (double.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 0.0) t.Rpm = v;
-            if (double.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedXY = v;
-            if (double.TryParse(p[7], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedZ = v;
-            if (double.TryParse(p[8], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.0) t.FeedEntry = v;
-            if (double.TryParse(p[9], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v > 0.01) t.PassZ = v;
-            if (double.TryParse(p[10], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 5.0 && v <= 95.0) t.StepPct = v;
+            if (double.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v > 0.05 && v <= 500.0) t.Diameter = v;
+            if (double.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v >= 0.0 && v <= 500.0) t.TipDiameter = v;
+            if (double.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v >= 0.0 && v <= 100000.0) t.Rpm = v;
+            if (double.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v > 0.0 && v <= 50000.0) t.FeedXY = v;
+            if (double.TryParse(p[7], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v > 0.0 && v <= 50000.0) t.FeedZ = v;
+            if (double.TryParse(p[8], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v > 0.0 && v <= 50000.0) t.FeedEntry = v;
+            if (double.TryParse(p[9], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v > 0.01 && v <= 500.0) t.PassZ = v;
+            if (double.TryParse(p[10], NumberStyles.Float, CultureInfo.InvariantCulture, out v) && IsFinite(v) && v >= 5.0 && v <= 95.0) t.StepPct = v;
             return t;
         }
     }
@@ -154,6 +159,7 @@ namespace NcStudioProbeGen
         private ComboBox cbCat;
         private Label lHint;
         private ToolTip tip;
+        private Font dlgFont, hintFont, btnFont;
         private bool suppress = false;
         private static readonly Color InputBg = Color.FromArgb(16, 20, 27);
         private static readonly Color ErrorBg = Color.FromArgb(72, 28, 32);
@@ -168,7 +174,13 @@ namespace NcStudioProbeGen
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && tip != null) { tip.Dispose(); tip = null; }
+            if (disposing)
+            {
+                if (tip != null) { tip.Dispose(); tip = null; }
+                if (dlgFont != null) { dlgFont.Dispose(); dlgFont = null; }
+                if (hintFont != null) { hintFont.Dispose(); hintFont = null; }
+                if (btnFont != null) { btnFont.Dispose(); btnFont = null; }
+            }
             base.Dispose(disposing);
         }
 
@@ -183,7 +195,10 @@ namespace NcStudioProbeGen
             this.KeyPreview = true;
             this.BackColor = Color.FromArgb(22, 26, 34);
             this.ForeColor = Color.FromArgb(230, 236, 245);
-            this.Font = new Font("Segoe UI", 8.6F);
+            dlgFont = new Font("Segoe UI", 8.6F);
+            hintFont = new Font("Segoe UI", 7.8F);
+            btnFont = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            this.Font = dlgFont;
 
             lstTools = new ListBox();
             lstTools.Location = new Point(12, 12);
@@ -281,7 +296,7 @@ namespace NcStudioProbeGen
             lHint.Location = new Point(12, 246);
             lHint.Size = new Size(328, 34);
             lHint.ForeColor = Color.FromArgb(155, 178, 208);
-            lHint.Font = new Font("Segoe UI", 7.8F);
+            lHint.Font = hintFont;
             gb.Controls.Add(lHint);
 
             tip.SetToolTip(tbTipD, "Диаметр плоского кончика (для фасочной/гравёра), мм");
@@ -330,7 +345,7 @@ namespace NcStudioProbeGen
             b.ForeColor = Color.White;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = 0;
-            b.Font = new Font("Segoe UI", 8.2F, FontStyle.Bold);
+            b.Font = btnFont;
             return b;
         }
 

@@ -386,7 +386,6 @@ namespace NcStudioProbeGen
                         else if (c == 21) y2 = ParseD(v, y2);
                         else if (c == 230) extZ = ParseD(v, extZ);
                     }
-                    if (extZ < 0.0) { x1 = -x1; x2 = -x2; }
                     x1 *= scale; y1 *= scale; x2 *= scale; y2 *= scale;
                     double len = Dist(x1, y1, x2, y2);
                     if (len > 1e-5)
@@ -578,7 +577,7 @@ namespace NcStudioProbeGen
                             if ((vFlags & 16) == 0) // skip spline control-frame vertex
                             {
                                 vx *= scale; vy *= scale;
-                                if (extZ < 0.0) { vx = -vx; vb = -vb; }
+                                if ((polyFlags & 8) == 0 && extZ < 0.0) { vx = -vx; vb = -vb; }
                                 verts.Add(new ContourVertex(vx, vy, vb));
                             }
                             subIdx = subNext;
@@ -665,6 +664,7 @@ namespace NcStudioProbeGen
                     ContourVertex prev = clean[clean.Count - 1];
                     double d = Dist(prev.X, prev.Y, v.X, v.Y);
                     if (d > 1e-4) clean.Add(v);
+                    else prev.Bulge = v.Bulge;
                 }
             }
             if (clean.Count >= 3)

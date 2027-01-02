@@ -170,7 +170,7 @@ namespace NcStudioProbeGen
         private CheckBox chkTopMost, chkAutoSimTouch;
         private System.Windows.Forms.Timer droTimer;
         private int droTickCount = 0;
-        public const string APP_VERSION = "6.5.0";
+        public const string APP_VERSION = "7.9.0";
         public static bool IsSelfTestRunning = false;
         private bool isUserResizing = false;
         private const int WM_SETREDRAW = 0x000B;
@@ -846,6 +846,7 @@ namespace NcStudioProbeGen
             y = AddSectionTitle(leftPanel, "ЦЕНТР ВНУТРИ (отверстие / паз)", y + 3);
             y = AddButtonFull(leftPanel, "in_xy", y);
             y = AddButtonPair(leftPanel, "in_x", "in_y", y);
+            y = AddButtonPair(leftPanel, "meas_x", "meas_y", y);
 
             y = AddSectionTitle(leftPanel, "ЦЕНТР СНАРУЖИ (заготовка / выступ)", y + 3);
             y = AddButtonFull(leftPanel, "out_xy", y);
@@ -1420,76 +1421,108 @@ namespace NcStudioProbeGen
             });
         }
 
+        public static double ComputeCalibratedBallD(double currentBallD, double ringRealD, double measuredX, double measuredY)
+        {
+            bool hasX = measuredX > 0.05;
+            bool hasY = measuredY > 0.05;
+            double avgMeas = (hasX && hasY) ? ((measuredX + measuredY) * 0.5) : (hasY ? measuredY : measuredX);
+            return currentBallD + (ringRealD - avgMeas);
+        }
+
         private void BtnCalib_Click(object sender, EventArgs e)
         {
+            double origBallD = ParseD(tbBall, 2.0);
             using (Form dlg = new Form())
+            using (Font dlgFont = new Font("Segoe UI", 9F))
+            using (Font btnSmallFont = new Font("Segoe UI", 8F))
+            using (Font resFont = new Font("Segoe UI", 8.8F, FontStyle.Bold))
             {
-            dlg.Text = "Калибровка эффективного диаметра шарика";
-            dlg.Size = new Size(410, 285);
+            dlg.Text = "Калибровка эффективного диаметра шарика (XY)";
+            dlg.Size = new Size(425, 338);
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
             dlg.StartPosition = FormStartPosition.CenterParent;
             dlg.BackColor = Color.FromArgb(34, 39, 49);
             dlg.ForeColor = Color.FromArgb(230, 234, 240);
-            dlg.Font = new Font("Segoe UI", 9F);
+            dlg.Font = dlgFont;
 
             Label info = new Label();
-            info.Text = "1) Замерьте эталонное отверстие/подшипник режимом\r\n«Замер диаметра / паза X» с текущим D.\r\n2) Введите реальный размер и показание станка:";
+            info.Text = "1) Замерьте эталонное кольцо режимами «Замер X» и «Замер Y».\r\n2) Введите реальный Ø кольца и показания станка по X / Y:";
             info.Location = new Point(14, 12);
-            info.Size = new Size(375, 52);
+            info.Size = new Size(392, 40);
             info.ForeColor = Color.FromArgb(195, 215, 245);
 
-            Label l1 = MakeLabel("Эталонный диаметр отверстия (мм):", 14, 72, 225);
-            TextBox tReal = MakeTextBox("20.000", 248, 70, 134);
+            Label l1 = MakeLabel("Эталонный Ø кольца (мм):", 14, 62, 225);
+            TextBox tReal = MakeTextBox("20.000", 248, 60, 150);
 
-            Label l2 = MakeLabel("Что показал станок в NcStudio (мм):", 14, 104, 225);
-            TextBox tMeas = MakeTextBox("20.000", 248, 102, 134);
+            Label l2 = MakeLabel("Замер станка по X (мм):", 14, 94, 225);
+            TextBox tMeasX = MakeTextBox("20.000", 248, 92, 150);
 
-            Button bTakeX = new Button();
-            bTakeX.Text = "Взять |X| из NcStudio";
-            bTakeX.Location = new Point(248, 130);
-            bTakeX.Size = new Size(134, 24);
-            bTakeX.BackColor = Color.FromArgb(46, 74, 114);
-            bTakeX.ForeColor = Color.White;
-            bTakeX.FlatStyle = FlatStyle.Flat;
-            bTakeX.Font = new Font("Segoe UI", 8F);
-            bTakeX.Click += delegate {
+            Label l3 = MakeLabel("Замер станка по Y (мм, 0=пропуск):", 14, 126, 225);
+            TextBox tMeasY = MakeTextBox("0.000", 248, 124, 150);
+
+            Button bTakeXY = new Button();
+            bTakeXY.Text = "Взять |X| и |Y| из NcStudio";
+            bTakeXY.Location = new Point(14, 156);
+            bTakeXY.Size = new Size(190, 25);
+            bTakeXY.BackColor = Color.FromArgb(46, 74, 114);
+            bTakeXY.ForeColor = Color.White;
+            bTakeXY.FlatStyle = FlatStyle.Flat;
+            bTakeXY.Font = btnSmallFont;
+            bTakeXY.Click += delegate {
                 double wx, wy, wz;
                 if (TryReadWorkCoords(out wx, out wy, out wz))
-                    tMeas.Text = Math.Abs(wx).ToString("0.000", CultureInfo.InvariantCulture);
+                {
+                    tMeasX.Text = Math.Abs(wx).ToString("0.000", CultureInfo.InvariantCulture);
+                    if (Math.Abs(wy) > 0.05)
+                        tMeasY.Text = Math.Abs(wy).ToString("0.000", CultureInfo.InvariantCulture);
+                }
                 else
                     MessageBox.Show("NcStudio не найдена или координаты недоступны.", "DRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
 
+            Button bGenCycle = new Button();
+            bGenCycle.Text = "Сгенерировать цикл meas_x";
+            bGenCycle.Location = new Point(214, 156);
+            bGenCycle.Size = new Size(184, 25);
+            bGenCycle.BackColor = Color.FromArgb(62, 78, 108);
+            bGenCycle.ForeColor = Color.White;
+            bGenCycle.FlatStyle = FlatStyle.Flat;
+            bGenCycle.Font = btnSmallFont;
+            bGenCycle.Click += delegate {
+                SelectMode("meas_x");
+                dlg.Close();
+            };
+
             Label lRes = new Label();
-            lRes.Location = new Point(14, 162);
-            lRes.Size = new Size(370, 24);
+            lRes.Location = new Point(14, 192);
+            lRes.Size = new Size(388, 36);
             lRes.ForeColor = Color.FromArgb(126, 231, 135);
-            lRes.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            lRes.Font = resFont;
 
             Button bApply = new Button();
-            bApply.Text = "Рассчитать и применить";
-            bApply.Location = new Point(14, 196);
-            bApply.Size = new Size(220, 32);
+            bApply.Text = "Рассчитать и применить Ø";
+            bApply.Location = new Point(14, 240);
+            bApply.Size = new Size(235, 32);
             bApply.BackColor = Color.FromArgb(35, 134, 54);
             bApply.ForeColor = Color.White;
             bApply.FlatStyle = FlatStyle.Flat;
 
             Button bClose = new Button();
             bClose.Text = "Закрыть";
-            bClose.Location = new Point(248, 196);
-            bClose.Size = new Size(134, 32);
+            bClose.Location = new Point(260, 240);
+            bClose.Size = new Size(138, 32);
             bClose.BackColor = Color.FromArgb(55, 63, 80);
             bClose.ForeColor = Color.White;
             bClose.FlatStyle = FlatStyle.Flat;
             bClose.Click += delegate { dlg.Close(); };
 
             bApply.Click += delegate {
-                double dOld = ParseD(tbBall, 2.0);
                 double dReal = ParseD(tReal, 20.0);
-                double dMeas = ParseD(tMeas, 20.0);
-                double dEff = dOld + dReal - dMeas;
+                double dMeasX = ParseD(tMeasX, 20.0);
+                double dMeasY = ParseD(tMeasY, 0.0);
+                double dEff = ComputeCalibratedBallD(origBallD, dReal, dMeasX, dMeasY);
                 if (dEff <= 0.1 || dEff > 20.0)
                 {
                     MessageBox.Show("Получилось странное значение D = " + Fmt(dEff) + " мм. Проверьте введенные числа.", "Калибровка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1497,10 +1530,11 @@ namespace NcStudioProbeGen
                 }
                 tbBall.Text = dEff.ToString("0.000", CultureInfo.InvariantCulture);
                 SaveSettings();
-                lRes.Text = "Новый эффективный D = " + tbBall.Text + " мм (поправка " + (dReal - dMeas).ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) + ")";
+                string diffText = (dEff - origBallD).ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture);
+                lRes.Text = "Новый эффективный D = " + tbBall.Text + " мм\r\n(поправка " + diffText + " мм)";
             };
 
-            dlg.Controls.AddRange(new Control[] { info, l1, tReal, l2, tMeas, bTakeX, lRes, bApply, bClose });
+            dlg.Controls.AddRange(new Control[] { info, l1, tReal, l2, tMeasX, l3, tMeasY, bTakeXY, bGenCycle, lRes, bApply, bClose });
             dlg.ShowDialog(this);
             }
         }
@@ -2100,6 +2134,13 @@ namespace NcStudioProbeGen
         // === DLL BRIDGE & NAMED PIPE ===
         private string SendPipeCmd(string cmd)
         {
+            if (cmd == null) return null;
+            bool isIdempotent = (cmd == "STATE" || cmd == "PING" || cmd == "ALARM" || cmd == "STOP" || cmd == "SIMOFF" || cmd.StartsWith("FEEDOVR "));
+            Encoding reqEnc = cmd.StartsWith("LOAD ") ? Encoding.UTF8 : Encoding.ASCII;
+            byte[] outBytes = reqEnc.GetBytes(cmd + "\n");
+            if (outBytes.Length > 524200)
+                return "ERR PAYLOAD_TOO_LARGE";
+
             lock (pipeLock)
             {
                 for (int attempt = 0; attempt < 6; attempt++)
@@ -2120,8 +2161,6 @@ namespace NcStudioProbeGen
                         }
                         try
                         {
-                            Encoding reqEnc = cmd.StartsWith("LOAD ") ? Encoding.UTF8 : Encoding.ASCII;
-                            byte[] outBytes = reqEnc.GetBytes(cmd + "\n");
                             uint written = 0;
                             if (!WriteFile(h, outBytes, (uint)outBytes.Length, out written, IntPtr.Zero) || written != (uint)outBytes.Length)
                             {
@@ -2133,6 +2172,9 @@ namespace NcStudioProbeGen
                             uint bytesRead = 0;
                             if (!ReadFile(h, inBuf, (uint)inBuf.Length, out bytesRead, IntPtr.Zero) || bytesRead == 0)
                             {
+                                // Critical safety: never blindly retry non-idempotent commands (RUN/LOAD/SETWORK/PAUSE/RESUME/SIMPULSE)
+                                // after WriteFile succeeded — the CNC core may have already executed them.
+                                if (!isIdempotent) return null;
                                 Thread.Sleep(35);
                                 continue;
                             }
@@ -2279,13 +2321,13 @@ namespace NcStudioProbeGen
                 else if (k == "SIMU") simu = (v == "1");
                 else if (k == "SIMVER") simVer = (v == "1");
                 else if (k == "WCS") int.TryParse(v, out wcs);
-                else if (k == "WX") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out wx);
-                else if (k == "WY") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out wy);
-                else if (k == "WZ") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out wz);
-                else if (k == "MX") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out mx);
-                else if (k == "MY") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out my);
-                else if (k == "MZ") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out mz);
-                else if (k == "FEED") double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out feed);
+                else if (k == "WX") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) wx = pv; }
+                else if (k == "WY") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) wy = pv; }
+                else if (k == "WZ") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) wz = pv; }
+                else if (k == "MX") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) mx = pv; }
+                else if (k == "MY") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) my = pv; }
+                else if (k == "MZ") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) mz = pv; }
+                else if (k == "FEED") { double pv; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out pv) && !double.IsNaN(pv) && !double.IsInfinity(pv)) feed = pv; }
                 else if (k == "INRAW") ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out inRaw);
                 else if (k == "POL") ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out pol);
                 else if (k == "OUT") ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out outMask);
@@ -2388,7 +2430,8 @@ namespace NcStudioProbeGen
                         }
                         if (runModeSnap == "align_yp" || runModeSnap == "align_xp")
                         {
-                            double stepL = Math.Max(1.0, ParseD(tbAlignStep, 100.0));
+                            double rawStep = ParseD(tbAlignStep, 100.0);
+                            double stepL = (Math.Abs(rawStep) < 1.0) ? (rawStep < 0.0 ? -1.0 : 1.0) : rawStep;
                             double skewVal = (runModeSnap == "align_yp") ? rWy : rWx;
                             double angleDeg = (runModeSnap == "align_yp")
                                 ? MillForm.ComputeEdgeAngleDeg(0, 0, 0, stepL, skewVal)
@@ -4344,13 +4387,18 @@ namespace NcStudioProbeGen
         public double Z;
         public int FeatureId;
         public string DirTag;
+        public double CompBallR;
         public ScanPoint(string label, double x, double y, double z)
         {
-            Label = label; X = x; Y = y; Z = z; FeatureId = 1; DirTag = "MAN";
+            Label = label; X = x; Y = y; Z = z; FeatureId = 1; DirTag = "MAN"; CompBallR = 0.0;
         }
         public ScanPoint(string label, double x, double y, double z, int featureId, string dirTag)
         {
-            Label = label; X = x; Y = y; Z = z; FeatureId = featureId; DirTag = dirTag ?? "MAN";
+            Label = label; X = x; Y = y; Z = z; FeatureId = featureId; DirTag = dirTag ?? "MAN"; CompBallR = 0.0;
+        }
+        public ScanPoint(string label, double x, double y, double z, int featureId, string dirTag, double compBallR)
+        {
+            Label = label; X = x; Y = y; Z = z; FeatureId = featureId; DirTag = dirTag ?? "MAN"; CompBallR = compBallR;
         }
     }
 
@@ -4381,6 +4429,8 @@ namespace NcStudioProbeGen
         public double Diameter, WidthX, WidthY, MaxErr;
         public double MinX, MaxX, MinY, MaxY;
         public double AngleDeg = 0.0;
+        public double PlaneTiltXDeg = 0.0;
+        public double PlaneTiltYDeg = 0.0;
         public List<PointF> Corners = new List<PointF>();
         public int PointCount;
         public string SourceTag = "КИМ";
@@ -4399,6 +4449,8 @@ namespace NcStudioProbeGen
             f.WidthX = WidthX; f.WidthY = WidthY; f.MaxErr = MaxErr;
             f.MinX = MinX; f.MaxX = MaxX; f.MinY = MinY; f.MaxY = MaxY;
             f.AngleDeg = AngleDeg;
+            f.PlaneTiltXDeg = PlaneTiltXDeg;
+            f.PlaneTiltYDeg = PlaneTiltYDeg;
             for (int i = 0; i < Corners.Count; i++) f.Corners.Add(Corners[i]);
             f.PointCount = PointCount;
             f.SourceTag = SourceTag;
@@ -4406,7 +4458,7 @@ namespace NcStudioProbeGen
             return f;
         }
 
-        private static bool FitCircle2D(List<ScanPoint> pts, out double cx, out double cy, out double diam, out double maxErr)
+        public static bool FitCircle2D(List<ScanPoint> pts, out double cx, out double cy, out double diam, out double maxErr)
         {
             cx = 0; cy = 0; diam = 0; maxErr = 0;
             if (pts == null || pts.Count < 2) return false;
@@ -4421,13 +4473,91 @@ namespace NcStudioProbeGen
                 return (diam > 0.05);
             }
 
-            // Kasa least-squares circle fit shifted by centroid
+            // Taubin algebraic circle fit (unbiased on small arcs) shifted by centroid
+            int n = pts.Count;
             double mx = 0, my = 0;
-            for (int i = 0; i < pts.Count; i++) { mx += pts[i].X; my += pts[i].Y; }
-            mx /= pts.Count; my /= pts.Count;
+            for (int i = 0; i < n; i++) { mx += pts[i].X; my += pts[i].Y; }
+            mx /= n; my /= n;
 
+            double Mxx = 0, Myy = 0, Mxy = 0, Mxz = 0, Myz = 0, Mzz = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double u = pts[i].X - mx;
+                double v = pts[i].Y - my;
+                double z = u * u + v * v;
+                Mxy += u * v;
+                Mxx += u * u;
+                Myy += v * v;
+                Mxz += u * z;
+                Myz += v * z;
+                Mzz += z * z;
+            }
+            Mxx /= n; Myy /= n; Mxy /= n; Mxz /= n; Myz /= n; Mzz /= n;
+            double Mz = Mxx + Myy;
+            double Cov_xy = Mxx * Myy - Mxy * Mxy;
+            if (Math.Abs(Cov_xy) > 1e-12)
+            {
+                double A3 = 4.0 * Mz;
+                double A2 = -3.0 * Mz * Mz - Mzz;
+                double A1 = Mzz * Mz + 4.0 * Cov_xy * Mz - Mxz * Mxz - Myz * Myz - Mz * Mz * Mz;
+                double A0 = Mxz * Mxz * Myy + Myz * Myz * Mxx - Mzz * Cov_xy - 2.0 * Mxz * Myz * Mxy + Mz * Mz * Cov_xy;
+                double A22 = A2 + A2;
+                double A33 = A3 + A3 + A3;
+
+                double xnew = 0.0;
+                double ynew = 1e+20;
+                bool converged = false;
+                for (int iter = 0; iter < 20; iter++)
+                {
+                    double yold = ynew;
+                    ynew = A0 + xnew * (A1 + xnew * (A2 + xnew * A3));
+                    if (Math.Abs(ynew) > Math.Abs(yold))
+                    {
+                        xnew = 0.0;
+                        break;
+                    }
+                    double Dy = A1 + xnew * (A22 + xnew * A33);
+                    if (Math.Abs(Dy) < 1e-15) break;
+                    double xold = xnew;
+                    xnew = xold - ynew / Dy;
+                    if (Math.Abs((xnew - xold) / (Math.Abs(xnew) + 1e-12)) < 1e-12)
+                    {
+                        converged = true;
+                        break;
+                    }
+                    if (xnew < 0.0) xnew = 0.0;
+                }
+                double det = xnew * xnew - xnew * Mz + Cov_xy;
+                if (converged && Math.Abs(det) > 1e-12)
+                {
+                    double uc = (Mxz * (Myy - xnew) - Myz * Mxy) / (2.0 * det);
+                    double vc = (Myz * (Mxx - xnew) - Mxz * Mxy) / (2.0 * det);
+                    double r2 = uc * uc + vc * vc + Mz;
+                    if (r2 > 0 && !double.IsNaN(r2) && !double.IsInfinity(r2))
+                    {
+                        double r = Math.Sqrt(r2);
+                        double candCx = mx + uc;
+                        double candCy = my + vc;
+                        double candDiam = 2.0 * r;
+                        if (!double.IsNaN(candDiam) && !double.IsInfinity(candDiam) && candDiam > 0.05 && candDiam < 50000.0)
+                        {
+                            double maxE = 0;
+                            for (int i = 0; i < n; i++)
+                            {
+                                double ri = Math.Sqrt((pts[i].X - candCx) * (pts[i].X - candCx) + (pts[i].Y - candCy) * (pts[i].Y - candCy));
+                                double err = Math.Abs(ri - r);
+                                if (err > maxE) maxE = err;
+                            }
+                            cx = candCx; cy = candCy; diam = candDiam; maxErr = maxE;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Fallback: Kasa least-squares circle fit
             double Suu = 0, Svv = 0, Suv = 0, Suuu = 0, Svvv = 0, Suvv = 0, Svuu = 0;
-            for (int i = 0; i < pts.Count; i++)
+            for (int i = 0; i < n; i++)
             {
                 double u = pts[i].X - mx;
                 double v = pts[i].Y - my;
@@ -4435,14 +4565,14 @@ namespace NcStudioProbeGen
                 Suuu += u * u * u; Svvv += v * v * v;
                 Suvv += u * v * v; Svuu += v * u * u;
             }
-            double det = Suu * Svv - Suv * Suv;
-            if (Math.Abs(det) > 1e-6)
+            double kDet = Suu * Svv - Suv * Suv;
+            if (Math.Abs(kDet) > 1e-6)
             {
                 double b1 = 0.5 * (Suuu + Suvv);
                 double b2 = 0.5 * (Svvv + Svuu);
-                double uc = (b1 * Svv - b2 * Suv) / det;
-                double vc = (b2 * Suu - b1 * Suv) / det;
-                double r2 = uc * uc + vc * vc + (Suu + Svv) / pts.Count;
+                double uc = (b1 * Svv - b2 * Suv) / kDet;
+                double vc = (b2 * Suu - b1 * Suv) / kDet;
+                double r2 = uc * uc + vc * vc + (Suu + Svv) / n;
                 if (r2 > 0 && !double.IsNaN(r2) && !double.IsInfinity(r2))
                 {
                     double r = Math.Sqrt(r2);
@@ -4452,7 +4582,7 @@ namespace NcStudioProbeGen
                     if (!double.IsNaN(candDiam) && !double.IsInfinity(candDiam) && candDiam > 0.05 && candDiam < 50000.0)
                     {
                         double maxE = 0;
-                        for (int i = 0; i < pts.Count; i++)
+                        for (int i = 0; i < n; i++)
                         {
                             double ri = Math.Sqrt((pts[i].X - candCx) * (pts[i].X - candCx) + (pts[i].Y - candCy) * (pts[i].Y - candCy));
                             double err = Math.Abs(ri - r);
@@ -4488,6 +4618,82 @@ namespace NcStudioProbeGen
             return false;
         }
 
+        private static bool FitCircleWithRadialComp(List<ScanPoint> pts, bool isInternal, out double cx, out double cy, out double diam, out double maxErr)
+        {
+            cx = 0; cy = 0; diam = 0; maxErr = 0;
+            if (pts == null || pts.Count < 2) return false;
+            double compRSum = 0.0;
+            int compCount = 0;
+            List<ScanPoint> ballPts = new List<ScanPoint>(pts.Count);
+            for (int i = 0; i < pts.Count; i++)
+            {
+                ScanPoint p = pts[i];
+                double r = p.CompBallR;
+                if (r > 1e-6 && (p.DirTag == "X+" || p.DirTag == "X-" || p.DirTag == "Y+" || p.DirTag == "Y-"))
+                {
+                    double bx = p.X, by = p.Y;
+                    if (p.DirTag == "X+") bx -= r;
+                    else if (p.DirTag == "X-") bx += r;
+                    else if (p.DirTag == "Y+") by -= r;
+                    else if (p.DirTag == "Y-") by += r;
+                    ballPts.Add(new ScanPoint(p.Label, bx, by, p.Z, p.FeatureId, p.DirTag, 0.0));
+                    compRSum += r;
+                    compCount++;
+                }
+                else
+                {
+                    ballPts.Add(p);
+                }
+            }
+            if (compCount == pts.Count && compCount > 0)
+            {
+                double avgR = compRSum / compCount;
+                double bcx, bcy, bdiam, berr;
+                if (!FitCircle2D(ballPts, out bcx, out bcy, out bdiam, out berr)) return false;
+                double finalDiam = isInternal ? (bdiam + 2.0 * avgR) : (bdiam - 2.0 * avgR);
+                if (finalDiam <= 0.05) return false;
+                cx = bcx; cy = bcy; diam = finalDiam; maxErr = berr;
+                return true;
+            }
+            return FitCircle2D(pts, out cx, out cy, out diam, out maxErr);
+        }
+
+        private static bool FitPlaneLSQ(List<ScanPoint> pts, out double a, out double b, out double c, out double flatness)
+        {
+            a = 0; b = 0; c = 0; flatness = 0;
+            if (pts == null || pts.Count < 3) return false;
+            int n = pts.Count;
+            double mx = 0, my = 0, mz = 0;
+            for (int i = 0; i < n; i++) { mx += pts[i].X; my += pts[i].Y; mz += pts[i].Z; }
+            mx /= n; my /= n; mz /= n;
+
+            double Sxx = 0, Sxy = 0, Syy = 0, Sxz = 0, Syz = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double u = pts[i].X - mx;
+                double v = pts[i].Y - my;
+                double w = pts[i].Z - mz;
+                Sxx += u * u; Sxy += u * v; Syy += v * v;
+                Sxz += u * w; Syz += v * w;
+            }
+            double det = Sxx * Syy - Sxy * Sxy;
+            if (Math.Abs(det) < 1e-8) return false;
+            a = (Sxz * Syy - Syz * Sxy) / det;
+            b = (Sxx * Syz - Sxy * Sxz) / det;
+            c = mz - a * mx - b * my;
+
+            double rMin = double.MaxValue, rMax = double.MinValue;
+            double norm = Math.Sqrt(1.0 + a * a + b * b);
+            for (int i = 0; i < n; i++)
+            {
+                double resid = (pts[i].Z - (a * pts[i].X + b * pts[i].Y + c)) / norm;
+                if (resid < rMin) rMin = resid;
+                if (resid > rMax) rMax = resid;
+            }
+            flatness = rMax - rMin;
+            return true;
+        }
+
         public void Recalculate(List<ScanPoint> allPts)
         {
             List<ScanPoint> pts = new List<ScanPoint>();
@@ -4506,6 +4712,8 @@ namespace NcStudioProbeGen
             Diameter = 0; WidthX = 0; WidthY = 0; MaxErr = 0;
             MinX = 0; MaxX = 0; MinY = 0; MaxY = 0;
             AngleDeg = 0.0;
+            PlaneTiltXDeg = 0.0;
+            PlaneTiltYDeg = 0.0;
             Corners.Clear();
             if (pts.Count == 0) return;
 
@@ -4560,7 +4768,7 @@ namespace NcStudioProbeGen
                             if (curLayer.Count >= 2)
                             {
                                 double scx, scy, sd, se;
-                                if (FitCircle2D(curLayer, out scx, out scy, out sd, out se))
+                                if (FitCircleWithRadialComp(curLayer, IsInternal, out scx, out scy, out sd, out se))
                                     Slices.Add(new CircleSlice(scx, scy, layerMeanZ, sd, se, curLayer.Count));
                             }
                             curLayer.Clear();
@@ -4573,7 +4781,7 @@ namespace NcStudioProbeGen
                 {
                     double layerMeanZ = layerZSum / curLayer.Count;
                     double scx, scy, sd, se;
-                    if (FitCircle2D(curLayer, out scx, out scy, out sd, out se))
+                    if (FitCircleWithRadialComp(curLayer, IsInternal, out scx, out scy, out sd, out se))
                         Slices.Add(new CircleSlice(scx, scy, layerMeanZ, sd, se, curLayer.Count));
                 }
 
@@ -4581,7 +4789,7 @@ namespace NcStudioProbeGen
                 if (Slices.Count == 0)
                 {
                     double scx, scy, sd, se;
-                    if (FitCircle2D(xyPts, out scx, out scy, out sd, out se))
+                    if (FitCircleWithRadialComp(xyPts, IsInternal, out scx, out scy, out sd, out se))
                     {
                         double mz = 0;
                         for (int i = 0; i < xyPts.Count; i++) mz += xyPts[i].Z;
@@ -4592,11 +4800,21 @@ namespace NcStudioProbeGen
 
                 if (Slices.Count > 0)
                 {
-                    CircleSlice top = Slices[Slices.Count - 1];
-                    CenterX = top.CenterX;
-                    CenterY = top.CenterY;
-                    Diameter = top.Diameter;
-                    MaxErr = top.MaxErr;
+                    double sCx = 0, sCy = 0, sD = 0, maxE = 0;
+                    double minD = Slices[0].Diameter, maxD = Slices[0].Diameter;
+                    for (int i = 0; i < Slices.Count; i++)
+                    {
+                        sCx += Slices[i].CenterX;
+                        sCy += Slices[i].CenterY;
+                        sD += Slices[i].Diameter;
+                        if (Slices[i].MaxErr > maxE) maxE = Slices[i].MaxErr;
+                        if (Slices[i].Diameter < minD) minD = Slices[i].Diameter;
+                        if (Slices[i].Diameter > maxD) maxD = Slices[i].Diameter;
+                    }
+                    CenterX = sCx / Slices.Count;
+                    CenterY = sCy / Slices.Count;
+                    Diameter = sD / Slices.Count;
+                    MaxErr = Math.Max(maxE, (maxD - minD) * 0.5);
                     Valid = true;
                 }
             }
@@ -4771,7 +4989,19 @@ namespace NcStudioProbeGen
                 CenterX = sumX / pts.Count;
                 CenterY = sumY / pts.Count;
                 double avgZ = sumZ / pts.Count;
-                MaxErr = ZTop - ZBottom;
+                double pa, pb, pc, flat;
+                if (pts.Count >= 3 && FitPlaneLSQ(pts, out pa, out pb, out pc, out flat))
+                {
+                    MaxErr = flat;
+                    PlaneTiltXDeg = Math.Atan(pa) * 180.0 / Math.PI;
+                    PlaneTiltYDeg = Math.Atan(pb) * 180.0 / Math.PI;
+                }
+                else
+                {
+                    MaxErr = ZTop - ZBottom;
+                    PlaneTiltXDeg = 0.0;
+                    PlaneTiltYDeg = 0.0;
+                }
                 ZTop = avgZ;
                 Valid = true;
             }
@@ -4825,6 +5055,10 @@ namespace NcStudioProbeGen
             }
             if (Kind == 2)
             {
+                if (Math.Abs(PlaneTiltXDeg) > 0.01 || Math.Abs(PlaneTiltYDeg) > 0.01)
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "Z={0:0.000} (плоск.={1:0.000}, ∠X={2:+0.00;-0.00;0}°, ∠Y={3:+0.00;-0.00;0}°)",
+                        ZTop, MaxErr, PlaneTiltXDeg, PlaneTiltYDeg);
                 return string.Format(CultureInfo.InvariantCulture,
                     "Z={0:0.000} (dZ={1:0.000})", ZTop, MaxErr);
             }
@@ -5584,8 +5818,10 @@ namespace NcStudioProbeGen
 
         private double ParseVal(TextBox tb, double def)
         {
+            if (tb == null) return def;
             double v;
-            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v)
+                && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
             return def;
         }
@@ -6212,8 +6448,9 @@ namespace NcStudioProbeGen
                                 else if (ax == "Y") wy += dr * rBall;
                             }
                             string lbl = "A4-" + dTag;
+                            double compUsed = compR ? rBall : 0.0;
                             SafeBeginInvoke(delegate {
-                                points.Add(new ScanPoint(lbl, wx, wy, wz, fid, dTag));
+                                points.Add(new ScanPoint(lbl, wx, wy, wz, fid, dTag, compUsed));
                                 RefreshAllFeaturesAndUI();
                             });
                         }
@@ -6364,8 +6601,9 @@ namespace NcStudioProbeGen
                             if (axis == "X") px += dir * rBall;
                             else if (axis == "Y") py += dir * rBall;
 
+                            double compUsed = compR ? rBall : 0.0;
                             SafeBeginInvoke(delegate {
-                                points.Add(new ScanPoint(dirTag, px, py, pz, fid, dirTag));
+                                points.Add(new ScanPoint(dirTag, px, py, pz, fid, dirTag, compUsed));
                                 RefreshAllFeaturesAndUI();
                                 lblDelta.Text = string.Format(CultureInfo.InvariantCulture,
                                     "OK {0}: {1:0.00}, {2:0.00}, {3:0.00}", dirTag, px, py, pz);
@@ -7226,8 +7464,18 @@ namespace NcStudioProbeGen
                 }
                 else if (f.Kind == 1)
                 {
-                    double[] xs = new double[] { f.MinX, f.MaxX, f.MaxX, f.MinX };
-                    double[] ys = new double[] { f.MinY, f.MinY, f.MaxY, f.MaxY };
+                    double[] xs;
+                    double[] ys;
+                    if (f.Corners != null && f.Corners.Count == 4)
+                    {
+                        xs = new double[] { f.Corners[0].X, f.Corners[1].X, f.Corners[2].X, f.Corners[3].X };
+                        ys = new double[] { f.Corners[0].Y, f.Corners[1].Y, f.Corners[2].Y, f.Corners[3].Y };
+                    }
+                    else
+                    {
+                        xs = new double[] { f.MinX, f.MaxX, f.MaxX, f.MinX };
+                        ys = new double[] { f.MinY, f.MinY, f.MaxY, f.MaxY };
+                    }
                     for (int k = 0; k < 4; k++)
                     {
                         int kn = (k + 1) % 4;

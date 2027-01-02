@@ -202,6 +202,7 @@ namespace NcStudioProbeGen
                     ContourVertex prev = clean[clean.Count - 1];
                     double d = Math.Sqrt((v.X - prev.X) * (v.X - prev.X) + (v.Y - prev.Y) * (v.Y - prev.Y));
                     if (d >= eps) clean.Add(v.Clone());
+                    else prev.Bulge = v.Bulge;
                 }
             }
             if (Closed && clean.Count >= 3)
@@ -394,6 +395,16 @@ namespace NcStudioProbeGen
         public double TextHeight = 8.0;
         public double TextAngleDeg = 0.0;
         public bool TextMirrorX = false;
+
+        // v7.0.0 Roadmap fields
+        public int PocketStrategy = 0;       // 0=Concentric rings, 1=Adaptive / Trochoidal
+        public bool ContourPocketFill = false; // Area clearing for closed DXF Contour
+        public double ThreadPitch = 1.0;     // Thread pitch (mm) for HoleMode == 2
+        public bool ThreadRightHand = true;  // Right-hand (true) / Left-hand (false)
+        public bool ThreadInternal = true;   // Internal (true) / External (false)
+        public int DwellMs = 0;              // Dwell at bottom (G04 P<ms>) for Drill/Countersink
+        public bool VCarveEnabled = false;   // Variable-depth V-Carving
+        public double VCarveAngleDeg = 60.0; // V-bit included angle (deg)
 
         // KMM link
         public int SourceFeatureId = -1;
@@ -840,6 +851,14 @@ namespace NcStudioProbeGen
             c.TextHeight = TextHeight;
             c.TextAngleDeg = TextAngleDeg;
             c.TextMirrorX = TextMirrorX;
+            c.PocketStrategy = PocketStrategy;
+            c.ContourPocketFill = ContourPocketFill;
+            c.ThreadPitch = ThreadPitch;
+            c.ThreadRightHand = ThreadRightHand;
+            c.ThreadInternal = ThreadInternal;
+            c.DwellMs = DwellMs;
+            c.VCarveEnabled = VCarveEnabled;
+            c.VCarveAngleDeg = VCarveAngleDeg;
             c.SourceFeatureId = SourceFeatureId;
             return c;
         }
@@ -850,6 +869,7 @@ namespace NcStudioProbeGen
         public WorkpieceSpec Workpiece = new WorkpieceSpec();
         public List<CamOperation> Operations = new List<CamOperation>();
         public int ActiveSetupSide = -1; // -1 = Все стороны, 0 = Установ 1 (A), 1 = Установ 2 (B)
+        public bool EnableSurfaceAutoLevel = false;
         private int nextOpId = 1;
 
         public PartProject Clone()
@@ -857,6 +877,7 @@ namespace NcStudioProbeGen
             PartProject p = new PartProject();
             p.Workpiece = (Workpiece != null) ? Workpiece.Clone() : new WorkpieceSpec();
             p.ActiveSetupSide = ActiveSetupSide;
+            p.EnableSurfaceAutoLevel = EnableSurfaceAutoLevel;
             p.nextOpId = nextOpId;
             for (int i = 0; i < Operations.Count; i++)
             {
@@ -871,6 +892,7 @@ namespace NcStudioProbeGen
             if (src == null) return;
             Workpiece = (src.Workpiece != null) ? src.Workpiece.Clone() : new WorkpieceSpec();
             ActiveSetupSide = src.ActiveSetupSide;
+            EnableSurfaceAutoLevel = src.EnableSurfaceAutoLevel;
             Operations.Clear();
             int maxId = 0;
             if (src.Operations != null)
@@ -1036,9 +1058,14 @@ namespace NcStudioProbeGen
         {
             CamOperation src = FindOperationById(sourceOpId);
             if (src == null) return null;
+            if (src.Kind != CamOpKind.RectPocket && src.Kind != CamOpKind.Boss && src.Kind != CamOpKind.Slot && src.Kind != CamOpKind.Contour)
+                return null;
             CamOperation op = src.Clone();
             op.Id = 0;
             op.RestMachining = true;
+            op.PocketStrategy = 0;
+            op.ContourPocketFill = false;
+            op.VCarveEnabled = false;
             op.RestSourceOpId = sourceOpId;
             op.PrevToolD = src.ToolD;
             op.ToolD = Math.Max(0.5, newToolD);
@@ -1077,6 +1104,24 @@ namespace NcStudioProbeGen
                 if (mirrorX && !mirrorY) op.SlotAngleDeg = Math.Round(180.0 - op.SlotAngleDeg, 3);
                 else if (!mirrorX && mirrorY) op.SlotAngleDeg = Math.Round(-op.SlotAngleDeg, 3);
                 else if (mirrorX && mirrorY) op.SlotAngleDeg = Math.Round(op.SlotAngleDeg + 180.0, 3);
+            }
+            if (op.Kind == CamOpKind.HoleGrid && op.FeatureAnchor == 4)
+            {
+                if (mirrorX) op.StepX = -op.StepX;
+                if (mirrorY) op.StepY = -op.StepY;
+            }
+            if (op.Kind == CamOpKind.Chamfer45 && op.ChamferGeom == 4)
+            {
+                if (mirrorX)
+                {
+                    if (op.ChamferEdgeDir == 2) op.ChamferEdgeDir = 3;
+                    else if (op.ChamferEdgeDir == 3) op.ChamferEdgeDir = 2;
+                }
+                if (mirrorY)
+                {
+                    if (op.ChamferEdgeDir == 0) op.ChamferEdgeDir = 1;
+                    else if (op.ChamferEdgeDir == 1) op.ChamferEdgeDir = 0;
+                }
             }
             if (op.Kind == CamOpKind.HoleCircle)
             {
@@ -1680,8 +1725,11 @@ namespace NcStudioProbeGen
             double firstSafeRel = Math.Max(1.0, activeOps[0].SafeZ);
             double firstSafeZ = topClearRef + firstSafeRel;
             bool spindleRunning = false;
+            int currentRpm = 0;
             ToolCategory prevCat = activeOps[0].EffectiveToolCategory();
             double prevToolD = activeOps[0].ToolD;
+            int prevToolNum = activeOps[0].ToolNumber;
+            double prevTipD = activeOps[0].ChamferTipD;
             bool hasPrevTool = false;
 
             ctx.CurX = wp.BaseX;
@@ -1726,6 +1774,7 @@ namespace NcStudioProbeGen
                         ctx.Sb.AppendLine("G04 P2500");
                         ctx.EstMinutes += 2.5 / 60.0;
                         spindleRunning = true;
+                        currentRpm = rpm;
                     }
                     else
                     {
@@ -1736,10 +1785,14 @@ namespace NcStudioProbeGen
                     hasPrevTool = true;
                     prevCat = curCat;
                     prevToolD = curToolD;
+                    prevToolNum = op.ToolNumber;
+                    prevTipD = op.ChamferTipD;
                 }
                 else
                 {
-                    bool toolChanged = (curCat != prevCat) || (Math.Abs(curToolD - prevToolD) > 0.01);
+                    bool toolChanged = (curCat != prevCat) || (Math.Abs(curToolD - prevToolD) > 0.01) ||
+                                       (op.ToolNumber != prevToolNum) ||
+                                       (curCat == ToolCategory.ChamferMill90 && Math.Abs(op.ChamferTipD - prevTipD) > 0.01);
                     if (toolChanged)
                     {
                         res.ToolChanges++;
@@ -1750,6 +1803,7 @@ namespace NcStudioProbeGen
                             {
                                 ctx.Sb.AppendLine("M5");
                                 spindleRunning = false;
+                                currentRpm = 0;
                             }
                             string catStr = CamOperation.ToolCategoryLabel(curCat);
                             string dStr = FmtM(curToolD);
@@ -1762,6 +1816,7 @@ namespace NcStudioProbeGen
                                 ctx.Sb.AppendLine("G04 P2500");
                                 ctx.EstMinutes += 2.5 / 60.0;
                                 spindleRunning = true;
+                                currentRpm = rpm;
                             }
                             else
                             {
@@ -1770,35 +1825,41 @@ namespace NcStudioProbeGen
                             ctx.Sb.AppendLine("G00 Z" + FmtM(safeZ));
                             ctx.TrackZ = safeZ;
                         }
-                        else if (rpm > 0 && !spindleRunning)
+                        else if (rpm > 0 && (!spindleRunning || rpm != currentRpm))
                         {
                             ctx.Sb.AppendLine("M3 S" + rpm.ToString(CultureInfo.InvariantCulture));
-                            ctx.Sb.AppendLine("G04 P2500");
-                            ctx.EstMinutes += 2.5 / 60.0;
+                            ctx.Sb.AppendLine(spindleRunning ? "G04 P1500" : "G04 P2500");
+                            ctx.EstMinutes += (spindleRunning ? 1.5 : 2.5) / 60.0;
                             spindleRunning = true;
+                            currentRpm = rpm;
                         }
                         else if (rpm <= 0 && spindleRunning)
                         {
                             ctx.Sb.AppendLine("M5");
                             spindleRunning = false;
+                            currentRpm = 0;
                             AppendLineSafe(ctx.Sb, "' WARNING: S=0 [SPINDLE OFF]");
                         }
                         prevCat = curCat;
                         prevToolD = curToolD;
+                        prevToolNum = op.ToolNumber;
+                        prevTipD = op.ChamferTipD;
                     }
                     else
                     {
-                        if (rpm > 0 && !spindleRunning)
+                        if (rpm > 0 && (!spindleRunning || rpm != currentRpm))
                         {
                             ctx.Sb.AppendLine("M3 S" + rpm.ToString(CultureInfo.InvariantCulture));
-                            ctx.Sb.AppendLine("G04 P2500");
-                            ctx.EstMinutes += 2.5 / 60.0;
+                            ctx.Sb.AppendLine(spindleRunning ? "G04 P1500" : "G04 P2500");
+                            ctx.EstMinutes += (spindleRunning ? 1.5 : 2.5) / 60.0;
                             spindleRunning = true;
+                            currentRpm = rpm;
                         }
                         else if (rpm <= 0 && spindleRunning)
                         {
                             ctx.Sb.AppendLine("M5");
                             spindleRunning = false;
+                            currentRpm = 0;
                             AppendLineSafe(ctx.Sb, "' WARNING: S=0 [SPINDLE OFF]");
                         }
                     }
@@ -1849,7 +1910,10 @@ namespace NcStudioProbeGen
                     GenerateTextEngrave(ctx, op, wp.BaseX, wp.BaseY, opZTop, feedXY, feedZ, safeZ, appZ);
                 }
 
-                // Stamp OpId and accumulate distance & time for this operation using its feeds
+                if (oi < activeOps.Count - 1)
+                    EmitRapidZ(ctx, safeZ);
+
+                // Stamp OpId and accumulate distance & time for this operation using actual segment feeds
                 for (int si = localSegBefore; si < ctx.LocalPreviewSegs.Count; si++)
                     ctx.LocalPreviewSegs[si].OpId = origOp.Id;
                 for (int si = segBefore; si < ctx.PreviewSegs.Count; si++)
@@ -1864,13 +1928,23 @@ namespace NcStudioProbeGen
                     }
                     double dx = sg.X2 - sg.X1, dy = sg.Y2 - sg.Y1, dz = sg.Z2 - sg.Z1;
                     double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                    if (sg.Kind == 1) { ctx.CutLengthMm += len; ctx.EstMinutes += len / feedXY; }
-                    else if (sg.Kind == 3) { ctx.CutLengthMm += len; ctx.EstMinutes += len / feedEntry; }
-                    else if (sg.Kind == 0) { ctx.EstMinutes += len / 3000.0; }
+                    if (sg.Kind == 1)
+                    {
+                        double f = (sg.Feed > 1.0) ? sg.Feed : feedXY;
+                        ctx.CutLengthMm += len;
+                        ctx.EstMinutes += len / f;
+                    }
+                    else if (sg.Kind == 3)
+                    {
+                        double f = (sg.Feed > 1.0) ? sg.Feed : feedEntry;
+                        ctx.CutLengthMm += len;
+                        ctx.EstMinutes += len / f;
+                    }
+                    else if (sg.Kind == 0)
+                    {
+                        ctx.EstMinutes += len / 3000.0;
+                    }
                 }
-
-                if (oi < activeOps.Count - 1)
-                    EmitRapidZ(ctx, safeZ);
             }
 
             double lastSafeZ = topClearRef + Math.Max(1.0, activeOps[activeOps.Count - 1].SafeZ);
@@ -1879,6 +1953,10 @@ namespace NcStudioProbeGen
             ctx.Sb.AppendLine("M30");
 
             res.GCode = ctx.Sb.ToString();
+            if (proj != null && proj.EnableSurfaceAutoLevel && ctx.ScanPoints != null && ctx.ScanPoints.Count >= 3)
+            {
+                res.GCode = SurfaceAutoLeveler.ApplyZMapToGCode(res.GCode, ctx.ScanPoints, 5.0);
+            }
             res.PreviewSegs = ctx.PreviewSegs;
             res.LocalPreviewSegs = ctx.LocalPreviewSegs;
             res.ArcMismatchCount = ctx.ArcMismatchCount;
@@ -1957,14 +2035,14 @@ namespace NcStudioProbeGen
 
             if (buildToolChunks && activeOps.Count > 0)
             {
-                BuildToolPrograms(res, wp, activeOps, ctx.Features, ctx.ScanPoints);
+                BuildToolPrograms(res, wp, activeOps, ctx.Features, ctx.ScanPoints, (proj != null && proj.EnableSurfaceAutoLevel));
             }
             return res;
         }
 
         private static void BuildToolPrograms(
             CamGenResult parentRes, WorkpieceSpec wp, List<CamOperation> activeOps,
-            List<MeasuredFeature> features, List<ScanPoint> points)
+            List<MeasuredFeature> features, List<ScanPoint> points, bool enableAutoLevel)
         {
             bool hasSideA = false, hasSideB = false;
             for (int i = 0; i < activeOps.Count; i++)
@@ -2009,6 +2087,7 @@ namespace NcStudioProbeGen
 
                 PartProject chunkProj = new PartProject();
                 chunkProj.Workpiece = wp.Clone();
+                chunkProj.EnableSurfaceAutoLevel = enableAutoLevel;
                 List<string> opTitles = new List<string>();
                 for (int oi = 0; oi < g.Count; oi++)
                 {
@@ -2200,11 +2279,16 @@ namespace NcStudioProbeGen
         // === LOW-LEVEL MOTION & ARC PRIMITIVES ===
         private static void AddPreviewSeg(GenContext ctx, double x1, double y1, double z1, double x2, double y2, double z2, int kind)
         {
-            ctx.LocalPreviewSegs.Add(new ToolpathSeg(x1, y1, z1, x2, y2, z2, kind));
+            AddPreviewSeg(ctx, x1, y1, z1, x2, y2, z2, kind, 0.0);
+        }
+
+        private static void AddPreviewSeg(GenContext ctx, double x1, double y1, double z1, double x2, double y2, double z2, int kind, double feed)
+        {
+            ctx.LocalPreviewSegs.Add(new ToolpathSeg(x1, y1, z1, x2, y2, z2, kind, feed));
             double rx1, ry1, rx2, ry2;
             RotateXY(ctx, x1, y1, out rx1, out ry1);
             RotateXY(ctx, x2, y2, out rx2, out ry2);
-            ctx.PreviewSegs.Add(new ToolpathSeg(rx1, ry1, z1, rx2, ry2, z2, kind));
+            ctx.PreviewSegs.Add(new ToolpathSeg(rx1, ry1, z1, rx2, ry2, z2, kind, feed));
         }
 
         private static void EmitRapidXY(GenContext ctx, double tx, double ty)
@@ -2212,7 +2296,7 @@ namespace NcStudioProbeGen
             double rtx, rty;
             RotateXY(ctx, tx, ty, out rtx, out rty);
             ctx.Sb.AppendLine("G00 X" + FmtM(rtx) + " Y" + FmtM(rty));
-            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, ctx.TrackZ, 0);
+            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, ctx.TrackZ, 0, 3000.0);
             ctx.CurX = tx; ctx.CurY = ty;
         }
 
@@ -2221,7 +2305,7 @@ namespace NcStudioProbeGen
             double rtx, rty;
             RotateXY(ctx, tx, ty, out rtx, out rty);
             ctx.Sb.AppendLine("G01 X" + FmtM(rtx) + " Y" + FmtM(rty) + " F" + FmtM(feed));
-            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, ctx.TrackZ, visKind);
+            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, ctx.TrackZ, visKind, feed);
             ctx.CurX = tx; ctx.CurY = ty;
         }
 
@@ -2230,21 +2314,21 @@ namespace NcStudioProbeGen
             double rtx, rty;
             RotateXY(ctx, tx, ty, out rtx, out rty);
             ctx.Sb.AppendLine("G01 X" + FmtM(rtx) + " Y" + FmtM(rty) + " Z" + FmtM(tz) + " F" + FmtM(feed));
-            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, tz, visKind);
+            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, tx, ty, tz, visKind, feed);
             ctx.CurX = tx; ctx.CurY = ty; ctx.TrackZ = tz;
         }
 
         private static void EmitRapidZ(GenContext ctx, double tz)
         {
             ctx.Sb.AppendLine("G00 Z" + FmtM(tz));
-            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, ctx.CurX, ctx.CurY, tz, 0);
+            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, ctx.CurX, ctx.CurY, tz, 0, 3000.0);
             ctx.TrackZ = tz;
         }
 
         private static void EmitCutZ(GenContext ctx, double tz, double feed, int visKind)
         {
             ctx.Sb.AppendLine("G01 Z" + FmtM(tz) + " F" + FmtM(feed));
-            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, ctx.CurX, ctx.CurY, tz, visKind);
+            AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, ctx.CurX, ctx.CurY, tz, visKind, feed);
             ctx.TrackZ = tz;
         }
 
@@ -2332,7 +2416,7 @@ namespace NcStudioProbeGen
                     double nx = arcCx + r * Math.Cos(a);
                     double ny = arcCy + r * Math.Sin(a);
                     double nz = isFlat ? zStart : (zStart + (zEnd - zStart) * t);
-                    AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, nx, ny, nz, visKind);
+                    AddPreviewSeg(ctx, ctx.CurX, ctx.CurY, ctx.TrackZ, nx, ny, nz, visKind, feed);
                     ctx.CurX = nx; ctx.CurY = ny; ctx.TrackZ = nz;
                 }
                 return;
@@ -2419,19 +2503,52 @@ namespace NcStudioProbeGen
 
                 double dx1 = curr.X - prev.X, dy1 = curr.Y - prev.Y;
                 double L1 = Math.Max(1e-6, Math.Sqrt(dx1 * dx1 + dy1 * dy1));
-                double n1x = (dy1 / L1) * s, n1y = (-dx1 / L1) * s;
+                double t1x = dx1 / L1, t1y = dy1 / L1;
+                double n1x = t1y * s, n1y = -t1x * s;
 
                 double dx2 = next.X - curr.X, dy2 = next.Y - curr.Y;
                 double L2 = Math.Max(1e-6, Math.Sqrt(dx2 * dx2 + dy2 * dy2));
-                double n2x = (dy2 / L2) * s, n2y = (-dx2 / L2) * s;
+                double t2x = dx2 / L2, t2y = dy2 / L2;
+                double n2x = t2y * s, n2y = -t2x * s;
 
                 double bx = n1x + n2x, by = n1y + n2y;
                 double bLen = Math.Sqrt(bx * bx + by * by);
                 double denom = 1.0 + (n1x * n2x + n1y * n2y);
+                double cross = t1x * t2y - t1y * t2x;
+                bool isConvexOuter = (cross * s > 1e-6);
+
+                // Round join arc on sharp convex outer corners (prevents clipping the part tip!)
+                if (isConvexOuter && denom < 0.25 && bLen > 1e-6)
+                {
+                    double a1 = Math.Atan2(n1y, n1x);
+                    double a2 = Math.Atan2(n2y, n2x);
+                    double sweep = a2 - a1;
+                    while (sweep > Math.PI) sweep -= 2.0 * Math.PI;
+                    while (sweep < -Math.PI) sweep += 2.0 * Math.PI;
+                    int arcSegs = Math.Max(3, Math.Min(10, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 9.0))));
+                    for (int ak = 0; ak <= arcSegs; ak++)
+                    {
+                        double aa = a1 + sweep * ((double)ak / arcSegs);
+                        res.Add(new PointF((float)(curr.X + Math.Cos(aa) * offset), (float)(curr.Y + Math.Sin(aa) * offset)));
+                    }
+                    continue;
+                }
+
                 double ox, oy;
                 if (bLen < 1e-6)
                 {
-                    // Exact 180-degree hairpin guard: safe fallback along normal n1
+                    // Exact 180-degree hairpin guard: round cap
+                    if (isConvexOuter)
+                    {
+                        double a1 = Math.Atan2(n1y, n1x);
+                        double aStep = (s > 0 ? Math.PI : -Math.PI) / 4.0;
+                        for (int ak = 0; ak <= 4; ak++)
+                        {
+                            double aa = a1 + aStep * ak;
+                            res.Add(new PointF((float)(curr.X + Math.Cos(aa) * offset), (float)(curr.Y + Math.Sin(aa) * offset)));
+                        }
+                        continue;
+                    }
                     ox = n1x * offset;
                     oy = n1y * offset;
                 }
@@ -2452,7 +2569,95 @@ namespace NcStudioProbeGen
                 }
                 res.Add(new PointF((float)(curr.X + ox), (float)(curr.Y + oy)));
             }
+
+            if (closed && res.Count >= 4)
+                RemoveSelfIntersectionLoops(res);
             return res;
+        }
+
+        private static bool TrySegIntersect2D(PointF a, PointF b, PointF c, PointF d, out PointF inter)
+        {
+            inter = PointF.Empty;
+            double rX = b.X - a.X, rY = b.Y - a.Y;
+            double sX = d.X - c.X, sY = d.Y - c.Y;
+            double denom = rX * sY - rY * sX;
+            if (Math.Abs(denom) < 1e-9) return false;
+            double qpX = c.X - a.X, qpY = c.Y - a.Y;
+            double t = (qpX * sY - qpY * sX) / denom;
+            double u = (qpX * rY - qpY * rX) / denom;
+            if (t > 1e-4 && t < 1.0 - 1e-4 && u > 1e-4 && u < 1.0 - 1e-4)
+            {
+                inter = new PointF((float)(a.X + t * rX), (float)(a.Y + t * rY));
+                return true;
+            }
+            return false;
+        }
+
+        private static double PolyPathLength(List<PointF> poly, int fromIdx, int toIdx)
+        {
+            int n = poly.Count;
+            double sum = 0.0;
+            int idx = fromIdx;
+            int guard = 0;
+            while (idx != toIdx && guard < n)
+            {
+                int next = (idx + 1) % n;
+                double dx = poly[next].X - poly[idx].X;
+                double dy = poly[next].Y - poly[idx].Y;
+                sum += Math.Sqrt(dx * dx + dy * dy);
+                idx = next;
+                guard++;
+            }
+            return sum;
+        }
+
+        private static void RemoveSelfIntersectionLoops(List<PointF> poly)
+        {
+            if (poly == null || poly.Count < 4) return;
+            for (int iter = 0; iter < 16; iter++)
+            {
+                int n = poly.Count;
+                if (n < 4) break;
+                bool fixedOne = false;
+                for (int i = 0; i < n && !fixedOne; i++)
+                {
+                    int i1 = (i + 1) % n;
+                    for (int j = i + 2; j < n; j++)
+                    {
+                        if (i == 0 && j == n - 1) continue;
+                        int j1 = (j + 1) % n;
+                        PointF ip;
+                        if (TrySegIntersect2D(poly[i], poly[i1], poly[j], poly[j1], out ip))
+                        {
+                            double lenInner = PolyPathLength(poly, i1, j);
+                            double lenOuter = PolyPathLength(poly, j1, i);
+                            List<PointF> next = new List<PointF>(n);
+                            if (lenInner <= lenOuter)
+                            {
+                                // Keep 0..i, ip, j1..n-1
+                                for (int k = 0; k <= i; k++) next.Add(poly[k]);
+                                next.Add(ip);
+                                if (j1 != 0)
+                                    for (int k = j1; k < n; k++) next.Add(poly[k]);
+                            }
+                            else
+                            {
+                                // Keep ip, i1..j
+                                next.Add(ip);
+                                for (int k = i1; k <= j; k++) next.Add(poly[k]);
+                            }
+                            if (next.Count >= 3)
+                            {
+                                poly.Clear();
+                                poly.AddRange(next);
+                                fixedOne = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!fixedOne) break;
+            }
         }
 
         private static void ExecuteClosedPolyWithStrategy(
@@ -2831,9 +3036,8 @@ namespace NcStudioProbeGen
                     "ВНИМАНИЕ! Нужен радиус {0:0.00} > Rфрезы {1:0.00}!\r\nУменьшите фаску C или Выход кончика Z!",
                     reqRadius, maxRadius);
             }
-            else
+            else if (!ctx.ChamferTooLarge)
             {
-                ctx.ChamferTooLarge = false;
                 ctx.ChamferCalcText = string.Format(CultureInfo.InvariantCulture,
                     "Фаска {0:0.00}x45° | Z реза={1:0.000} (от {2:0.00})\r\nСмещение XY={3:0.000} мм",
                     cSize, zCut, zTop, offset);
@@ -3091,14 +3295,32 @@ namespace NcStudioProbeGen
             else if (geom == 5)
             {
                 List<ScanPoint> raw = new List<ScanPoint>();
-                for (int i = 0; i < ctx.ScanPoints.Count; i++)
+                bool usedOpContour = false;
+                bool opContourClosed = op.ChamferScanClosed;
+                if (op.Contour != null && op.Contour.Vertices != null && op.Contour.Vertices.Count >= 2 &&
+                    (op.ParentOpId > 0 || op.SelectedContourFeatureId < 0))
                 {
-                    ScanPoint sp = ctx.ScanPoints[i];
-                    if (op.SelectedContourFeatureId < 0 || sp.FeatureId == op.SelectedContourFeatureId)
+                    List<PointF> disc = op.Contour.ToDiscretizedPoints(6.0);
+                    double cOffX, cOffY;
+                    op.GetEffectiveCenterOffset(ctx.Wp, out cOffX, out cOffY);
+                    double sx = wpBaseX + cOffX;
+                    double sy = wpBaseY + cOffY;
+                    for (int i = 0; i < disc.Count; i++)
+                        raw.Add(new ScanPoint("C" + i, sx + disc[i].X, sy + disc[i].Y, zTop, -1, "CONTOUR"));
+                    usedOpContour = (raw.Count >= 2);
+                    opContourClosed = op.Contour.Closed;
+                }
+                if (!usedOpContour)
+                {
+                    for (int i = 0; i < ctx.ScanPoints.Count; i++)
                     {
-                        double lx, ly;
-                        InverseRotateXY(ctx, sp.X, sp.Y, out lx, out ly);
-                        raw.Add(new ScanPoint(sp.Label, lx, ly, sp.Z, sp.FeatureId, sp.DirTag));
+                        ScanPoint sp = ctx.ScanPoints[i];
+                        if (op.SelectedContourFeatureId < 0 || sp.FeatureId == op.SelectedContourFeatureId)
+                        {
+                            double lx, ly;
+                            InverseRotateXY(ctx, sp.X, sp.Y, out lx, out ly);
+                            raw.Add(new ScanPoint(sp.Label, lx, ly, sp.Z, sp.FeatureId, sp.DirTag));
+                        }
                     }
                 }
                 List<ScanPoint> clean = new List<ScanPoint>();
@@ -3119,7 +3341,7 @@ namespace NcStudioProbeGen
                     return;
                 }
 
-                bool closed = op.ChamferScanClosed && (clean.Count >= 3);
+                bool closed = (usedOpContour ? opContourClosed : op.ChamferScanClosed) && (clean.Count >= 3);
                 for (int i = 1; i < clean.Count; i++)
                     AddPreviewSeg(ctx, clean[i - 1].X, clean[i - 1].Y, zTop, clean[i].X, clean[i].Y, zTop, 2);
                 if (closed)
@@ -3355,6 +3577,7 @@ namespace NcStudioProbeGen
                 if (lCc < 1e-4)
                 {
                     double sweepSign = climb ? 1.0 : -1.0;
+                    EmitRapidZ(ctx, safeZ);
                     EmitRapidXY(ctx, cx, cy);
                     EmitRapidZ(ctx, appZ);
                     EmitCutZ(ctx, zCut, feedZ, 3);
@@ -3364,6 +3587,7 @@ namespace NcStudioProbeGen
                 }
                 else
                 {
+                    EmitRapidZ(ctx, safeZ);
                     EmitRapidXY(ctx, p1x, p1y);
                     EmitRapidZ(ctx, appZ);
                     EmitCutZ(ctx, zCut, feedZ, 3);
@@ -3434,6 +3658,7 @@ namespace NcStudioProbeGen
                 {
                     double sweepSign = ccw ? 1.0 : -1.0;
                     double startX = cx + rPath + Math.Max(1.0, leadSize);
+                    EmitRapidZ(ctx, safeZ);
                     EmitRapidXY(ctx, startX, cy);
                     EmitRapidZ(ctx, appZ);
                     EmitCutZ(ctx, zCut, feedZ, 3);
@@ -3447,6 +3672,7 @@ namespace NcStudioProbeGen
                     double sy = ccw ? (p1y - ny * rPath) : (p1y + ny * rPath);
                     double leadOutX = ccw ? (p1x - nx * (rPath + leadSize)) : (p1x + nx * (rPath + leadSize));
                     double leadOutY = ccw ? (p1y - ny * (rPath + leadSize)) : (p1y + ny * (rPath + leadSize));
+                    EmitRapidZ(ctx, safeZ);
                     EmitRapidXY(ctx, leadOutX, leadOutY);
                     EmitRapidZ(ctx, appZ);
                     EmitCutZ(ctx, zCut, feedZ, 3);
@@ -3724,7 +3950,7 @@ namespace NcStudioProbeGen
                     (op.CountX > 1 && Math.Abs(op.StepX) < 0.01) ||
                     (op.CountY > 1 && Math.Abs(op.StepY) < 0.01))
                 {
-                    ctx.Sb.AppendLine("' ERROR: Invalid HoleGrid parameters (CountX/Y 1..200, Step >= 0.01)");
+                    ctx.Sb.AppendLine("' ERROR: Invalid HoleGrid parameters [CountX/Y 1..200, Step >= 0.01]");
                     ctx.StatusText = "Ошибка: некорректные параметры сетки отверстий!";
                     return;
                 }
@@ -3742,7 +3968,7 @@ namespace NcStudioProbeGen
             {
                 if (op.CircleCount < 1 || op.CircleCount > 360 || op.CircleDiameter <= 0.05)
                 {
-                    ctx.Sb.AppendLine("' ERROR: Invalid HoleCircle parameters (Count 1..360, CircleDiameter > 0.05)");
+                    ctx.Sb.AppendLine("' ERROR: Invalid HoleCircle parameters [Count 1..360, CircleDiameter > 0.05]");
                     ctx.StatusText = "Ошибка: некорректные параметры отверстий по кругу!";
                     return;
                 }
@@ -3767,7 +3993,7 @@ namespace NcStudioProbeGen
                 }
                 if (Math.Ceiling(depth / peckZ) > 5000)
                 {
-                    ctx.Sb.AppendLine("' ERROR: Peck pass count exceeds limit (5000)");
+                    ctx.Sb.AppendLine("' ERROR: Peck pass count exceeds limit [5000]");
                     ctx.StatusText = "Ошибка: слишком много проходов сверления Peck!";
                     return;
                 }
@@ -3790,7 +4016,18 @@ namespace NcStudioProbeGen
                     {
                         double nextD = Math.Min(depth, curD + peckZ);
                         double zTarget = zTop - nextD;
+                        if (curD > 1e-4)
+                        {
+                            double rapidClearZ = Math.Min(appZ, zTop - curD + 0.5);
+                            if (rapidClearZ < appZ - 1e-4)
+                                EmitRapidZ(ctx, rapidClearZ);
+                        }
                         EmitCutZ(ctx, zTarget, feedZ, 1);
+                        if (nextD >= depth - 1e-6 && op.DwellMs > 0)
+                        {
+                            ctx.Sb.AppendLine("G04 P" + op.DwellMs.ToString(CultureInfo.InvariantCulture));
+                            ctx.EstMinutes += (op.DwellMs / 1000.0) / 60.0;
+                        }
                         EmitRapidZ(ctx, appZ);
                         curD = nextD;
                     }
@@ -3798,6 +4035,91 @@ namespace NcStudioProbeGen
                 }
                 ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
                     "Сверление Peck: {0} отв., глубина {1:0.##} мм, шаг {2:0.##} мм", centers.Count, depth, peckZ);
+                return;
+            }
+
+            if (op.HoleMode == 2)
+            {
+                // Thread Milling (Helical bottom-up for RH internal / top-down for LH or external)
+                double pitch = Math.Max(0.2, op.ThreadPitch);
+                if (op.ThreadInternal && holeD <= toolD + 0.1)
+                {
+                    ctx.Sb.AppendLine("' ERROR: Internal thread mill requires HoleD > ToolD + 0.1");
+                    ctx.StatusText = "Ошибка: для внутренней резьбы Øотв должен быть больше Øрезьбофрезы!";
+                    return;
+                }
+                double rPathTm = op.ThreadInternal ? ((holeD - toolD) * 0.5) : ((holeD + toolD) * 0.5);
+                double tmTurns = depth / pitch;
+                if (tmTurns > 500.0)
+                {
+                    ctx.Sb.AppendLine("' ERROR: Thread pitch too small for depth [turns > 500]");
+                    ctx.StatusText = "Ошибка: слишком много витков резьбы!";
+                    return;
+                }
+                double tmSweepSign = op.ThreadRightHand ? 1.0 : -1.0;
+                double leadR = Math.Max(0.2, rPathTm * 0.5);
+                bool useG02Tm = op.UseG02G03;
+
+                ctx.Sb.AppendLine("' THREAD MILL N=" + centers.Count + " D=" + FmtM(holeD) + " PITCH=" + FmtM(pitch) +
+                    " DEPTH=" + FmtM(depth) + (op.ThreadRightHand ? " RH" : " LH") + (op.ThreadInternal ? " INT" : " EXT"));
+                for (int hi = 0; hi < centers.Count; hi++)
+                {
+                    double hx = centers[hi].X;
+                    double hy = centers[hi].Y;
+                    EmitPartCirclePreview(ctx, hx, hy, holeD * 0.5, 48, zTop);
+                    EmitRapidZ(ctx, safeZ);
+                    double zBottom = zTop - depth;
+                    double zStart = zBottom;
+                    double zEnd = zTop;
+                    int fullTurns = Math.Max(1, (int)Math.Ceiling(tmTurns - 1e-6));
+                    double totalSweep = tmSweepSign * 2.0 * Math.PI * tmTurns;
+                    double endA = totalSweep;
+
+                    if (op.ThreadInternal)
+                    {
+                        EmitRapidXY(ctx, hx, hy);
+                        EmitRapidZ(ctx, appZ);
+                        EmitCutZ(ctx, zStart, feedZ, 3);
+
+                        // Arc lead-in from center to (hx + rPathTm, hy), tangent to thread helix
+                        double leadCx = hx + rPathTm - leadR;
+                        EmitCutXY(ctx, hx + rPathTm - 2.0 * leadR, hy, feedEntry, 3);
+                        EmitArcSegments(ctx, leadCx, hy, leadR, Math.PI, tmSweepSign * Math.PI, zStart, zStart, feedEntry, 12, 3, useG02Tm);
+
+                        // Helical thread passes
+                        EmitArcSegments(ctx, hx, hy, rPathTm, 0.0, totalSweep, zStart, zEnd, feedXY, Math.Max(24, fullTurns * 24), 1, useG02Tm);
+
+                        // Arc lead-out back to center
+                        double loCx = hx + (rPathTm - leadR) * Math.Cos(endA);
+                        double loCy = hy + (rPathTm - leadR) * Math.Sin(endA);
+                        EmitArcSegments(ctx, loCx, loCy, leadR, endA, tmSweepSign * Math.PI, zEnd, zEnd, feedEntry, 12, 3, useG02Tm);
+                        EmitCutXY(ctx, hx, hy, feedEntry, 3);
+                    }
+                    else
+                    {
+                        // External thread: plunge and retract strictly outside the boss
+                        double extStartX = hx + rPathTm + 2.0 * leadR;
+                        EmitRapidXY(ctx, extStartX, hy);
+                        EmitRapidZ(ctx, appZ);
+                        EmitCutZ(ctx, zStart, feedZ, 3);
+
+                        // Tangent arc lead-in from outside to (hx + rPathTm, hy)
+                        double leadCx = hx + rPathTm + leadR;
+                        EmitArcSegments(ctx, leadCx, hy, leadR, 0.0, -tmSweepSign * Math.PI, zStart, zStart, feedEntry, 12, 3, useG02Tm);
+
+                        // Helical thread passes
+                        EmitArcSegments(ctx, hx, hy, rPathTm, 0.0, totalSweep, zStart, zEnd, feedXY, Math.Max(24, fullTurns * 24), 1, useG02Tm);
+
+                        // Tangent arc lead-out away from boss
+                        double loCx = hx + (rPathTm + leadR) * Math.Cos(endA);
+                        double loCy = hy + (rPathTm + leadR) * Math.Sin(endA);
+                        EmitArcSegments(ctx, loCx, loCy, leadR, endA + Math.PI, -tmSweepSign * Math.PI, zEnd, zEnd, feedEntry, 12, 3, useG02Tm);
+                    }
+                    EmitRapidZ(ctx, safeZ);
+                }
+                ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
+                    "Резьбофреза {0}: {1} отв., Ø{2:0.##}, шаг {3:0.##} мм",
+                    op.ThreadRightHand ? "RH" : "LH", centers.Count, holeD, pitch);
                 return;
             }
 
@@ -3826,7 +4148,7 @@ namespace NcStudioProbeGen
             int turns = Math.Max(1, (int)Math.Ceiling(depth / effPitch - 1e-6));
             if (turns > 5000)
             {
-                ctx.Sb.AppendLine("' ERROR: Helical turn count exceeds limit (5000)");
+                ctx.Sb.AppendLine("' ERROR: Helical turn count exceeds limit [5000]");
                 ctx.StatusText = "Ошибка: слишком много витков винтовой выборки!";
                 return;
             }
@@ -3968,21 +4290,11 @@ namespace NcStudioProbeGen
                 double rdz = depth / rzPasses;
                 ctx.Sb.AppendLine("' REST MACHINING POCKET " + FmtM(wx) + "x" + FmtM(wy) + " PREV_D=" + FmtM(op.PrevToolD) + " NEW_D=" + FmtM(toolD) + " R=" + FmtM(rCorner));
 
+                double restStepXY = Math.Max(0.2, toolD * (stepPct / 100.0));
+                int restRadPasses = Math.Max(1, (int)Math.Ceiling((rPrev - rTarget) / restStepXY - 1e-6));
                 double[] ex = new double[] { x0 + rPrev,   x1 - rPrev,   x1 - rPrev,   x0 + rPrev };
                 double[] ey = new double[] { y0 + rPrev,   y0 + rPrev,   y1 - rPrev,   y1 - rPrev };
-                double[] ax = new double[] { x0 + rTool,   x1 - rPrev,   x1 - rTool,   x0 + rPrev };
-                double[] ay = new double[] { y0 + rPrev,   y0 + rTool,   y1 - rPrev,   y1 - rTool };
-                double[] bx = new double[] { x0 + rTool,   x1 - rTarget, x1 - rTool,   x0 + rTarget };
-                double[] by = new double[] { y0 + rTarget, y0 + rTool,   y1 - rTarget, y1 - rTool };
-                double[] acx = new double[] { x0 + rTarget, x1 - rTarget, x1 - rTarget, x0 + rTarget };
-                double[] acy = new double[] { y0 + rTarget, y0 + rTarget, y1 - rTarget, y1 - rTarget };
                 double[] asa = new double[] { Math.PI, -Math.PI * 0.5, 0.0, Math.PI * 0.5 };
-                double[] cxArr = new double[] { x0 + rTarget, x1 - rTool,   x1 - rTarget, x0 + rTool };
-                double[] cyArr = new double[] { y0 + rTool,   y0 + rTarget, y1 - rTool,   y1 - rTarget };
-                double[] dx = new double[] { x0 + rPrev,   x1 - rTool,   x1 - rPrev,   x0 + rTool };
-                double[] dy = new double[] { y0 + rTool,   y0 + rPrev,   y1 - rTool,   y1 - rPrev };
-                double[] sharpX = new double[] { x0 + rTool, x1 - rTool, x1 - rTool, x0 + rTool };
-                double[] sharpY = new double[] { y0 + rTool, y0 + rTool, y1 - rTool, y1 - rTool };
 
                 for (int p = 1; p <= rzPasses; p++)
                 {
@@ -3994,19 +4306,50 @@ namespace NcStudioProbeGen
                         EmitRapidXY(ctx, ex[ci], ey[ci]);
                         EmitRapidZ(ctx, appZ);
                         EmitCutZ(ctx, curZ, feedZ, 3);
-                        EmitCutXY(ctx, ax[ci], ay[ci], feedEntry, 3);
-                        if (rArc > 0.02)
+                        for (int rp = 1; rp <= restRadPasses; rp++)
                         {
-                            EmitCutXY(ctx, bx[ci], by[ci], feedXY, 1);
-                            EmitArcSegments(ctx, acx[ci], acy[ci], rArc, asa[ci], Math.PI * 0.5, curZ, curZ, feedXY, 12, 1, useG02);
-                            EmitCutXY(ctx, cxArr[ci], cyArr[ci], feedXY, 1);
+                            double curR = rPrev - (rPrev - rTarget) * ((double)rp / restRadPasses);
+                            double curArc = Math.Max(0.0, curR - rTool);
+                            double curAcx = 0, curAcy = 0;
+                            double sxA = 0, syA = 0, bxA = 0, byA = 0, cxA = 0, cyA = 0, dxA = 0, dyA = 0, shX = 0, shY = 0;
+                            if (ci == 0) { curAcx = x0 + curR; curAcy = y0 + curR; sxA = x0 + rTool; syA = y0 + rPrev; bxA = x0 + rTool; byA = y0 + curR; cxA = x0 + curR; cyA = y0 + rTool; dxA = x0 + rPrev; dyA = y0 + rTool; shX = x0 + rTool; shY = y0 + rTool; }
+                            else if (ci == 1) { curAcx = x1 - curR; curAcy = y0 + curR; sxA = x1 - rPrev; syA = y0 + rTool; bxA = x1 - curR; byA = y0 + rTool; cxA = x1 - rTool; cyA = y0 + curR; dxA = x1 - rTool; dyA = y0 + rPrev; shX = x1 - rTool; shY = y0 + rTool; }
+                            else if (ci == 2) { curAcx = x1 - curR; curAcy = y1 - curR; sxA = x1 - rTool; syA = y1 - rPrev; bxA = x1 - rTool; byA = y1 - curR; cxA = x1 - curR; cyA = y1 - rTool; dxA = x1 - rPrev; dyA = y1 - rTool; shX = x1 - rTool; shY = y1 - rTool; }
+                            else { curAcx = x0 + curR; curAcy = y1 - curR; sxA = x0 + rPrev; syA = y1 - rTool; bxA = x0 + curR; byA = y1 - rTool; cxA = x0 + rTool; cyA = y1 - curR; dxA = x0 + rTool; dyA = y1 - rPrev; shX = x0 + rTool; shY = y1 - rTool; }
+
+                            if (climb)
+                            {
+                                EmitCutXY(ctx, sxA, syA, feedEntry, 3);
+                                if (curArc > 0.02)
+                                {
+                                    EmitCutXY(ctx, bxA, byA, feedXY, 1);
+                                    EmitArcSegments(ctx, curAcx, curAcy, curArc, asa[ci], Math.PI * 0.5, curZ, curZ, feedXY, 12, 1, useG02);
+                                    EmitCutXY(ctx, cxA, cyA, feedXY, 1);
+                                }
+                                else
+                                {
+                                    EmitCutXY(ctx, shX, shY, feedXY, 1);
+                                }
+                                EmitCutXY(ctx, dxA, dyA, feedXY, 1);
+                                EmitCutXY(ctx, ex[ci], ey[ci], feedEntry, 3);
+                            }
+                            else
+                            {
+                                EmitCutXY(ctx, dxA, dyA, feedEntry, 3);
+                                if (curArc > 0.02)
+                                {
+                                    EmitCutXY(ctx, cxA, cyA, feedXY, 1);
+                                    EmitArcSegments(ctx, curAcx, curAcy, curArc, asa[ci] + Math.PI * 0.5, -Math.PI * 0.5, curZ, curZ, feedXY, 12, 1, useG02);
+                                    EmitCutXY(ctx, bxA, byA, feedXY, 1);
+                                }
+                                else
+                                {
+                                    EmitCutXY(ctx, shX, shY, feedXY, 1);
+                                }
+                                EmitCutXY(ctx, sxA, syA, feedXY, 1);
+                                EmitCutXY(ctx, ex[ci], ey[ci], feedEntry, 3);
+                            }
                         }
-                        else
-                        {
-                            EmitCutXY(ctx, sharpX[ci], sharpY[ci], feedXY, 1);
-                        }
-                        EmitCutXY(ctx, dx[ci], dy[ci], feedXY, 1);
-                        EmitCutXY(ctx, ex[ci], ey[ci], feedEntry, 3);
                     }
                 }
                 EmitRapidZ(ctx, safeZ);
@@ -4030,6 +4373,110 @@ namespace NcStudioProbeGen
             int rings = Math.Max(1, (int)Math.Ceiling(Math.Max(maxHalfX, maxHalfY) / stepXY - 1e-6));
             int zPasses = Math.Max(1, (int)Math.Ceiling(depth / passZ - 1e-6));
             double dz = depth / zPasses;
+
+            // P1.1: Adaptive / Trochoidal clearing strategy (constant low radial engagement)
+            if (op.PocketStrategy == 1 && !op.RestMachining)
+            {
+                double ae = Math.Max(0.25, toolD * Math.Min(0.25, stepPct / 100.0));
+                bool alongX = (wx >= wy);
+                double lenMain = alongX ? (rx1 - rx0) : (ry1 - ry0);
+                double widCross = alongX ? (ry1 - ry0) : (rx1 - rx0);
+                double cInset = (rCorner > rTool + 0.05) ? Math.Max(0.0, rCorner - rTool - fin) : 0.0;
+                double rTroc = Math.Max(0.15, Math.Min(widCross * 0.5, lenMain * 0.45));
+                double minCenter = (alongX ? rx0 : ry0) + Math.Max(rTroc, cInset);
+                double maxCenter = (alongX ? rx1 : ry1) - Math.Max(rTroc, cInset);
+                if (maxCenter < minCenter)
+                {
+                    minCenter = alongX ? cx : cy;
+                    maxCenter = minCenter;
+                    rTroc = Math.Min(rTroc, Math.Max(0.1, lenMain * 0.5 - cInset));
+                }
+                double spanCenters = Math.Max(0.0, maxCenter - minCenter);
+                int stepsMain = (spanCenters > 1e-4) ? Math.Max(1, (int)Math.Ceiling(spanCenters / ae - 1e-6)) : 0;
+                double stepActual = (stepsMain > 0) ? (spanCenters / stepsMain) : 0.0;
+                ctx.Sb.AppendLine("' ADAPTIVE TROCHOIDAL POCKET " + FmtM(wx) + "x" + FmtM(wy) + " AE=" + FmtM(ae) + " TOOL=" + FmtM(toolD) + " DEPTH=" + FmtM(depth));
+                for (int p = 1; p <= zPasses; p++)
+                {
+                    double curZ = zTop - dz * p;
+                    double zLift = Math.Min(appZ, curZ + 0.3);
+                    double sx0 = alongX ? minCenter : cx;
+                    double sy0 = alongX ? cy : minCenter;
+                    EmitRapidZ(ctx, safeZ);
+                    EmitRapidXY(ctx, sx0, sy0);
+                    EmitRapidZ(ctx, appZ);
+                    if (entryZ == 2 && rTroc >= 0.8)
+                    {
+                        double rHelix = Math.Min(rTool * 0.45, rTroc * 0.5);
+                        EmitRapidXY(ctx, sx0 + rHelix, sy0);
+                        EmitArcSegments(ctx, sx0, sy0, rHelix, 0.0, climb ? 2.0 * Math.PI : -2.0 * Math.PI, appZ, curZ, feedEntry, 24, 3, useG02);
+                    }
+                    else
+                    {
+                        EmitCutZ(ctx, curZ, feedZ, 3);
+                    }
+
+                    // Trochoidal sweeping arcs along main axis (strictly bounded inside [rx0,rx1]x[ry0,ry1])
+                    for (int st = 0; st <= stepsMain; st++)
+                    {
+                        double posMain = minCenter + st * stepActual;
+                        if (alongX)
+                        {
+                            EmitCutXY(ctx, posMain, cy - rTroc, feedXY, 1);
+                            EmitArcSegments(ctx, posMain, cy, rTroc, -Math.PI * 0.5, Math.PI, curZ, curZ, feedXY, 12, 1, useG02);
+                            if (st < stepsMain)
+                            {
+                                EmitCutZ(ctx, zLift, feedEntry, 3);
+                                EmitCutXY(ctx, posMain, cy - rTroc, feedEntry, 3);
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
+                        }
+                        else
+                        {
+                            EmitCutXY(ctx, cx - rTroc, posMain, feedXY, 1);
+                            EmitArcSegments(ctx, cx, posMain, rTroc, Math.PI, -Math.PI, curZ, curZ, feedXY, 12, 1, useG02);
+                            if (st < stepsMain)
+                            {
+                                EmitCutZ(ctx, zLift, feedEntry, 3);
+                                EmitCutXY(ctx, cx - rTroc, posMain, feedEntry, 3);
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
+                        }
+                    }
+
+                    // Clean contour finish pass respecting CornerRadius (retract to appZ before moving to corner start)
+                    double rFinPath = (rCorner > rTool + 0.05) ? (rCorner - rTool) : 0.0;
+                    EmitRapidZ(ctx, appZ);
+                    if (rFinPath > 0.05)
+                    {
+                        EmitRapidXY(ctx, cx, fy0);
+                        EmitCutZ(ctx, curZ, feedZ, 3);
+                        EmitRoundedRectPass(ctx, fx0, fy0, fx1, fy1, rFinPath, curZ, feedXY, climb, useG02);
+                    }
+                    else
+                    {
+                        EmitRapidXY(ctx, fx0, fy0);
+                        EmitCutZ(ctx, curZ, feedZ, 3);
+                        if (climb)
+                        {
+                            EmitCutXY(ctx, fx1, fy0, feedXY, 1);
+                            EmitCutXY(ctx, fx1, fy1, feedXY, 1);
+                            EmitCutXY(ctx, fx0, fy1, feedXY, 1);
+                            EmitCutXY(ctx, fx0, fy0, feedXY, 1);
+                        }
+                        else
+                        {
+                            EmitCutXY(ctx, fx0, fy1, feedXY, 1);
+                            EmitCutXY(ctx, fx1, fy1, feedXY, 1);
+                            EmitCutXY(ctx, fx1, fy0, feedXY, 1);
+                            EmitCutXY(ctx, fx0, fy0, feedXY, 1);
+                        }
+                    }
+                }
+                EmitRapidZ(ctx, safeZ);
+                ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
+                    "Адаптивный (трохоидальный) карман {0:0.#}×{1:0.#}: ae={2:0.##} мм, {3} слоёв Z", wx, wy, ae, zPasses);
+                return;
+            }
 
             ctx.Sb.AppendLine("' RECT POCKET " + FmtM(wx) + "x" + FmtM(wy) + " DEPTH=" + FmtM(depth) + " TOOL=" + FmtM(toolD) + " STEP=" + FmtM(stepXY));
 
@@ -4060,13 +4507,22 @@ namespace NcStudioProbeGen
                     EmitCutZ(ctx, curZ, feedZ, 3);
                 }
 
+                double maxOff = Math.Min(maxHalfX, maxHalfY);
+                double rRoughPath = (rCorner > rTool + 0.05) ? Math.Max(0.0, rCorner - rTool - fin) : 0.0;
                 for (int r = 1; r <= rings; r++)
                 {
                     double t = (double)r / rings;
-                    double hx = Math.Min(maxHalfX, t * maxHalfX);
-                    double hy = Math.Min(maxHalfY, t * maxHalfY);
+                    double distFromRoughWall = (1.0 - t) * maxOff;
+                    double hx = Math.Max(0.05, Math.Min(maxHalfX, maxHalfX - distFromRoughWall));
+                    double hy = Math.Max(0.05, Math.Min(maxHalfY, maxHalfY - distFromRoughWall));
                     double lx0 = cx - hx, lx1 = cx + hx, ly0 = cy - hy, ly1 = cy + hy;
-                    if (climb)
+                    double rRing = Math.Max(0.0, Math.Min(rRoughPath - distFromRoughWall, Math.Min(hx, hy)));
+                    if (rRing > 0.05)
+                    {
+                        EmitCutXY(ctx, cx, ly0, feedXY, 1);
+                        EmitRoundedRectPass(ctx, lx0, ly0, lx1, ly1, rRing, curZ, feedXY, climb, useG02);
+                    }
+                    else if (climb)
                     {
                         EmitCutXY(ctx, lx1, ly0, feedXY, 1);
                         EmitCutXY(ctx, lx1, ly1, feedXY, 1);
@@ -4301,7 +4757,7 @@ namespace NcStudioProbeGen
 
             // Wide slot: stadium loops + 180-deg arcs
             double rMax = rSlot - toolD * 0.5;
-            double fin = op.SlotFinishWall ? Math.Min(0.15, rMax * 0.25) : 0.0;
+            double fin = op.SlotFinishWall ? Math.Min(Math.Max(0.01, op.FinishAllowance), rMax * 0.25) : 0.0;
             double rRoughMax = Math.Max(0.0, rMax - fin);
             double stepXY = Math.Max(0.2, toolD * (stepPct / 100.0));
             int loops = (rRoughMax > 1e-4) ? Math.Max(1, (int)Math.Ceiling(rRoughMax / stepXY - 1e-6)) : 0;
@@ -4449,7 +4905,21 @@ namespace NcStudioProbeGen
                         {
                             EmitRapidXY(ctx, baseX + rPath, baseY);
                             EmitRapidZ(ctx, appZ);
-                            EmitCutZ(ctx, curZ, feedZ, 3);
+                            if (op.EntryZ == 2)
+                            {
+                                double rHel = Math.Max(0.25, rTool * 0.45);
+                                EmitArcSegments(ctx, baseX + rPath + rHel, baseY, rHel, Math.PI, sweepSign * 2.0 * Math.PI, appZ, curZ, feedEntry, 24, 3, useG02);
+                                EmitCutXY(ctx, baseX + rPath, baseY, feedEntry, 3);
+                            }
+                            else if (op.EntryZ == 1)
+                            {
+                                EmitArcSegments(ctx, baseX, baseY, rPath, 0.0, sweepSign * Math.PI * 0.25, appZ, curZ, feedEntry, 12, 3, useG02);
+                                EmitArcSegments(ctx, baseX, baseY, rPath, sweepSign * Math.PI * 0.25, -sweepSign * Math.PI * 0.25, curZ, curZ, feedXY, 12, 1, useG02);
+                            }
+                            else
+                            {
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
                         }
                         else
                         {
@@ -4532,7 +5002,25 @@ namespace NcStudioProbeGen
                         {
                             EmitRapidXY(ctx, sx, sy);
                             EmitRapidZ(ctx, appZ);
-                            EmitCutZ(ctx, curZ, feedZ, 3);
+                            if (op.EntryZ == 2)
+                            {
+                                double rHel = Math.Max(0.25, rTool * 0.45);
+                                double outX = ccw ? -nx : nx;
+                                double outY = ccw ? -ny : ny;
+                                double helStartA = Math.Atan2(-outY, -outX);
+                                EmitArcSegments(ctx, sx + outX * rHel, sy + outY * rHel, rHel, helStartA, (ccw ? 1.0 : -1.0) * 2.0 * Math.PI, appZ, curZ, feedEntry, 24, 3, useG02);
+                                EmitCutXY(ctx, sx, sy, feedEntry, 3);
+                            }
+                            else if (op.EntryZ == 1 && lCc >= 1.0)
+                            {
+                                double rLen = Math.Min(lCc, 4.0);
+                                EmitCutXYZ(ctx, sx + ux * rLen, sy + uy * rLen, curZ, feedEntry, 3);
+                                EmitCutXY(ctx, sx, sy, feedXY, 1);
+                            }
+                            else
+                            {
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
                         }
                         else
                         {
@@ -4589,7 +5077,22 @@ namespace NcStudioProbeGen
                         {
                             EmitRapidXY(ctx, midX, ry0);
                             EmitRapidZ(ctx, appZ);
-                            EmitCutZ(ctx, curZ, feedZ, 3);
+                            if (op.EntryZ == 2)
+                            {
+                                double rHel = Math.Max(0.25, rTool * 0.45);
+                                EmitArcSegments(ctx, midX, ry0 - rHel, rHel, Math.PI * 0.5, (ccw ? 1.0 : -1.0) * 2.0 * Math.PI, appZ, curZ, feedEntry, 24, 3, useG02);
+                                EmitCutXY(ctx, midX, ry0, feedEntry, 3);
+                            }
+                            else if (op.EntryZ == 1 && ((x1 - x0) * 0.5 - rCorner) >= 0.5)
+                            {
+                                double rLen = Math.Min((x1 - x0) * 0.5 - rCorner, 4.0);
+                                EmitCutXYZ(ctx, midX + rLen, ry0, curZ, feedEntry, 3);
+                                EmitCutXY(ctx, midX, ry0, feedXY, 1);
+                            }
+                            else
+                            {
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
                         }
                         else
                         {
@@ -4718,13 +5221,149 @@ namespace NcStudioProbeGen
                 return;
             }
 
-            // CutSide == 0 (Outside) or 1 (Inside): discretize Bulge <= 5 deg, compute offset contour
+            // CutSide == 0 (Outside) or 1 (Inside): try exact Bulge offset first for G02/G03 output
+            double offset = toolD * 0.5;
+            if (useG02 && !op.ContourPocketFill && !op.VCarveEnabled && tabsCount == 0)
+            {
+                ContourPath arcOffPath;
+                if (TryComputeOffsetContourPath(localPath, cutSide, offset, out arcOffPath))
+                {
+                    if (localPath.Closed)
+                    {
+                        double area2 = arcOffPath.ComputeSignedArea2();
+                        bool wantCcwArc = (cutSide == 1) ? climb : !climb;
+                        if ((wantCcwArc && area2 < -1e-6) || (!wantCcwArc && area2 > 1e-6))
+                            arcOffPath.ReverseInPlaceKeepStart();
+                        for (int p = 1; p <= zPasses; p++)
+                        {
+                            double curZ = zTop - dz * p;
+                            double zStartEntry = (p == 1) ? appZ : Math.Min(appZ, zTop - dz * (p - 1) + 0.5);
+                            ExecuteClosedBulgeContourPass(
+                                ctx, arcOffPath, appZ, zStartEntry, curZ, feedXY, feedZ, feedEntry,
+                                leadSize, rampDeg, overlap, op.EntryZ, op.LeadType, wantCcwArc, useG02, safeZ);
+                        }
+                    }
+                    else
+                    {
+                        for (int p = 1; p <= zPasses; p++)
+                        {
+                            double curZ = zTop - dz * p;
+                            EmitRapidZ(ctx, safeZ);
+                            EmitRapidXY(ctx, arcOffPath.Vertices[0].X, arcOffPath.Vertices[0].Y);
+                            EmitRapidZ(ctx, appZ);
+                            EmitCutZ(ctx, curZ, feedZ, 3);
+                            EmitContourEdges(ctx, arcOffPath, curZ, curZ, feedXY, 1, useG02);
+                        }
+                    }
+                    EmitRapidZ(ctx, safeZ);
+                    ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
+                        "Контур ({0}, G02/G03 дуги): {1} вершин, {2} слоёв Z",
+                        (cutSide == 0 ? "снаружи" : "внутри"), arcOffPath.Vertices.Count, zPasses);
+                    return;
+                }
+            }
+
             List<PointF> disc = localPath.ToDiscretizedPoints(5.0);
             List<ScanPoint> scanPts = new List<ScanPoint>(disc.Count);
             for (int i = 0; i < disc.Count; i++)
                 scanPts.Add(new ScanPoint("P" + i, disc[i].X, disc[i].Y, zTop, 0, "C"));
 
-            double offset = toolD * 0.5;
+            // P3.1: V-Carving inside closed contour (variable depth by medial distance)
+            if (op.VCarveEnabled && localPath.Closed && disc.Count >= 3)
+            {
+                double halfRad = Math.Max(10.0, Math.Min(75.0, op.VCarveAngleDeg * 0.5)) * Math.PI / 180.0;
+                double tanHalf = Math.Tan(halfRad);
+                ctx.Sb.AppendLine("' V-CARVE CONTOUR ANGLE=" + FmtM(op.VCarveAngleDeg) + " MAX_DEPTH=" + FmtM(depth));
+                List<PointF> vcPts = ComputeOffsetContour(scanPts, true, 1, Math.Max(0.2, depth * tanHalf * 0.5));
+                if (vcPts.Count < 3) vcPts = disc;
+                EmitRapidZ(ctx, safeZ);
+                EmitRapidXY(ctx, vcPts[0].X, vcPts[0].Y);
+                EmitRapidZ(ctx, appZ);
+                double d0 = PointToPolyDist(disc, vcPts[0].X, vcPts[0].Y);
+                double z0Vc = zTop - Math.Min(depth, d0 / tanHalf);
+                EmitCutZ(ctx, z0Vc, feedZ, 3);
+                for (int vi = 1; vi <= vcPts.Count; vi++)
+                {
+                    PointF pt = vcPts[vi % vcPts.Count];
+                    double dEdge = PointToPolyDist(disc, pt.X, pt.Y);
+                    double zVc = zTop - Math.Min(depth, dEdge / tanHalf);
+                    EmitCutXYZ(ctx, pt.X, pt.Y, zVc, feedXY, 1);
+                }
+                EmitRapidZ(ctx, safeZ);
+                ctx.StatusText = "V-Carve по контуру (" + FmtM(op.VCarveAngleDeg) + "°)";
+                return;
+            }
+
+            // P1.3: Arbitrary closed DXF contour pocket area clearing
+            if (op.ContourPocketFill && localPath.Closed && disc.Count >= 3)
+            {
+                double origArea2 = 0.0;
+                for (int i = 0; i < scanPts.Count; i++)
+                {
+                    ScanPoint a = scanPts[i], b = scanPts[(i + 1) % scanPts.Count];
+                    origArea2 += a.X * b.Y - b.X * a.Y;
+                }
+                double prevAbsArea2 = Math.Abs(origArea2);
+                double stepXY = Math.Max(0.2, toolD * (Math.Max(10.0, Math.Min(90.0, op.StepPct)) / 100.0));
+                List<List<PointF>> rings = new List<List<PointF>>();
+                for (int rk = 0; rk < 80; rk++)
+                {
+                    double off = offset + rk * stepXY;
+                    List<PointF> rPoly = ComputeOffsetContour(scanPts, true, 1, off);
+                    if (rPoly.Count < 3) break;
+                    double a2 = 0.0;
+                    for (int i = 0; i < rPoly.Count; i++)
+                    {
+                        PointF a = rPoly[i], b = rPoly[(i + 1) % rPoly.Count];
+                        a2 += (double)a.X * b.Y - (double)b.X * a.Y;
+                    }
+                    double absA2 = Math.Abs(a2);
+                    if (absA2 < Math.Max(0.1, toolD * toolD * 0.25)) break;
+                    if (Math.Abs(origArea2) > 1e-6 && a2 * origArea2 <= 0.0) break;
+                    if (absA2 >= prevAbsArea2 - 1e-6) break;
+                    prevAbsArea2 = absA2;
+                    rings.Add(rPoly);
+                }
+                if (rings.Count > 0)
+                {
+                    rings.Reverse(); // inner -> outer
+                    ctx.Sb.AppendLine("' DXF CONTOUR POCKET FILL RINGS=" + rings.Count + " DEPTH=" + FmtM(depth));
+                    for (int p = 1; p <= zPasses; p++)
+                    {
+                        double curZ = zTop - dz * p;
+                        EmitRapidZ(ctx, safeZ);
+                        for (int ri = 0; ri < rings.Count; ri++)
+                        {
+                            List<PointF> rp = rings[ri];
+                            double a2 = 0.0;
+                            for (int i = 0; i < rp.Count; i++)
+                            {
+                                PointF a = rp[i], b = rp[(i + 1) % rp.Count];
+                                a2 += (double)a.X * b.Y - (double)b.X * a.Y;
+                            }
+                            if ((climb && a2 < 0) || (!climb && a2 > 0)) rp.Reverse();
+                            if (ri == 0)
+                            {
+                                EmitRapidXY(ctx, rp[0].X, rp[0].Y);
+                                EmitRapidZ(ctx, appZ);
+                                EmitCutZ(ctx, curZ, feedZ, 3);
+                            }
+                            else
+                            {
+                                EmitCutXY(ctx, rp[0].X, rp[0].Y, feedEntry, 3);
+                            }
+                            for (int i = 1; i < rp.Count; i++)
+                                EmitCutXY(ctx, rp[i].X, rp[i].Y, feedXY, 1);
+                            EmitCutXY(ctx, rp[0].X, rp[0].Y, feedXY, 1);
+                        }
+                    }
+                    EmitRapidZ(ctx, safeZ);
+                    ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
+                        "Выборка DXF-кармана: {0} колец, {1} слоёв Z", rings.Count, zPasses);
+                    return;
+                }
+            }
+
             List<PointF> offPts = ComputeOffsetContour(scanPts, localPath.Closed, cutSide, offset);
             if (offPts.Count < 2)
             {
@@ -4857,19 +5496,36 @@ namespace NcStudioProbeGen
                             break;
                         }
                     }
+                    double tx = a.X + (b.X - a.X) * t1;
+                    double ty = a.Y + (b.Y - a.Y) * t1;
                     if (segInTab && !inTab)
                     {
                         EmitCutZ(ctx, tabZ, feedEntry, 3);
+                        EmitCutXY(ctx, tx, ty, feedXY, 1);
                         inTab = true;
                     }
                     else if (!segInTab && inTab)
                     {
-                        EmitCutZ(ctx, curZ, feedZ, 3);
+                        double segLen = (t1 - t0) * eLen;
+                        if (segLen >= 0.4)
+                        {
+                            double rampDist = Math.Min(segLen * 0.5, Math.Max(0.4, Math.Abs(tabZ - curZ) * 2.0));
+                            double rx = a.X + (b.X - a.X) * (t0 + (t1 - t0) * (rampDist / segLen));
+                            double ry = a.Y + (b.Y - a.Y) * (t0 + (t1 - t0) * (rampDist / segLen));
+                            EmitCutXYZ(ctx, rx, ry, curZ, feedEntry, 3);
+                            EmitCutXY(ctx, tx, ty, feedXY, 1);
+                        }
+                        else
+                        {
+                            EmitCutZ(ctx, curZ, feedZ, 3);
+                            EmitCutXY(ctx, tx, ty, feedXY, 1);
+                        }
                         inTab = false;
                     }
-                    double tx = a.X + (b.X - a.X) * t1;
-                    double ty = a.Y + (b.Y - a.Y) * t1;
-                    EmitCutXY(ctx, tx, ty, feedXY, 1);
+                    else
+                    {
+                        EmitCutXY(ctx, tx, ty, feedXY, 1);
+                    }
                 }
                 distSoFar = d1;
             }
@@ -4882,12 +5538,29 @@ namespace NcStudioProbeGen
             List<PointF> markers = new List<PointF>();
             if (op == null || op.Kind != CamOpKind.Contour || op.TabsCount <= 0 || op.Contour == null || !op.Contour.Closed)
                 return markers;
-            List<PointF> disc = op.Contour.ToDiscretizedPoints(8.0);
+            CamOperation effOp = op;
+            if (wp != null && op.SetupSide == 1)
+            {
+                effOp = op.Clone();
+                PartProject.MirrorOperationGeometryInPlace(effOp, wp, wp.FlipAxis == 1, wp.FlipAxis == 0);
+            }
+            List<PointF> disc = effOp.Contour.ToDiscretizedPoints(8.0);
             if (disc.Count < 3) return markers;
             double offCx, offCy;
-            op.GetEffectiveCenterOffset(wp, out offCx, out offCy);
+            effOp.GetEffectiveCenterOffset(wp, out offCx, out offCy);
             double shiftX = (wp != null ? wp.BaseX : 0.0) + offCx;
             double shiftY = (wp != null ? wp.BaseY : 0.0) + offCy;
+
+            bool isInternal = (effOp.CutSide == 1);
+            bool ccwDir = isInternal ? effOp.ClimbCut : !effOp.ClimbCut;
+            double area2 = 0.0;
+            for (int i = 0; i < disc.Count; i++)
+            {
+                PointF a = disc[i], b = disc[(i + 1) % disc.Count];
+                area2 += (a.X * b.Y - b.X * a.Y);
+            }
+            if ((ccwDir && area2 < 0) || (!ccwDir && area2 > 0))
+                disc.Reverse();
 
             int n = disc.Count;
             double totalLen = 0.0;
@@ -4955,7 +5628,8 @@ namespace NcStudioProbeGen
 
             int zPasses = Math.Max(1, (int)Math.Ceiling(depth / passZ - 1e-6));
             double dz = depth / zPasses;
-            AppendLineSafe(ctx.Sb, "' TEXT ENGRAVE \"" + txt + "\" H=" + FmtM(op.TextHeight) + " DEPTH=" + FmtM(depth) + " PASSES=" + zPasses);
+            string safeTxtComment = txt.Replace('(', '[').Replace(')', ']').Replace('\r', ' ').Replace('\n', ' ');
+            AppendLineSafe(ctx.Sb, "' TEXT ENGRAVE \"" + safeTxtComment + "\" H=" + FmtM(op.TextHeight) + " DEPTH=" + FmtM(depth) + " PASSES=" + zPasses);
 
             bool firstStroke = true;
             for (int p = 1; p <= zPasses; p++)
@@ -4977,14 +5651,178 @@ namespace NcStudioProbeGen
                         EmitRapidZ(ctx, appZ);
                         EmitRapidXY(ctx, st[0].X, st[0].Y);
                     }
-                    EmitCutZ(ctx, curZ, feedZ, 3);
-                    for (int pi = 1; pi < st.Count; pi++)
-                        EmitCutXY(ctx, st[pi].X, st[pi].Y, feedXY, 1);
+                    if (op.VCarveEnabled && st.Count >= 2)
+                    {
+                        double halfRad = Math.Max(10.0, Math.Min(75.0, op.VCarveAngleDeg * 0.5)) * Math.PI / 180.0;
+                        double curDepth = dz * p;
+                        double rampL = Math.Max(0.2, curDepth * Math.Tan(halfRad));
+                        double dx0 = st[1].X - st[0].X, dy0 = st[1].Y - st[0].Y;
+                        double l0 = Math.Sqrt(dx0 * dx0 + dy0 * dy0);
+                        EmitCutZ(ctx, zTop, feedZ, 3);
+                        if (l0 > 0.05)
+                        {
+                            double tIn = Math.Min(0.45, rampL / l0);
+                            EmitCutXYZ(ctx, st[0].X + dx0 * tIn, st[0].Y + dy0 * tIn, curZ, feedXY, 1);
+                        }
+                        else
+                        {
+                            EmitCutZ(ctx, curZ, feedZ, 3);
+                        }
+                        for (int pi = 1; pi < st.Count - 1; pi++)
+                            EmitCutXY(ctx, st[pi].X, st[pi].Y, feedXY, 1);
+                        PointF aLast = st[st.Count - 2], bLast = st[st.Count - 1];
+                        double dxL = bLast.X - aLast.X, dyL = bLast.Y - aLast.Y;
+                        double lL = Math.Sqrt(dxL * dxL + dyL * dyL);
+                        if (lL > 0.05)
+                        {
+                            double tOut = Math.Max(0.55, 1.0 - rampL / lL);
+                            EmitCutXY(ctx, aLast.X + dxL * tOut, aLast.Y + dyL * tOut, feedXY, 1);
+                            EmitCutXYZ(ctx, bLast.X, bLast.Y, zTop, feedXY, 1);
+                        }
+                        else
+                        {
+                            EmitCutXY(ctx, bLast.X, bLast.Y, feedXY, 1);
+                        }
+                    }
+                    else
+                    {
+                        EmitCutZ(ctx, curZ, feedZ, 3);
+                        for (int pi = 1; pi < st.Count; pi++)
+                            EmitCutXY(ctx, st[pi].X, st[pi].Y, feedXY, 1);
+                    }
                 }
             }
             EmitRapidZ(ctx, safeZ);
             ctx.StatusText = string.Format(CultureInfo.InvariantCulture,
                 "Гравировка \"{0}\": {1} штрихов, {2} слоёв Z", txt, strokes.Count, zPasses);
+        }
+
+        public static bool TryComputeOffsetContourPath(ContourPath src, int sideIdx, double offset, out ContourPath result)
+        {
+            result = null;
+            if (src == null || src.Vertices == null || src.Vertices.Count < 2 || sideIdx == 2 || offset < 1e-6)
+                return false;
+
+            bool hasBulge = false;
+            for (int i = 0; i < src.Vertices.Count; i++)
+            {
+                if (Math.Abs(src.Vertices[i].Bulge) > 1e-4) { hasBulge = true; break; }
+            }
+            if (!hasBulge) return false;
+
+            int n = src.Vertices.Count;
+            double area2 = src.Closed ? src.ComputeSignedArea2() : 1.0;
+            double ccwSign = (src.Closed && area2 < 0.0) ? -1.0 : 1.0;
+            double sideSign = (sideIdx == 0) ? 1.0 : -1.0;
+            double s = ccwSign * sideSign;
+
+            // Fast exact case: 2-vertex closed circle (bulge == ±1)
+            if (src.Closed && n == 2 && Math.Abs(Math.Abs(src.Vertices[0].Bulge) - 1.0) < 1e-3 &&
+                Math.Abs(Math.Abs(src.Vertices[1].Bulge) - 1.0) < 1e-3 &&
+                (src.Vertices[0].Bulge * src.Vertices[1].Bulge > 0.0))
+            {
+                ContourVertex v0 = src.Vertices[0];
+                ContourVertex v1 = src.Vertices[1];
+                double cx = (v0.X + v1.X) * 0.5;
+                double cy = (v0.Y + v1.Y) * 0.5;
+                double r = Math.Sqrt((v1.X - v0.X) * (v1.X - v0.X) + (v1.Y - v0.Y) * (v1.Y - v0.Y)) * 0.5;
+                double rNew = (sideIdx == 0) ? (r + offset) : (r - offset);
+                if (rNew <= 0.05) return false;
+                double ang = Math.Atan2(v0.Y - cy, v0.X - cx);
+                ContourPath cp = new ContourPath();
+                cp.Name = src.Name;
+                cp.Closed = true;
+                cp.Vertices.Add(new ContourVertex(cx + rNew * Math.Cos(ang), cy + rNew * Math.Sin(ang), v0.Bulge));
+                cp.Vertices.Add(new ContourVertex(cx - rNew * Math.Cos(ang), cy - rNew * Math.Sin(ang), v1.Bulge));
+                result = cp;
+                return true;
+            }
+
+            // General tangent-continuous line/arc edge offset preserving Bulge arcs
+            ContourPath outPath = new ContourPath();
+            outPath.Name = src.Name;
+            outPath.Closed = src.Closed;
+            int edgeCount = src.Closed ? n : (n - 1);
+            for (int i = 0; i < edgeCount; i++)
+            {
+                ContourVertex a = src.Vertices[i];
+                ContourVertex b = src.Vertices[(i + 1) % n];
+                double ax = a.X, ay = a.Y, bx = b.X, by = b.Y;
+                double acx, acy, ar, asa, asw;
+                if (ContourVertex.TryGetArcFromBulge(ax, ay, bx, by, a.Bulge, out acx, out acy, out ar, out asa, out asw))
+                {
+                    double arcSign = (asw >= 0.0) ? 1.0 : -1.0;
+                    double rNew = ar + (s * arcSign * offset);
+                    if (rNew <= 0.05) return false;
+                    double sx = acx + rNew * Math.Cos(asa);
+                    double sy = acy + rNew * Math.Sin(asa);
+                    double ex = acx + rNew * Math.Cos(asa + asw);
+                    double ey = acy + rNew * Math.Sin(asa + asw);
+                    if (outPath.Vertices.Count == 0)
+                        outPath.Vertices.Add(new ContourVertex(sx, sy, a.Bulge));
+                    else
+                    {
+                        ContourVertex prev = outPath.Vertices[outPath.Vertices.Count - 1];
+                        if (Math.Sqrt((prev.X - sx) * (prev.X - sx) + (prev.Y - sy) * (prev.Y - sy)) > 0.05)
+                            return false;
+                        prev.Bulge = a.Bulge;
+                    }
+                    if (!src.Closed || i < edgeCount - 1)
+                        outPath.Vertices.Add(new ContourVertex(ex, ey, 0.0));
+                    else
+                    {
+                        ContourVertex f = outPath.Vertices[0];
+                        if (Math.Sqrt((ex - f.X) * (ex - f.X) + (ey - f.Y) * (ey - f.Y)) > 0.05)
+                            return false;
+                    }
+                }
+                else
+                {
+                    double dx = bx - ax, dy = by - ay;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    if (len < 1e-5) continue;
+                    double nx = (dy / len) * s, ny = (-dx / len) * s;
+                    double sx = ax + nx * offset, sy = ay + ny * offset;
+                    double ex = bx + nx * offset, ey = by + ny * offset;
+                    if (outPath.Vertices.Count == 0)
+                        outPath.Vertices.Add(new ContourVertex(sx, sy, 0.0));
+                    else
+                    {
+                        ContourVertex prev = outPath.Vertices[outPath.Vertices.Count - 1];
+                        if (Math.Sqrt((prev.X - sx) * (prev.X - sx) + (prev.Y - sy) * (prev.Y - sy)) > 0.05)
+                            return false;
+                    }
+                    if (!src.Closed || i < edgeCount - 1)
+                        outPath.Vertices.Add(new ContourVertex(ex, ey, 0.0));
+                    else
+                    {
+                        ContourVertex f = outPath.Vertices[0];
+                        if (Math.Sqrt((ex - f.X) * (ex - f.X) + (ey - f.Y) * (ey - f.Y)) > 0.05)
+                            return false;
+                    }
+                }
+            }
+            if (outPath.Vertices.Count < (src.Closed ? 3 : 2)) return false;
+            result = outPath;
+            return true;
+        }
+
+        private static double PointToPolyDist(List<PointF> poly, double px, double py)
+        {
+            double best = double.MaxValue;
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                PointF a = poly[i];
+                PointF b = poly[(i + 1) % n];
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double l2 = dx * dx + dy * dy;
+                double t = (l2 > 1e-8) ? Math.Max(0.0, Math.Min(1.0, ((px - a.X) * dx + (py - a.Y) * dy) / l2)) : 0.0;
+                double qx = a.X + t * dx, qy = a.Y + t * dy;
+                double d = Math.Sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
+                if (d < best) best = d;
+            }
+            return best;
         }
 
         private static void EmitContourPreview(GenContext ctx, ContourPath path, double zTop)

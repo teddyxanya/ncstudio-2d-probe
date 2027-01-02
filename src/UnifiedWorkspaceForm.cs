@@ -64,7 +64,7 @@ namespace NcStudioProbeGen
         private TextBox tbStockTopZ, tbStockBottomZ, tbStockSideX, tbStockSideY;
         private TextBox tbMachX, tbMachY, tbMachZ;
         private ComboBox cbWpOrigin, cbWpShape, cbWpFlipAxis, cbActiveSetupSide;
-        private CheckBox chkWpRot, chkMachLimits;
+        private CheckBox chkWpRot, chkMachLimits, chkAutoLevel;
         private Button btnWpProbeAngle, btnWpProbeStockTopZ, btnPreFlight;
         private CheckedListBox lstProjectOps;
         private Panel pnlOpEditorHost;
@@ -227,11 +227,11 @@ namespace NcStudioProbeGen
             string v;
             double d;
             int iv;
-            if (src.TryGetValue("wp_w", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.5)
+            if (src.TryGetValue("wp_w", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 0.5)
                 project.Workpiece.WidthX = d;
-            if (src.TryGetValue("wp_l", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.5)
+            if (src.TryGetValue("wp_l", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 0.5)
                 project.Workpiece.LengthY = d;
-            if (src.TryGetValue("wp_h", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0.1)
+            if (src.TryGetValue("wp_h", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 0.1)
                 project.Workpiece.Thickness = d;
             if (src.TryGetValue("wp_origin", out v) && int.TryParse(v, out iv))
                 project.Workpiece.OriginMode = (iv == 1) ? 1 : 0;
@@ -239,11 +239,11 @@ namespace NcStudioProbeGen
                 project.Workpiece.Shape = (iv == 1) ? 1 : 0;
             if (src.TryGetValue("mach_lim_en", out v))
                 project.Workpiece.EnableMachineLimits = (v != "0");
-            if (src.TryGetValue("mach_x", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+            if (src.TryGetValue("mach_x", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 1.0)
                 project.Workpiece.MachineMaxX = d;
-            if (src.TryGetValue("mach_y", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+            if (src.TryGetValue("mach_y", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 1.0)
                 project.Workpiece.MachineMaxY = d;
-            if (src.TryGetValue("mach_z", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 1.0)
+            if (src.TryGetValue("mach_z", out v) && double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d) && !double.IsInfinity(d) && d > 1.0)
                 project.Workpiece.MachineMaxZ = d;
             if (src.TryGetValue("ws_show_dims", out v) && chkShowDims != null)
                 chkShowDims.Checked = (v != "0");
@@ -979,7 +979,36 @@ namespace NcStudioProbeGen
             btnPreFlight.Click += delegate { PreFlightChecker.ShowPreFlightDialog(this, lastPreFlightIssues, false); };
             visToolTip.SetToolTip(btnPreFlight, "Проверка безопасности перед пуском (Pre-flight check)");
 
-            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkSolid3D, chkShowToolpath, chkShowKmm, chkWholeProject, cbActiveSetupSide, btnPreFlight });
+            Button btnStockSim = new Button();
+            btnStockSim.Text = "Симуляция";
+            btnStockSim.AutoSize = true;
+            btnStockSim.MinimumSize = new Size(58, 20);
+            btnStockSim.Height = 20;
+            btnStockSim.Margin = new Padding(3, 0, 2, 0);
+            btnStockSim.Padding = new Padding(3, 0, 3, 0);
+            btnStockSim.BackColor = Color.FromArgb(36, 76, 122);
+            btnStockSim.ForeColor = Color.White;
+            btnStockSim.FlatStyle = FlatStyle.Flat;
+            btnStockSim.FlatAppearance.BorderSize = 0;
+            btnStockSim.Font = new Font("Segoe UI", 7.3F, FontStyle.Bold);
+            btnStockSim.Click += delegate { StockSimulator.ShowSimulationDialog(this, project, lastGenResult); };
+            visToolTip.SetToolTip(btnStockSim, "3D-симуляция снятия материала (Z-буфер) с поиском зарезов G00");
+
+            chkAutoLevel = new CheckBox();
+            chkAutoLevel.Text = "Авто-Z";
+            chkAutoLevel.AutoSize = true;
+            chkAutoLevel.Checked = project.EnableSurfaceAutoLevel;
+            chkAutoLevel.Margin = new Padding(4, 1, 2, 0);
+            chkAutoLevel.ForeColor = Color.FromArgb(200, 220, 245);
+            chkAutoLevel.Font = new Font("Segoe UI", 7.4F);
+            chkAutoLevel.CheckedChanged += delegate {
+                if (suppressWpSync) return;
+                project.EnableSurfaceAutoLevel = chkAutoLevel.Checked;
+                RefreshProjectGeneration();
+            };
+            visToolTip.SetToolTip(chkAutoLevel, "Авто-уровень Z: коррекция G-кода по сетке пробинга стола (SurfaceAutoLeveler)");
+
+            flpVisRow2.Controls.AddRange(new Control[] { chkShowDims, chkShowRest, chkShowMachine, chkZExag, chkSolid3D, chkShowToolpath, chkShowKmm, chkWholeProject, cbActiveSetupSide, btnPreFlight, btnStockSim, chkAutoLevel });
             pnlVisHeader.Controls.Add(flpVisRow2);
             pnlVisHeader.Controls.Add(pnlVisRow1);
 
@@ -1958,6 +1987,8 @@ namespace NcStudioProbeGen
                     if (cbActiveSetupSide.SelectedIndex != targetSideIdx)
                         cbActiveSetupSide.SelectedIndex = targetSideIdx;
                 }
+                if (chkAutoLevel != null && chkAutoLevel.Checked != project.EnableSurfaceAutoLevel)
+                    chkAutoLevel.Checked = project.EnableSurfaceAutoLevel;
                 UpdateTreeWorkpieceLabel();
             }
             finally { suppressWpSync = false; }

@@ -26,6 +26,30 @@ namespace NcStudioProbeGen
                     .Replace("'", "&#39;");
         }
 
+        private static string OpModeBadges(CamOperation op)
+        {
+            if (op == null) return "";
+            List<string> tags = new List<string>();
+            if (op.Kind == CamOpKind.RectPocket && op.PocketStrategy == 1)
+                tags.Add("[Трохоида]");
+            bool isHole = (op.Kind == CamOpKind.HoleSingle || op.Kind == CamOpKind.HoleGrid || op.Kind == CamOpKind.HoleCircle);
+            if (isHole && op.HoleMode == 2)
+                tags.Add(string.Format(CultureInfo.InvariantCulture, "[Резьба P{0:0.##} {1}]", op.ThreadPitch, op.ThreadRightHand ? "RH" : "LH"));
+            if (isHole && op.HoleMode == 1 && op.DwellMs > 0)
+                tags.Add(string.Format(CultureInfo.InvariantCulture, "[G04 {0}мс]", op.DwellMs));
+            if ((op.Kind == CamOpKind.TextEngrave || op.Kind == CamOpKind.Contour) && op.VCarveEnabled)
+                tags.Add(string.Format(CultureInfo.InvariantCulture, "[V-Carve {0:0.#}°]", op.VCarveAngleDeg));
+            if (op.Kind == CamOpKind.Contour && op.ContourPocketFill)
+                tags.Add("[DXF-карман]");
+            return (tags.Count > 0) ? string.Join(" ", tags.ToArray()) : "";
+        }
+
+        private static bool HasSimSegments(CamGenResult genRes)
+        {
+            return genRes != null && ((genRes.LocalPreviewSegs != null && genRes.LocalPreviewSegs.Count > 0)
+                || (genRes.PreviewSegs != null && genRes.PreviewSegs.Count > 0));
+        }
+
         public static string BuildTextSheet(PartProject proj, CamGenResult genRes)
         {
             if (proj == null) proj = new PartProject();
@@ -55,6 +79,7 @@ namespace NcStudioProbeGen
             if (wp.ApplyRotation && Math.Abs(wp.AngleDeg) > 1e-4)
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "   Поворот детали : {0:0.##}°", wp.AngleDeg));
             sb.AppendLine("   Ось переворота : " + (wp.FlipAxis == 1 ? "Вокруг Y (X -> -X)" : "Вокруг X (Y -> -Y)"));
+            sb.AppendLine("   Авто-уровень Z : " + (proj.EnableSurfaceAutoLevel ? "ВКЛ (применяется при наличии сетки Z)" : "ВЫКЛ"));
             sb.AppendLine();
 
             sb.AppendLine("2. ПОРЯДОК ЗАПУСКА ПРОГРАММ (.nc) И ИНСТРУМЕНТ");
@@ -83,10 +108,13 @@ namespace NcStudioProbeGen
                 {
                     CamOperation op = proj.Operations[i];
                     if (op == null || !op.Enabled) continue;
+                    if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
                     string sideStr = (op.SetupSide == 1) ? "[Установ 2/B]" : "[Установ 1/A]";
+                    string badges = OpModeBadges(op);
+                    string titleWithBadges = string.IsNullOrEmpty(badges) ? op.DisplayTitle() : (op.DisplayTitle() + " " + badges);
                     sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                         "   #{0} {1} {2} | Фреза Ø{3:0.##} ({4}) | ВерхZ={5:0.##} Глуб={6:0.##} | S={7} Fxy={8:0.#} Fz={9:0.#}",
-                        i + 1, sideStr, op.DisplayTitle(), op.ToolD, CamOperation.ToolCategoryLabel(op.EffectiveToolCategory()),
+                        i + 1, sideStr, titleWithBadges, op.ToolD, CamOperation.ToolCategoryLabel(op.EffectiveToolCategory()),
                         op.StartZ, op.Depth, op.SpindleRpm, op.FeedXY, op.FeedZ));
                 }
             }
@@ -97,6 +125,16 @@ namespace NcStudioProbeGen
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "4. ИТОГО: Расчётное время ~ {0} | Длина реза: {1:0.#} мм | Смен инстр.: {2} | Строк G-кода: {3}",
                     genRes.EstTimeText, genRes.CutLengthMm, genRes.ToolChanges, genRes.LineCount));
+                if (HasSimSegments(genRes))
+                {
+                    using (StockSimulationResult sim = StockSimulator.Simulate(proj, genRes, 96))
+                    {
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "   3D-симуляция: снято ~{0:0.#} мм3 | Макс. глуб.: {1:0.##} мм | Зарезы G00: {2}",
+                            sim.RemovedVolumeMm3, sim.MaxCutDepth,
+                            sim.RapidGougeCount == 0 ? "НЕТ (OK)" : ("ОБНАРУЖЕНО " + sim.RapidGougeCount)));
+                    }
+                }
             }
 
             List<PreFlightIssue> issues = PreFlightChecker.Check(proj, genRes);
@@ -146,6 +184,7 @@ namespace NcStudioProbeGen
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "<tr><td>Привязка G54</td><td>X={0:0.###}, Y={1:0.###}, Z0={2:0.###} ({3})</td></tr>",
                 wp.BaseX, wp.BaseY, wp.ZTop, wp.OriginMode == 0 ? "Центр детали" : "Левый нижний угол"));
             sb.AppendLine("<tr><td>Переворот (Установ 2)</td><td>" + (wp.FlipAxis == 1 ? "Вокруг оси Y (X → -X)" : "Вокруг оси X (Y → -Y)") + "</td></tr>");
+            sb.AppendLine("<tr><td>Авто-уровень Z</td><td>" + (proj.EnableSurfaceAutoLevel ? "<b>ВКЛ</b> (применяется при наличии сетки Z)" : "ВЫКЛ") + "</td></tr>");
             sb.AppendLine("</table>");
 
             sb.AppendLine("<h2>2. Порядок запуска файлов УП (.nc) и список фрез</h2>");
@@ -170,9 +209,12 @@ namespace NcStudioProbeGen
                 {
                     CamOperation op = proj.Operations[i];
                     if (op == null || !op.Enabled) continue;
+                    if (proj.ActiveSetupSide >= 0 && (op.SetupSide == 1 ? 1 : 0) != proj.ActiveSetupSide) continue;
+                    string badges = OpModeBadges(op);
+                    string titleHtml = string.IsNullOrEmpty(badges) ? HtmlEsc(op.DisplayTitle()) : (HtmlEsc(op.DisplayTitle()) + " <b>" + HtmlEsc(badges) + "</b>");
                     sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                         "<tr><td>{0}</td><td>{1}</td><td>{2}</td><td>Ø{3:0.##} {4}</td><td>{5:0.##}</td><td>{6:0.##}</td><td>{7}</td><td>{8:0.#} / {9:0.#}</td></tr>",
-                        i + 1, op.SetupSide == 1 ? "B (Уст.2)" : "A (Уст.1)", HtmlEsc(op.DisplayTitle()),
+                        i + 1, op.SetupSide == 1 ? "B (Уст.2)" : "A (Уст.1)", titleHtml,
                         op.ToolD, HtmlEsc(CamOperation.ToolCategoryLabel(op.EffectiveToolCategory())),
                         op.StartZ, op.Depth, op.SpindleRpm, op.FeedXY, op.FeedZ));
                 }
@@ -184,6 +226,17 @@ namespace NcStudioProbeGen
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "<p><b>Общее расчётное время:</b> {0} &nbsp;|&nbsp; <b>Длина реза:</b> {1:0.#} мм &nbsp;|&nbsp; <b>Смен инструмента:</b> {2}</p>",
                     HtmlEsc(genRes.EstTimeText), genRes.CutLengthMm, genRes.ToolChanges));
+                if (HasSimSegments(genRes))
+                {
+                    using (StockSimulationResult sim = StockSimulator.Simulate(proj, genRes, 96))
+                    {
+                        string gCls = sim.RapidGougeCount == 0 ? "ok" : "err";
+                        string gTxt = sim.RapidGougeCount == 0 ? "НЕТ (OK)" : ("ОБНАРУЖЕНО " + sim.RapidGougeCount);
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "<p><b>3D-симуляция съёма:</b> снято ~{0:0.#} мм³ &nbsp;|&nbsp; <b>Макс. глубина:</b> {1:0.##} мм &nbsp;|&nbsp; <b>Зарезы G00:</b> <span class=\"{2}\">{3}</span></p>",
+                            sim.RemovedVolumeMm3, sim.MaxCutDepth, gCls, HtmlEsc(gTxt)));
+                    }
+                }
             }
 
             List<PreFlightIssue> issues = PreFlightChecker.Check(proj, genRes);

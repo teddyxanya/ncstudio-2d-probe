@@ -24,18 +24,45 @@ namespace NcStudioProbeGen
             "Сталь (Ст3 / 45)",
             "Пластик (Акрил / ПОМ)",
             "Фанера / Дерево",
-            "Латунь / Медь"
+            "Латунь / Медь",
+            "Нержавейка (AISI 304)",
+            "Композит / Стеклотекстолит"
+        };
+
+        public static readonly string[] ToolTypeNames = new string[]
+        {
+            "Твёрдый сплав (без покрытия)",
+            "Тв. сплав с покрытием (TiAlN/DLC)",
+            "Быстрорез (HSS)",
+            "Одноперая (Alu / Пластик)"
+        };
+
+        public static readonly string[] MachineRigidityNames = new string[]
+        {
+            "Настольный / Хобби (мягкий)",
+            "Портальный средний",
+            "Жёсткий промышленный"
         };
 
         /// <summary>
         /// Calculates practical CNC router / milling spindle RPM, XY/Z feeds, and stepdown ap.
-        /// materialIdx: 0=Alu, 1=Steel, 2=Plastic, 3=Wood/Plywood, 4=Brass/Copper.
+        /// materialIdx: 0=Alu, 1=Steel, 2=Plastic, 3=Wood/Plywood, 4=Brass/Copper, 5=Stainless, 6=Composite/FR4.
         /// </summary>
         public static SpeedsFeedsResult Calculate(int materialIdx, double toolD, int flutes, int maxRpm)
         {
+            return Calculate(materialIdx, toolD, flutes, maxRpm, 50.0, 0, 1);
+        }
+
+        public static SpeedsFeedsResult Calculate(int materialIdx, double toolD, int flutes, int maxRpm, double stepPct)
+        {
+            return Calculate(materialIdx, toolD, flutes, maxRpm, stepPct, 0, 1);
+        }
+
+        public static SpeedsFeedsResult Calculate(int materialIdx, double toolD, int flutes, int maxRpm, double stepPct, int toolTypeIdx, int rigidityIdx)
+        {
             double d = Math.Max(0.5, toolD);
             int z = Math.Max(1, Math.Min(8, flutes));
-            int rpmCap = Math.Max(3000, maxRpm);
+            int rpmCap = Math.Max(800, maxRpm);
 
             double vc;        // m/min
             double fzBase6;   // chip load at D=6mm (mm/tooth)
@@ -68,6 +95,18 @@ namespace NcStudioProbeGen
                     apFactor = 0.15;
                     plungeRatio = 0.25;
                     break;
+                case 5: // Stainless steel AISI 304
+                    vc = 35.0;
+                    fzBase6 = 0.012;
+                    apFactor = 0.06;
+                    plungeRatio = 0.18;
+                    break;
+                case 6: // Composite / FR4 / G10
+                    vc = 140.0;
+                    fzBase6 = 0.022;
+                    apFactor = 0.25;
+                    plungeRatio = 0.25;
+                    break;
                 default: // 0 = Aluminum D16T / AMg
                     vc = 180.0;
                     fzBase6 = 0.030;
@@ -76,16 +115,32 @@ namespace NcStudioProbeGen
                     break;
             }
 
+            // Tool coating / material multiplier
+            if (toolTypeIdx == 1) { vc *= 1.25; fzBase6 *= 1.05; }      // Coated carbide
+            else if (toolTypeIdx == 2) { vc *= 0.45; fzBase6 *= 0.75; } // HSS
+            else if (toolTypeIdx == 3) { z = 1; vc *= 1.15; fzBase6 *= 1.35; } // Single-flute
+
+            // Machine rigidity multiplier
+            if (rigidityIdx == 0) { apFactor *= 0.55; fzBase6 *= 0.75; }      // Hobby / light
+            else if (rigidityIdx == 2) { apFactor *= 1.40; fzBase6 *= 1.20; } // Heavy industrial
+
             // Scale chip load proportionally with tool diameter (clamped for micro/large tools)
             double dScale = Math.Max(0.25, Math.Min(2.5, d / 6.0));
             double fz = fzBase6 * dScale;
 
             double rawRpm = (vc * 1000.0) / (Math.PI * d);
             int rpm = (int)(Math.Round(rawRpm / 500.0) * 500.0);
-            if (rpm < 3000) rpm = 3000;
+            if (rpm < 800) rpm = 800;
             if (rpm > rpmCap) rpm = rpmCap;
 
-            double rawFxy = rpm * z * fz;
+            // Radial chip thinning factor when stepover < 50% (clamped <= 1.5x)
+            double rct = 1.0;
+            double aeFrac = Math.Max(0.05, Math.Min(1.0, stepPct / 100.0));
+            if (aeFrac < 0.5)
+                rct = Math.Min(1.5, 1.0 / Math.Sqrt(Math.Max(0.1, 4.0 * aeFrac * (1.0 - aeFrac))));
+            double effFz = fz * rct;
+
+            double rawFxy = rpm * z * effFz;
             double fxy = Math.Max(60.0, Math.Round(rawFxy / 10.0) * 10.0);
             double fzPlunge = Math.Max(30.0, Math.Round((fxy * plungeRatio) / 10.0) * 10.0);
             double fEntry = Math.Max(40.0, Math.Round((fxy * 0.5) / 10.0) * 10.0);
@@ -107,10 +162,13 @@ namespace NcStudioProbeGen
             result = Calculate(0, initialToolD, 2, 24000);
 
             using (Form dlg = new Form())
+            using (Font dlgFont = new Font("Segoe UI", 9.0F))
+            using (Font monoFont = new Font("Consolas", 9.0F))
+            using (Font boldFont = new Font("Segoe UI", 8.8F, FontStyle.Bold))
             using (ToolTip tip = new ToolTip())
             {
                 dlg.Text = "Калькулятор режимов резания";
-                dlg.Size = new Size(410, 340);
+                dlg.Size = new Size(420, 420);
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dlg.MaximizeBox = false;
@@ -118,7 +176,7 @@ namespace NcStudioProbeGen
                 dlg.KeyPreview = true;
                 dlg.BackColor = Color.FromArgb(24, 29, 38);
                 dlg.ForeColor = Color.White;
-                dlg.Font = new Font("Segoe UI", 9.0F);
+                dlg.Font = dlgFont;
 
                 Color inputBg = Color.FromArgb(17, 21, 28);
                 Color errorBg = Color.FromArgb(80, 30, 30);
@@ -128,7 +186,7 @@ namespace NcStudioProbeGen
                 ComboBox cbMat = new ComboBox
                 {
                     Location = new Point(158, y),
-                    Size = new Size(220, 24),
+                    Size = new Size(230, 24),
                     DropDownStyle = ComboBoxStyle.DropDownList,
                     BackColor = inputBg,
                     ForeColor = Color.White,
@@ -137,6 +195,36 @@ namespace NcStudioProbeGen
                 cbMat.Items.AddRange(MaterialNames);
                 cbMat.SelectedIndex = 0;
                 tip.SetToolTip(cbMat, "Выберите материал заготовки для расчёта режимов резания");
+                y += 32;
+
+                Label lToolType = new Label { Text = "Тип инструмента:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
+                ComboBox cbToolType = new ComboBox
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(230, 24),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    AccessibleName = "Тип и покрытие инструмента"
+                };
+                cbToolType.Items.AddRange(ToolTypeNames);
+                cbToolType.SelectedIndex = 0;
+                tip.SetToolTip(cbToolType, "Учитывает покрытие (TiAlN/DLC), HSS или одноперую геометрию");
+                y += 32;
+
+                Label lRig = new Label { Text = "Жёсткость станка:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
+                ComboBox cbRig = new ComboBox
+                {
+                    Location = new Point(158, y),
+                    Size = new Size(230, 24),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    BackColor = inputBg,
+                    ForeColor = Color.White,
+                    AccessibleName = "Жёсткость станка"
+                };
+                cbRig.Items.AddRange(MachineRigidityNames);
+                cbRig.SelectedIndex = 1;
+                tip.SetToolTip(cbRig, "Корректирует глубину прохода ap и подачу на зуб fz");
                 y += 34;
 
                 Label lDia = new Label { Text = "Диаметр фрезы D (мм):", Location = new Point(16, y + 3), Size = new Size(140, 22) };
@@ -177,16 +265,16 @@ namespace NcStudioProbeGen
                     Text = "24000",
                     AccessibleName = "Максимальные обороты шпинделя"
                 };
-                tip.SetToolTip(tbMaxRpm, "Ограничение оборотов шпинделя (минимум 3000 об/мин)");
-                y += 38;
+                tip.SetToolTip(tbMaxRpm, "Ограничение оборотов шпинделя (минимум 800 об/мин)");
+                y += 36;
 
                 Label lblOut = new Label
                 {
                     Location = new Point(16, y),
-                    Size = new Size(364, 92),
+                    Size = new Size(372, 92),
                     BackColor = inputBg,
                     ForeColor = Color.FromArgb(146, 238, 155),
-                    Font = new Font("Consolas", 9.0F),
+                    Font = monoFont,
                     Padding = new Padding(8),
                     BorderStyle = BorderStyle.FixedSingle,
                     AccessibleName = "Рассчитанные режимы резания"
@@ -196,12 +284,12 @@ namespace NcStudioProbeGen
                 Button btnApply = new Button
                 {
                     Text = "Применить к операции",
-                    Location = new Point(126, 260),
+                    Location = new Point(134, y + 102),
                     Size = new Size(162, 30),
                     BackColor = Color.FromArgb(35, 134, 54),
                     ForeColor = Color.White,
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font("Segoe UI", 8.8F, FontStyle.Bold),
+                    Font = boldFont,
                     AccessibleName = "Применить рассчитанные режимы к операции"
                 };
                 btnApply.Click += delegate { applied = true; dlg.DialogResult = DialogResult.OK; dlg.Close(); };
@@ -210,7 +298,7 @@ namespace NcStudioProbeGen
                 Button btnCancel = new Button
                 {
                     Text = "Отмена",
-                    Location = new Point(296, 260),
+                    Location = new Point(304, y + 102),
                     Size = new Size(84, 30),
                     BackColor = Color.FromArgb(52, 62, 82),
                     ForeColor = Color.White,
@@ -230,7 +318,7 @@ namespace NcStudioProbeGen
                         && !double.IsNaN(d) && !double.IsInfinity(d) && d >= 0.5;
                     int cap = 0;
                     bool capValid = int.TryParse(tbMaxRpm.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out cap)
-                        && cap >= 3000;
+                        && cap >= 800;
 
                     tbDia.BackColor = dValid ? inputBg : errorBg;
                     tbMaxRpm.BackColor = capValid ? inputBg : errorBg;
@@ -242,12 +330,12 @@ namespace NcStudioProbeGen
                         lblOut.ForeColor = Color.FromArgb(255, 140, 140);
                         lblOut.Text = "Проверьте выделенные поля:\r\n" +
                             "- Диаметр фрезы D должен быть числом >= 0.5 мм\r\n" +
-                            "- Макс. обороты шпинделя >= 3000 об/мин";
+                            "- Макс. обороты шпинделя >= 800 об/мин";
                         return;
                     }
 
                     lblOut.ForeColor = Color.FromArgb(146, 238, 155);
-                    liveRes = Calculate(cbMat.SelectedIndex, d, (int)nudFlutes.Value, cap);
+                    liveRes = Calculate(cbMat.SelectedIndex, d, (int)nudFlutes.Value, cap, 50.0, cbToolType.SelectedIndex, cbRig.SelectedIndex);
                     lblOut.Text = string.Format(CultureInfo.InvariantCulture,
                         "Обороты S   : {0} об/мин (Vc={1:0.#} м/мин)\r\n" +
                         "Подача Fxy  : {2:0.#} мм/мин (fz={3:0.####} мм/зуб)\r\n" +
@@ -258,12 +346,14 @@ namespace NcStudioProbeGen
                 };
 
                 cbMat.SelectedIndexChanged += delegate { recalc(); };
+                cbToolType.SelectedIndexChanged += delegate { recalc(); };
+                cbRig.SelectedIndexChanged += delegate { recalc(); };
                 tbDia.TextChanged += delegate { recalc(); };
                 nudFlutes.ValueChanged += delegate { recalc(); };
                 tbMaxRpm.TextChanged += delegate { recalc(); };
                 recalc();
 
-                dlg.Controls.AddRange(new Control[] { lMat, cbMat, lDia, tbDia, lFlutes, nudFlutes, lMaxRpm, tbMaxRpm, lblOut, btnApply, btnCancel });
+                dlg.Controls.AddRange(new Control[] { lMat, cbMat, lToolType, cbToolType, lRig, cbRig, lDia, tbDia, lFlutes, nudFlutes, lMaxRpm, tbMaxRpm, lblOut, btnApply, btnCancel });
                 dlg.ShowDialog(owner);
 
                 if (applied) result = liveRes;

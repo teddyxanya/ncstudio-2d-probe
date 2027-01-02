@@ -50,7 +50,7 @@ namespace NcStudioProbeGen
             FastenerSizeSpec spec = StandardSizes[sizeIdx];
             WorkpieceSpec wp = proj.Workpiece ?? new WorkpieceSpec();
 
-            double throughDepth = Math.Max(1.0, wp.Thickness - Math.Max(0.0, startZ) + 0.5);
+            double throughDepth = Math.Max(1.0, wp.Thickness + Math.Max(0.0, wp.StockBottomZ) - Math.Max(0.0, startZ) + 0.5);
             double effToolD = Math.Max(1.0, toolD);
             bool drillThrough = (effToolD >= spec.ThroughD - 0.15);
 
@@ -114,6 +114,9 @@ namespace NcStudioProbeGen
             toolD = 3.0;
 
             using (Form dlg = new Form())
+            using (Font dlgFont = new Font("Segoe UI", 9.0F))
+            using (Font monoFont = new Font("Consolas", 8.8F))
+            using (Font boldFont = new Font("Segoe UI", 8.8F, FontStyle.Bold))
             using (ToolTip tip = new ToolTip())
             {
             dlg.Text = "Отверстие под стандартный винт (DIN 912 / DIN 7991)";
@@ -125,7 +128,7 @@ namespace NcStudioProbeGen
             dlg.KeyPreview = true;
             dlg.BackColor = Color.FromArgb(24, 29, 38);
             dlg.ForeColor = Color.White;
-            dlg.Font = new Font("Segoe UI", 9.0F);
+            dlg.Font = dlgFont;
 
             int y = 14;
             Label lStd = new Label { Text = "Стандарт винта:", Location = new Point(16, y + 3), Size = new Size(135, 22) };
@@ -175,7 +178,7 @@ namespace NcStudioProbeGen
                 Size = new Size(385, 86),
                 BackColor = Color.FromArgb(17, 21, 28),
                 ForeColor = Color.FromArgb(146, 238, 155),
-                Font = new Font("Consolas", 8.8F),
+                Font = monoFont,
                 Padding = new Padding(8),
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -214,7 +217,8 @@ namespace NcStudioProbeGen
             readNum = delegate(TextBox tb, double minVal, bool checkMin, string name)
             {
                 double v;
-                if (double.TryParse(tb.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && (!checkMin || v >= minVal))
+                if (double.TryParse(tb.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) &&
+                    !double.IsNaN(v) && !double.IsInfinity(v) && (!checkMin || v >= minVal))
                 { tb.BackColor = inputBg; return v; }
                 validAll = false;
                 tb.BackColor = errBg;
@@ -240,7 +244,7 @@ namespace NcStudioProbeGen
                 BackColor = Color.FromArgb(35, 134, 54),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 8.8F, FontStyle.Bold)
+                Font = boldFont
             };
             btnOk.Click += delegate
             {

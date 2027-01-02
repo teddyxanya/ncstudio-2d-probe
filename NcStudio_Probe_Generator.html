@@ -712,15 +712,15 @@ function probeBlock(axis, dir, hitIsOne, portN, maxDist) {
 }
 
 function generateGcode() {
-  var ball = numVal('p_ball', 2.0);
-  var fast = numVal('p_fast', 150);
-  var slow = numVal('p_slow', 25);
-  var zfast = numVal('p_zfast', 80);
-  var zslow = numVal('p_zslow', 15);
-  var zsafe = numVal('p_zsafe', 5.0);
+  var ball = Math.max(0.1, numVal('p_ball', 2.0));
+  var fast = Math.max(1.0, numVal('p_fast', 150));
+  var slow = Math.max(1.0, numVal('p_slow', 25));
+  var zfast = Math.max(1.0, numVal('p_zfast', 80));
+  var zslow = Math.max(1.0, numVal('p_zslow', 15));
+  var zsafe = Math.max(0.5, numVal('p_zsafe', 5.0));
   var zoffset = numVal('p_zoffset', 0.0);
-  var move = numVal('p_move', 500);
-  var ret  = numVal('p_ret', 2.0);
+  var move = Math.max(1.0, numVal('p_move', 500));
+  var ret  = Math.max(0.1, numVal('p_ret', 2.0));
   var maxDist = numVal('p_maxdist', 30);
   var shift = numVal('p_shift', 15.0);
   var wx   = numVal('p_wx', 40.0);
@@ -799,7 +799,11 @@ function generateGcode() {
       lines.push("#8=" + fmt(shift) + "  ' Step off edge into air (mm)");
       lines.push("' === STEP 1: Find Z=0 on top surface ===");
       lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
-      lines.push("G92 Z0");
+      if (!noZero) {
+        lines.push("G92 Z0");
+      } else {
+        lines.push("' Z zeroing disabled (check mode)");
+      }
       lines.push("G90 G01 Z=#16 F=#17");
       lines.push("' === STEP 2: Step off edge & drop ===");
       lines.push("G91 G01 " + axis + "=" + opp + "#8 F=#5");
@@ -828,7 +832,11 @@ function generateGcode() {
       lines.push("G92 X0 Y0");
       lines.push("' === STEP 1: Find Z=0 on top near corner ===");
       lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
-      lines.push("G92 Z0");
+      if (!noZero) {
+        lines.push("G92 Z0");
+      } else {
+        lines.push("' Z zeroing disabled (check mode)");
+      }
       lines.push("G90 G01 Z=#16 F=#17");
       lines.push("' === STEP 2: Step off X edge & probe X ===");
       lines.push("G91 G01 X=" + osx + "(#8+10) F=#5");
@@ -961,7 +969,11 @@ function generateGcode() {
       lines.push("");
       lines.push("' === STEP 0: Find Z=0 on top surface ===");
       lines.push(probeBlock('Z', -1, hitIsOne, portN, maxDist));
-      lines.push("G92 Z0");
+      if (!noZero) {
+        lines.push("G92 Z0");
+      } else {
+        lines.push("' Z zeroing disabled (check mode)");
+      }
       lines.push("G90 G01 Z=#16 F=#17");
       lines.push("");
     }
@@ -1049,6 +1061,7 @@ function generateGcode() {
     lines.push("G91 G01 Y=" + (yDir > 0 ? "-#6" : "#6") + " F=#5");
     lines.push("G90");
     lines.push("' Exact circumcenter: Xc=(x1+x2)/2, Yc=(y3*y3 + x1*x2)/(2*y3)");
+    lines.push("IF(ABS(#22)<0.001) M801 \"|E|DIV BY ZERO\"; M00;");
     lines.push("#26=(#20+#21)/2");
     lines.push("#27=((#22*#22)+(#20*#21))/(2*#22)");
     lines.push("G90 G01 X=#26 Y=#27 F=#5");

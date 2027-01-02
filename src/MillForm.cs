@@ -15,6 +15,7 @@ namespace NcStudioProbeGen
         public double X1, Y1, Z1, X2, Y2, Z2;
         public int Kind; // 0 = rapid, 1 = cut, 2 = part outline, 3 = lead-in/out/ramp
         public int OpId = -1;
+        public double Feed = 0.0;
         public ToolpathSeg(double x1, double y1, double x2, double y2, int kind)
         {
             X1 = x1; Y1 = y1; Z1 = 0; X2 = x2; Y2 = y2; Z2 = 0; Kind = kind;
@@ -22,6 +23,10 @@ namespace NcStudioProbeGen
         public ToolpathSeg(double x1, double y1, double z1, double x2, double y2, double z2, int kind)
         {
             X1 = x1; Y1 = y1; Z1 = z1; X2 = x2; Y2 = y2; Z2 = z2; Kind = kind;
+        }
+        public ToolpathSeg(double x1, double y1, double z1, double x2, double y2, double z2, int kind, double feed)
+        {
+            X1 = x1; Y1 = y1; Z1 = z1; X2 = x2; Y2 = y2; Z2 = z2; Kind = kind; Feed = feed;
         }
     }
 
@@ -303,7 +308,8 @@ namespace NcStudioProbeGen
         {
             if (val == null) return def;
             double v;
-            if (double.TryParse(val.ToString().Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            if (double.TryParse(val.ToString().Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v)
+                && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
             return def;
         }
@@ -523,7 +529,7 @@ namespace NcStudioProbeGen
         private ComboBox cbSetupSide;
         private TextBox tbTabsCount, tbTabsWidth, tbTabsHeight;
         private TextBox tbTextEngrave, tbTextHeight, tbTextDepth, tbTextPassZ, tbTextToolD, tbTextAngle;
-        private CheckBox chkTextMirrorX;
+        private CheckBox chkTextMirrorX, chkTextVCarve;
         private TextBox tbBaseX, tbBaseY, tbBaseZ, tbMillProbeF, tbMillProbeZF;
         private TextBox tbPartAngle, tbPartThick;
         private CheckBox chkApplyAngle, chkPauseToolChange;
@@ -577,7 +583,7 @@ namespace NcStudioProbeGen
 
         // RectPocket controls
         private TextBox tbPocketX, tbPocketY, tbPocketDepth, tbPocketPassZ, tbPocketToolD, tbPocketStepPct, tbPocketCornerR, tbPrevToolD, tbFinishAllowance;
-        private CheckBox chkPocketFinish, chkRestMachining;
+        private CheckBox chkPocketFinish, chkRestMachining, chkAdaptivePocket;
 
         // HoleGrid controls
         private TextBox tbGridHoleD, tbGridDepth, tbGridToolD, tbGridPitchOrPeck, tbGridStepX, tbGridStepY, tbGridCountX, tbGridCountY;
@@ -592,7 +598,7 @@ namespace NcStudioProbeGen
 
         // Contour controls
         private TextBox tbContourDepth, tbContourPassZ, tbContourToolD;
-        private CheckBox chkContourClosed;
+        private CheckBox chkContourClosed, chkContourPocketFill, chkContourVCarve;
         private Label lblContourInfo;
 
         // Boss controls
@@ -605,6 +611,8 @@ namespace NcStudioProbeGen
 
         // Common & Advanced controls
         private TextBox tbFeedEntry, tbLeadSize, tbRampDeg, tbOverlap;
+        private TextBox tbDwellMs, tbVCarveAngle;
+        private CheckBox chkThreadRightHand;
         private TextBox tbSpindle, tbFeedXY, tbFeedZ, tbSafeZ, tbApproachZ, tbMillCode;
         private List<ScanPoint> millProbePoints = new List<ScanPoint>();
         private List<MeasuredFeature> cachedFeatures = new List<MeasuredFeature>();
@@ -1014,6 +1022,9 @@ namespace NcStudioProbeGen
                 if (chkUseG02G03 != null) chkUseG02G03.Checked = op.UseG02G03;
                 if (chkPauseToolChange != null) chkPauseToolChange.Checked = op.PauseOnToolChange;
                 if (tbFinishAllowance != null) tbFinishAllowance.Text = FmtM(op.FinishAllowance);
+                if (tbDwellMs != null) tbDwellMs.Text = op.DwellMs.ToString(CultureInfo.InvariantCulture);
+                if (tbVCarveAngle != null) tbVCarveAngle.Text = FmtM(op.VCarveAngleDeg);
+                if (chkThreadRightHand != null) chkThreadRightHand.Checked = op.ThreadRightHand;
 
                 // Kind-specific
                 if (op.Kind == CamOpKind.Chamfer45)
@@ -1063,11 +1074,11 @@ namespace NcStudioProbeGen
                 }
                 else if (op.Kind == CamOpKind.HoleSingle)
                 {
-                    if (cbBoreMode != null) cbBoreMode.SelectedIndex = (op.HoleMode == 1) ? 1 : 0;
+                    if (cbBoreMode != null) cbBoreMode.SelectedIndex = (op.HoleMode >= 0 && op.HoleMode <= 2) ? op.HoleMode : 0;
                     if (tbBoreHoleD != null) tbBoreHoleD.Text = FmtM(op.HoleD);
                     if (tbBoreDepth != null) tbBoreDepth.Text = FmtM(op.Depth);
                     if (tbBoreToolD != null) tbBoreToolD.Text = FmtM(op.ToolD);
-                    if (tbBorePitchZ != null) tbBorePitchZ.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : op.PitchZ);
+                    if (tbBorePitchZ != null) tbBorePitchZ.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : (op.HoleMode == 2 ? op.ThreadPitch : op.PitchZ));
                     if (chkBoreSpring != null) chkBoreSpring.Checked = op.SpringPass;
                 }
                 else if (op.Kind == CamOpKind.RectPocket)
@@ -1086,14 +1097,15 @@ namespace NcStudioProbeGen
                         tbPrevToolD.Enabled = op.RestMachining;
                     }
                     if (chkPocketFinish != null) chkPocketFinish.Checked = op.FinishWall;
+                    if (chkAdaptivePocket != null) chkAdaptivePocket.Checked = (op.PocketStrategy == 1);
                 }
                 else if (op.Kind == CamOpKind.HoleGrid)
                 {
-                    if (cbGridMode != null) cbGridMode.SelectedIndex = (op.HoleMode == 1) ? 1 : 0;
+                    if (cbGridMode != null) cbGridMode.SelectedIndex = (op.HoleMode >= 0 && op.HoleMode <= 2) ? op.HoleMode : 0;
                     if (tbGridHoleD != null) tbGridHoleD.Text = FmtM(op.HoleD);
                     if (tbGridDepth != null) tbGridDepth.Text = FmtM(op.Depth);
                     if (tbGridToolD != null) tbGridToolD.Text = FmtM(op.ToolD);
-                    if (tbGridPitchOrPeck != null) tbGridPitchOrPeck.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : op.PitchZ);
+                    if (tbGridPitchOrPeck != null) tbGridPitchOrPeck.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : (op.HoleMode == 2 ? op.ThreadPitch : op.PitchZ));
                     if (tbGridStepX != null) tbGridStepX.Text = FmtM(op.StepX);
                     if (tbGridStepY != null) tbGridStepY.Text = FmtM(op.StepY);
                     if (tbGridCountX != null) tbGridCountX.Text = op.CountX.ToString(CultureInfo.InvariantCulture);
@@ -1101,11 +1113,11 @@ namespace NcStudioProbeGen
                 }
                 else if (op.Kind == CamOpKind.HoleCircle)
                 {
-                    if (cbCircleMode != null) cbCircleMode.SelectedIndex = (op.HoleMode == 1) ? 1 : 0;
+                    if (cbCircleMode != null) cbCircleMode.SelectedIndex = (op.HoleMode >= 0 && op.HoleMode <= 2) ? op.HoleMode : 0;
                     if (tbCircleHoleD != null) tbCircleHoleD.Text = FmtM(op.HoleD);
                     if (tbCircleDepth != null) tbCircleDepth.Text = FmtM(op.Depth);
                     if (tbCircleToolD != null) tbCircleToolD.Text = FmtM(op.ToolD);
-                    if (tbCirclePitchOrPeck != null) tbCirclePitchOrPeck.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : op.PitchZ);
+                    if (tbCirclePitchOrPeck != null) tbCirclePitchOrPeck.Text = FmtM(op.HoleMode == 1 ? op.PeckZ : (op.HoleMode == 2 ? op.ThreadPitch : op.PitchZ));
                     if (tbCirclePcd != null) tbCirclePcd.Text = FmtM(op.CircleDiameter);
                     if (tbCircleCount != null) tbCircleCount.Text = op.CircleCount.ToString(CultureInfo.InvariantCulture);
                     if (tbCircleStartAng != null) tbCircleStartAng.Text = FmtM(op.StartAngleDeg);
@@ -1133,6 +1145,8 @@ namespace NcStudioProbeGen
                     if (tbTabsWidth != null) tbTabsWidth.Text = FmtM(op.TabsWidth);
                     if (tbTabsHeight != null) tbTabsHeight.Text = FmtM(op.TabsHeight);
                     if (chkContourClosed != null) chkContourClosed.Checked = (op.Contour != null) ? op.Contour.Closed : true;
+                    if (chkContourPocketFill != null) chkContourPocketFill.Checked = op.ContourPocketFill;
+                    if (chkContourVCarve != null) chkContourVCarve.Checked = op.VCarveEnabled;
                     UpdateContourInfoLabel(op);
                 }
                 else if (op.Kind == CamOpKind.Boss)
@@ -1166,6 +1180,7 @@ namespace NcStudioProbeGen
                     if (tbTextToolD != null) tbTextToolD.Text = FmtM(op.ToolD);
                     if (tbTextAngle != null) tbTextAngle.Text = FmtM(op.TextAngleDeg);
                     if (chkTextMirrorX != null) chkTextMirrorX.Checked = op.TextMirrorX;
+                    if (chkTextVCarve != null) chkTextVCarve.Checked = op.VCarveEnabled;
                 }
             }
             finally { suppressMillRegen = false; }
@@ -1250,6 +1265,9 @@ namespace NcStudioProbeGen
             if (chkUseG02G03 != null) op.UseG02G03 = chkUseG02G03.Checked;
             if (chkPauseToolChange != null) op.PauseOnToolChange = chkPauseToolChange.Checked;
             if (tbFinishAllowance != null) op.FinishAllowance = Math.Max(0.0, ParseM(tbFinishAllowance, 0.15));
+            if (tbDwellMs != null) op.DwellMs = Math.Max(0, Math.Min(60000, (int)Math.Round(ParseM(tbDwellMs, 0.0))));
+            if (tbVCarveAngle != null) op.VCarveAngleDeg = Math.Max(15.0, Math.Min(150.0, ParseM(tbVCarveAngle, 90.0)));
+            if (chkThreadRightHand != null) op.ThreadRightHand = chkThreadRightHand.Checked;
 
             if (kind == CamOpKind.Chamfer45)
             {
@@ -1300,12 +1318,14 @@ namespace NcStudioProbeGen
             }
             else if (kind == CamOpKind.HoleSingle)
             {
-                op.HoleMode = (cbBoreMode != null && cbBoreMode.SelectedIndex == 1) ? 1 : 0;
+                op.HoleMode = (cbBoreMode != null && cbBoreMode.SelectedIndex >= 0 && cbBoreMode.SelectedIndex <= 2) ? cbBoreMode.SelectedIndex : 0;
                 op.HoleD = Math.Max(0.5, ParseM(tbBoreHoleD, 20.0));
                 op.Depth = Math.Max(0.1, ParseM(tbBoreDepth, 10.0));
                 op.ToolD = Math.Max(0.5, ParseM(tbBoreToolD, 6.0));
-                double pv = Math.Max(0.05, ParseM(tbBorePitchZ, (op.HoleMode == 1) ? 3.0 : 0.5));
-                if (op.HoleMode == 1) op.PeckZ = pv; else op.PitchZ = pv;
+                double pv = Math.Max(0.05, ParseM(tbBorePitchZ, (op.HoleMode == 1) ? 3.0 : (op.HoleMode == 2 ? 1.0 : 0.5)));
+                if (op.HoleMode == 1) op.PeckZ = pv;
+                else if (op.HoleMode == 2) op.ThreadPitch = Math.Max(0.2, pv);
+                else op.PitchZ = pv;
                 if (chkBoreSpring != null) op.SpringPass = chkBoreSpring.Checked;
             }
             else if (kind == CamOpKind.RectPocket)
@@ -1320,15 +1340,18 @@ namespace NcStudioProbeGen
                 if (chkRestMachining != null) op.RestMachining = chkRestMachining.Checked;
                 if (tbPrevToolD != null) op.PrevToolD = Math.Max(0.0, ParseM(tbPrevToolD, 0.0));
                 if (chkPocketFinish != null) op.FinishWall = chkPocketFinish.Checked;
+                if (chkAdaptivePocket != null) op.PocketStrategy = chkAdaptivePocket.Checked ? 1 : 0;
             }
             else if (kind == CamOpKind.HoleGrid)
             {
-                op.HoleMode = (cbGridMode != null && cbGridMode.SelectedIndex == 1) ? 1 : 0;
+                op.HoleMode = (cbGridMode != null && cbGridMode.SelectedIndex >= 0 && cbGridMode.SelectedIndex <= 2) ? cbGridMode.SelectedIndex : 0;
                 op.HoleD = Math.Max(0.5, ParseM(tbGridHoleD, 6.0));
                 op.Depth = Math.Max(0.1, ParseM(tbGridDepth, 10.0));
                 op.ToolD = Math.Max(0.5, ParseM(tbGridToolD, 6.0));
-                double pv = Math.Max(0.05, ParseM(tbGridPitchOrPeck, (op.HoleMode == 1) ? 3.0 : 0.5));
-                if (op.HoleMode == 1) op.PeckZ = pv; else op.PitchZ = pv;
+                double pv = Math.Max(0.05, ParseM(tbGridPitchOrPeck, (op.HoleMode == 1) ? 3.0 : (op.HoleMode == 2 ? 1.0 : 0.5)));
+                if (op.HoleMode == 1) op.PeckZ = pv;
+                else if (op.HoleMode == 2) op.ThreadPitch = Math.Max(0.2, pv);
+                else op.PitchZ = pv;
                 op.StepX = ParseM(tbGridStepX, 25.0);
                 op.StepY = ParseM(tbGridStepY, 20.0);
                 op.CountX = (int)Math.Round(ParseM(tbGridCountX, 3));
@@ -1336,12 +1359,14 @@ namespace NcStudioProbeGen
             }
             else if (kind == CamOpKind.HoleCircle)
             {
-                op.HoleMode = (cbCircleMode != null && cbCircleMode.SelectedIndex == 1) ? 1 : 0;
+                op.HoleMode = (cbCircleMode != null && cbCircleMode.SelectedIndex >= 0 && cbCircleMode.SelectedIndex <= 2) ? cbCircleMode.SelectedIndex : 0;
                 op.HoleD = Math.Max(0.5, ParseM(tbCircleHoleD, 10.0));
                 op.Depth = Math.Max(0.1, ParseM(tbCircleDepth, 10.0));
                 op.ToolD = Math.Max(0.5, ParseM(tbCircleToolD, 6.0));
-                double pv = Math.Max(0.05, ParseM(tbCirclePitchOrPeck, (op.HoleMode == 1) ? 3.0 : 0.5));
-                if (op.HoleMode == 1) op.PeckZ = pv; else op.PitchZ = pv;
+                double pv = Math.Max(0.05, ParseM(tbCirclePitchOrPeck, (op.HoleMode == 1) ? 3.0 : (op.HoleMode == 2 ? 1.0 : 0.5)));
+                if (op.HoleMode == 1) op.PeckZ = pv;
+                else if (op.HoleMode == 2) op.ThreadPitch = Math.Max(0.2, pv);
+                else op.PitchZ = pv;
                 op.CircleDiameter = ParseM(tbCirclePcd, 50.0);
                 op.CircleCount = (int)Math.Round(ParseM(tbCircleCount, 6));
                 op.StartAngleDeg = ParseM(tbCircleStartAng, 0.0);
@@ -1370,6 +1395,8 @@ namespace NcStudioProbeGen
                 if (tbTabsHeight != null) op.TabsHeight = Math.Max(0.1, ParseM(tbTabsHeight, 1.5));
                 if (op.Contour == null) op.Contour = new ContourPath();
                 if (chkContourClosed != null) op.Contour.Closed = chkContourClosed.Checked;
+                if (chkContourPocketFill != null) op.ContourPocketFill = chkContourPocketFill.Checked;
+                if (chkContourVCarve != null) op.VCarveEnabled = chkContourVCarve.Checked;
                 UpdateContourInfoLabel(op);
             }
             else if (kind == CamOpKind.Boss)
@@ -1399,6 +1426,7 @@ namespace NcStudioProbeGen
                 if (tbTextToolD != null) op.ToolD = Math.Max(0.2, ParseM(tbTextToolD, 3.0));
                 if (tbTextAngle != null) op.TextAngleDeg = ParseM(tbTextAngle, 0.0);
                 if (chkTextMirrorX != null) op.TextMirrorX = chkTextMirrorX.Checked;
+                if (chkTextVCarve != null) op.VCarveEnabled = chkTextVCarve.Checked;
             }
         }
 
@@ -1490,6 +1518,13 @@ namespace NcStudioProbeGen
             dst["mill_pocket_steppct"] = tbPocketStepPct.Text;
             dst["mill_pocket_finish"] = chkPocketFinish.Checked ? "1" : "0";
             dst["mill_finish_allow"] = tbFinishAllowance.Text;
+            if (tbDwellMs != null) dst["mill_dwell_ms"] = tbDwellMs.Text;
+            if (tbVCarveAngle != null) dst["mill_vcarve_angle"] = tbVCarveAngle.Text;
+            if (chkThreadRightHand != null) dst["mill_thread_rh"] = chkThreadRightHand.Checked ? "1" : "0";
+            if (chkAdaptivePocket != null) dst["mill_adaptive_pocket"] = chkAdaptivePocket.Checked ? "1" : "0";
+            if (chkContourPocketFill != null) dst["mill_contour_pocket_fill"] = chkContourPocketFill.Checked ? "1" : "0";
+            if (chkContourVCarve != null) dst["mill_contour_vcarve"] = chkContourVCarve.Checked ? "1" : "0";
+            if (chkTextVCarve != null) dst["mill_text_vcarve"] = chkTextVCarve.Checked ? "1" : "0";
             dst["mill_spindle"] = tbSpindle.Text;
             dst["mill_feedxy"] = tbFeedXY.Text;
             dst["mill_feedz"] = tbFeedZ.Text;
@@ -1550,6 +1585,13 @@ namespace NcStudioProbeGen
                 SetTextSafe(tbPocketStepPct, src, "mill_pocket_steppct");
                 SetCheckSafe(chkPocketFinish, src, "mill_pocket_finish");
                 SetTextSafe(tbFinishAllowance, src, "mill_finish_allow");
+                SetTextSafe(tbDwellMs, src, "mill_dwell_ms");
+                SetTextSafe(tbVCarveAngle, src, "mill_vcarve_angle");
+                SetCheckSafe(chkThreadRightHand, src, "mill_thread_rh");
+                SetCheckSafe(chkAdaptivePocket, src, "mill_adaptive_pocket");
+                SetCheckSafe(chkContourPocketFill, src, "mill_contour_pocket_fill");
+                SetCheckSafe(chkContourVCarve, src, "mill_contour_vcarve");
+                SetCheckSafe(chkTextVCarve, src, "mill_text_vcarve");
                 SetTextSafe(tbSpindle, src, "mill_spindle");
                 SetTextSafe(tbFeedXY, src, "mill_feedxy");
                 SetTextSafe(tbFeedZ, src, "mill_feedz");
@@ -2437,11 +2479,28 @@ namespace NcStudioProbeGen
 
             tbFinishAllowance = MakeTb("0.15", 190, ay + 24, 108);
             pnlAdvanced.Controls.Add(tbFinishAllowance);
+            ay += 54;
 
-            pnlAdvanced.Height = ay + 54;
+            AddMillPair(pnlAdvanced, "Выдержка дна (мс):", "0", out tbDwellMs,
+                                     "Угол V-гравера (°):", "90", out tbVCarveAngle, ay); ay += 46;
+
+            chkThreadRightHand = new CheckBox();
+            chkThreadRightHand.Text = "Правая резьба (RH) — снять для левой (LH)";
+            chkThreadRightHand.Checked = true;
+            chkThreadRightHand.Location = new Point(8, ay);
+            chkThreadRightHand.Size = new Size(288, 22);
+            chkThreadRightHand.ForeColor = Color.FromArgb(200, 225, 255);
+            chkThreadRightHand.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
+            pnlAdvanced.Controls.Add(chkThreadRightHand);
+
+            pnlAdvanced.Height = ay + 30;
 
             // === RIGHT AREA (hidden in HostedMode) ===
             BuildRightStandaloneArea();
+
+            millTip.SetToolTip(tbDwellMs, "Пауза G04 P<мс> на дне отверстия при сверлении/зенковании (0 = выкл).");
+            millTip.SetToolTip(tbVCarveAngle, "Угол при вершине V-гравера (обычно 60° или 90°) для расчёта переменной глубины V-Carve.");
+            millTip.SetToolTip(chkThreadRightHand, "Направление резьбофрезерования: включено = правая (RH, G03 снизу вверх), выключено = левая (LH, G02 снизу вверх).");
 
             millTip.SetToolTip(tbChTipD, "Диаметр притупления (площадки) на кончике фасочной фрезы.");
             millTip.SetToolTip(tbChExtraZ, "Дополнительное опускание ниже кромки (чтобы резала рабочая часть конуса).");
@@ -2659,11 +2718,11 @@ namespace NcStudioProbeGen
             cbBoreMode.Size = new Size(290, 22);
             cbBoreMode.BackColor = Color.FromArgb(22, 25, 32);
             cbBoreMode.ForeColor = Color.White;
-            cbBoreMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)" });
+            cbBoreMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)", "Резьбофреза (спираль снизу-вверх)" });
             cbBoreMode.SelectedIndex = 0;
             cbBoreMode.SelectedIndexChanged += delegate {
                 if (lblBorePitchOrPeck != null)
-                    lblBorePitchOrPeck.Text = (cbBoreMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : "Шаг спирали Z (мм):";
+                    lblBorePitchOrPeck.Text = (cbBoreMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : ((cbBoreMode.SelectedIndex == 2) ? "Шаг резьбы P (мм):" : "Шаг спирали Z (мм):");
                 if (!suppressMillRegen) RegenerateMillCode();
             };
             pnlOpBore.Controls.Add(cbBoreMode);
@@ -2682,7 +2741,7 @@ namespace NcStudioProbeGen
         {
             pnlOpPocket = new Panel();
             pnlOpPocket.Location = new Point(10, 200);
-            pnlOpPocket.Size = new Size(306, 222);
+            pnlOpPocket.Size = new Size(306, 246);
             pnlOpPocket.BackColor = Color.FromArgb(44, 50, 64);
             pnlOpPocket.Visible = false;
             pnlLeft.Controls.Add(pnlOpPocket);
@@ -2703,10 +2762,27 @@ namespace NcStudioProbeGen
             chkRestMachining.ForeColor = Color.FromArgb(255, 209, 102);
             chkRestMachining.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
             chkRestMachining.CheckedChanged += delegate {
+                if (chkRestMachining.Checked && chkAdaptivePocket != null && chkAdaptivePocket.Checked)
+                    chkAdaptivePocket.Checked = false;
                 if (tbPrevToolD != null) tbPrevToolD.Enabled = chkRestMachining.Checked;
                 if (!suppressMillRegen) RegenerateMillCode();
             };
             pnlOpPocket.Controls.Add(chkRestMachining);
+
+            chkAdaptivePocket = new CheckBox();
+            chkAdaptivePocket.Text = "Адаптивная (трохоида)";
+            chkAdaptivePocket.Checked = false;
+            chkAdaptivePocket.Location = new Point(8, 218);
+            chkAdaptivePocket.Size = new Size(290, 22);
+            chkAdaptivePocket.ForeColor = Color.FromArgb(146, 238, 155);
+            chkAdaptivePocket.Font = new Font("Segoe UI", 8.0F, FontStyle.Bold);
+            chkAdaptivePocket.CheckedChanged += delegate {
+                if (chkAdaptivePocket.Checked && chkRestMachining != null && chkRestMachining.Checked)
+                    chkRestMachining.Checked = false;
+                if (!suppressMillRegen) RegenerateMillCode();
+            };
+            millTip.SetToolTip(chkAdaptivePocket, "Трохоидальная выборка с постоянным малым радиальным съёмом (ae <= 0.25·D)");
+            pnlOpPocket.Controls.Add(chkAdaptivePocket);
         }
 
         private void BuildOpHoleGridPanel()
@@ -2725,11 +2801,11 @@ namespace NcStudioProbeGen
             cbGridMode.Size = new Size(290, 22);
             cbGridMode.BackColor = Color.FromArgb(22, 25, 32);
             cbGridMode.ForeColor = Color.White;
-            cbGridMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)" });
+            cbGridMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)", "Резьбофреза (спираль снизу-вверх)" });
             cbGridMode.SelectedIndex = 1;
             cbGridMode.SelectedIndexChanged += delegate {
                 if (lblGridPitchOrPeck != null)
-                    lblGridPitchOrPeck.Text = (cbGridMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : "Шаг спирали Z (мм):";
+                    lblGridPitchOrPeck.Text = (cbGridMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : ((cbGridMode.SelectedIndex == 2) ? "Шаг резьбы P (мм):" : "Шаг спирали Z (мм):");
                 if (!suppressMillRegen) RegenerateMillCode();
             };
             pnlOpGrid.Controls.Add(cbGridMode);
@@ -2763,11 +2839,11 @@ namespace NcStudioProbeGen
             cbCircleMode.Size = new Size(290, 22);
             cbCircleMode.BackColor = Color.FromArgb(22, 25, 32);
             cbCircleMode.ForeColor = Color.White;
-            cbCircleMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)" });
+            cbCircleMode.Items.AddRange(new object[] { "Спиральная расточка фрезой", "Сверление (Peck)", "Резьбофреза (спираль снизу-вверх)" });
             cbCircleMode.SelectedIndex = 0;
             cbCircleMode.SelectedIndexChanged += delegate {
                 if (lblCirclePitchOrPeck != null)
-                    lblCirclePitchOrPeck.Text = (cbCircleMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : "Шаг спирали Z (мм):";
+                    lblCirclePitchOrPeck.Text = (cbCircleMode.SelectedIndex == 1) ? "Шаг сверления Peck Z:" : ((cbCircleMode.SelectedIndex == 2) ? "Шаг резьбы P (мм):" : "Шаг спирали Z (мм):");
                 if (!suppressMillRegen) RegenerateMillCode();
             };
             pnlOpCircle.Controls.Add(cbCircleMode);
@@ -2829,7 +2905,7 @@ namespace NcStudioProbeGen
         {
             pnlOpContour = new Panel();
             pnlOpContour.Location = new Point(10, 200);
-            pnlOpContour.Size = new Size(306, 258);
+            pnlOpContour.Size = new Size(306, 282);
             pnlOpContour.BackColor = Color.FromArgb(44, 50, 64);
             pnlOpContour.Visible = false;
             pnlLeft.Controls.Add(pnlOpContour);
@@ -2911,6 +2987,36 @@ namespace NcStudioProbeGen
             millTip.SetToolTip(tbTabsWidth, "Ширина перемычки (мм)");
             millTip.SetToolTip(tbTabsHeight, "Высота перемычки от дна контура (мм)");
             pnlOpContour.Controls.AddRange(new Control[] { tbTabsCount, tbTabsWidth, tbTabsHeight });
+
+            chkContourPocketFill = new CheckBox();
+            chkContourPocketFill.Text = "Выборка кармана (DXF)";
+            chkContourPocketFill.Checked = false;
+            chkContourPocketFill.Location = new Point(8, 254);
+            chkContourPocketFill.Size = new Size(172, 22);
+            chkContourPocketFill.ForeColor = Color.FromArgb(146, 238, 155);
+            chkContourPocketFill.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
+            chkContourPocketFill.CheckedChanged += delegate {
+                if (chkContourPocketFill.Checked && chkContourVCarve != null && chkContourVCarve.Checked)
+                    chkContourVCarve.Checked = false;
+                if (!suppressMillRegen) RegenerateMillCode();
+            };
+            millTip.SetToolTip(chkContourPocketFill, "Полная выборка площади внутри замкнутого DXF-контура");
+            pnlOpContour.Controls.Add(chkContourPocketFill);
+
+            chkContourVCarve = new CheckBox();
+            chkContourVCarve.Text = "V-Carve";
+            chkContourVCarve.Checked = false;
+            chkContourVCarve.Location = new Point(184, 254);
+            chkContourVCarve.Size = new Size(114, 22);
+            chkContourVCarve.ForeColor = Color.FromArgb(255, 209, 102);
+            chkContourVCarve.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
+            chkContourVCarve.CheckedChanged += delegate {
+                if (chkContourVCarve.Checked && chkContourPocketFill != null && chkContourPocketFill.Checked)
+                    chkContourPocketFill.Checked = false;
+                if (!suppressMillRegen) RegenerateMillCode();
+            };
+            millTip.SetToolTip(chkContourVCarve, "V-гравировка переменной глубины внутри замкнутого контура");
+            pnlOpContour.Controls.Add(chkContourVCarve);
         }
 
         private void BuildOpBossPanel()
@@ -3048,6 +3154,16 @@ namespace NcStudioProbeGen
             chkTextMirrorX.ForeColor = Color.FromArgb(200, 225, 255);
             chkTextMirrorX.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
             pnlOpTextEngrave.Controls.Add(chkTextMirrorX);
+
+            chkTextVCarve = new CheckBox();
+            chkTextVCarve.Text = "V-Carve (перем. Z)";
+            chkTextVCarve.Location = new Point(156, 162);
+            chkTextVCarve.Size = new Size(142, 22);
+            chkTextVCarve.ForeColor = Color.FromArgb(255, 209, 102);
+            chkTextVCarve.Font = new Font("Segoe UI", 7.9F, FontStyle.Bold);
+            chkTextVCarve.CheckedChanged += delegate { if (!suppressMillRegen) RegenerateMillCode(); };
+            millTip.SetToolTip(chkTextVCarve, "Плавные серифные V-заходы и выходы переменной глубины Z");
+            pnlOpTextEngrave.Controls.Add(chkTextVCarve);
         }
 
         private void UpdateBossSubControls()
@@ -3620,6 +3736,7 @@ namespace NcStudioProbeGen
                         string[] axes = new string[] { "X", "X", "Y", "Y" };
                         int[] dirs = new int[] { -1, 1, -1, 1 };
                         double[] vals = new double[4];
+                        List<ScanPoint> rawBallPts = new List<ScanPoint>();
                         double refX = startX;
                         for (int k = 0; k < 4; k++)
                         {
@@ -3633,6 +3750,7 @@ namespace NcStudioProbeGen
                             if (!RunMillPipeWaitIdle(gTouch, autoSim, false, out err)) return;
                             double wx, wy, wz;
                             if (!main.TryReadWorkCoords(out wx, out wy, out wz)) return;
+                            rawBallPts.Add(new ScanPoint(dTag, wx, wy, wz, 0, dTag, 0.0));
                             double px = wx, py = wy;
                             if (axes[k] == "X") { px = wx + dirs[k] * rBall; vals[k] = px; }
                             else { py = wy + dirs[k] * rBall; vals[k] = py; }
@@ -3640,7 +3758,7 @@ namespace NcStudioProbeGen
                             string pTag = dTag;
                             double capX = px, capY = py, capZ = wz;
                             SafeBeginInvoke(delegate {
-                                millProbePoints.Add(new ScanPoint(pTag, capX, capY, capZ, 0, pTag));
+                                millProbePoints.Add(new ScanPoint(pTag, capX, capY, capZ, 0, pTag, rBall));
                                 if (pnlToolpath != null) pnlToolpath.Invalidate();
                             });
                             if (k < 3)
@@ -3667,6 +3785,16 @@ namespace NcStudioProbeGen
                             }
                         }
                         double dAvg = (wxSize + wySize) * 0.5;
+                        if (!isRectInt && rawBallPts.Count == 4)
+                        {
+                            double fcx, fcy, fdiam, ferr;
+                            if (MeasuredFeature.FitCircle2D(rawBallPts, out fcx, out fcy, out fdiam, out ferr))
+                            {
+                                cx = fcx;
+                                cy = fcy;
+                                dAvg = fdiam + 2.0 * rBall;
+                            }
+                        }
                         double origX = useCornerInt ? xMin : cx;
                         double origY = useCornerInt ? yMin : cy;
 
@@ -4260,13 +4388,15 @@ namespace NcStudioProbeGen
         {
             if (tb == null) return def;
             double v;
-            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            if (double.TryParse(tb.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v)
+                && !double.IsNaN(v) && !double.IsInfinity(v))
                 return v;
             return def;
         }
 
         private string FmtM(double v)
         {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return "0";
             return v.ToString("0.###", CultureInfo.InvariantCulture);
         }
 
